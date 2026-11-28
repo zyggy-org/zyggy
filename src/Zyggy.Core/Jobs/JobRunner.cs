@@ -297,7 +297,9 @@ public sealed partial class JobRunner
             ? $"timeout after {(int)AwakeClock.WallLimit.TotalHours} h (asleep {AwakeClock.Format(awake.Asleep)})"
             : $"timeout after {minutes} min";
         var asleepLine = awake.Asleep > TimeSpan.Zero ? $"asleep {AwakeClock.Format(awake.Asleep)} during the run" : null;
-        var reply = Map(id, result, timeoutLine, started, fields.Model) with { MaxTurns = maxTurns };
+        // Spec 62 §2: the summary with its cut line, and report.md when the whole text fits jobs.fetchMaxBytes.
+        var text = ReportSummary.Cut(ReportSummary.ExtractWhole(result), id, policy.FetchMaxBytes);
+        var reply = Map(id, result, text, timeoutLine, started, fields.Model) with { MaxTurns = maxTurns };
         if (withdrawn.IsCancellationRequested && result.Outcome != ModelRunOutcome.Succeeded)
         {
             // Spec 61 slice 5: failed / withdrawn with the text the model had produced; the worktree below is finished as for a failed run
@@ -307,7 +309,7 @@ public sealed partial class JobRunner
             {
                 Status = ReportStatus.Failed,
                 Reason = RunFailureReasonWire.ToWire(RunFailureReason.Withdrawn),
-                Body = Encoding.UTF8.GetBytes(ReportSummary.Extract(result) + "\n"),
+                Body = Encoding.UTF8.GetBytes(text.Summary + "\n"),
             };
         }
 
@@ -610,9 +612,9 @@ public sealed partial class JobRunner
 
     // The spec's Report mapping table: done with the summary; timeout with the partial text; model_unavailable for a job's model that did
     // not run (spec 50); claude_error for every other failure.
-    private JobReply Map(string id, ModelRunResult result, string timeoutLine, DateTimeOffset started, string? asked)
+    private JobReply Map(string id, ModelRunResult result, ReportText text, string timeoutLine, DateTimeOffset started, string? asked)
     {
-        var summary = ReportSummary.Extract(result);
+        var summary = text.Summary;
         JobReply reply;
         if (result.Outcome == ModelRunOutcome.Succeeded)
         {
@@ -642,12 +644,10 @@ public sealed partial class JobRunner
             reply = Reply(ReportStatus.Failed, RunFailureReasonWire.ToWire(RunFailureReason.ClaudeError), $"claude_error: {result.FailureDetail ?? "unknown"}\n\n{summary}\n", started);
         }
 
-        // Spec 59 (AC-3): a REPORT longer than the summary travels whole as report.md.
-        var whole = ReportSummary.ExtractWhole(result);
-        var attachment = whole.Length > ReportSummary.MaxCharacters ? new ReportAttachment("report.md", Encoding.UTF8.GetBytes(whole)) : null;
+        // Spec 59 (AC-3): a REPORT longer than the summary travels whole as report.md; spec 62 §2: unless it is above jobs.fetchMaxBytes.
         return reply with
         {
-            Attachment = attachment,
+            Attachment = text.Attachment,
             CostUsd = result.CostUsd,
             NumTurns = result.NumTurns,
             Model = result.Model,

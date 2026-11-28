@@ -139,7 +139,9 @@ public sealed partial class JobRunnerRoundTripTests : IAsyncLifetime
         // Assert
         Model report = await SingleReportAsync(ct);
         report.Report!.Status.Should().Be(ReportStatus.Done);
-        report.BodyText.Should().Be(text[..1999] + "…\n");
+        // Spec 62 AC-5: the cut summary ends with the cut line instead of the bare "…".
+        report.BodyText.Should().Be(
+            text[..2000] + $"\n[cut: 2000 of {text.Length} characters shown; the whole text is attached as report.md — zyggy report {report.Header.InReplyTo!.Value} --file]\n");
     }
 
     [Fact]
