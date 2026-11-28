@@ -37,7 +37,11 @@ public static class ServiceCollectionExtensions
             options.Configure(configure);
         }
 
-        options.PostConfigure<IServiceProvider>((o, sp) => o.NodeDir ??= sp.GetService<NodeConfiguration>()?.NodeDir);
+        options.PostConfigure<IServiceProvider>((o, sp) =>
+        {
+            o.NodeDir ??= sp.GetService<NodeConfiguration>()?.NodeDir;
+            o.BusCheckout ??= sp.GetService<NodeConfiguration>()?.Bus.LocalPath;
+        });
         services.TryAddSingleton(TimeProvider.System);
 
         // Spec 61 slice 5: the withdrawal signal the listener raises and the runner reads, one per node.

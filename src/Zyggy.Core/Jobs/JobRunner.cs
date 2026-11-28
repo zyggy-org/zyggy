@@ -186,6 +186,21 @@ public sealed partial class JobRunner
         }
 
         var mailJob = Outlook.WorkMailToolMix.IsMailJob(hookRules);
+        var nodeDir = _options.NodeDir ?? TranscriptPaths.DefaultNodeDir();
+
+        // Spec 62 §7 (AC-16): a job's attached file is checked against its signed hash before the model and placed in this node's inbox,
+        // outside the project and the worktree, so it is never committed; a missing or changed file is refused, the model never started.
+        string? attachmentPath = null;
+        if (fields.FileName is { } fileName)
+        {
+            (attachmentPath, var why) = await PlaceAttachmentAsync(job, fileName, fields.FileSha256!, nodeDir, ct).ConfigureAwait(false);
+            if (attachmentPath is null)
+            {
+                var unsupported = RunFailureReasonWire.ToWire(RunFailureReason.SchemaUnsupported);
+                LogAttachmentRefused(id, why!);
+                return Reply(ReportStatus.Rejected, unsupported, $"{unsupported}: attachment\n", started);
+            }
+        }
 
         // Spec 15: a hook that cannot start lets every tool call through (Claude Code treats it as a non-blocking error), so a job
         // whose hook binary is missing, or does not refuse an empty call, never starts — checked before the lock and the worktree, so
@@ -215,8 +230,8 @@ public sealed partial class JobRunner
             return Reply(ReportStatus.Rejected, unavailable, $"{unavailable}: model {asked} is not allowed on this machine\n", started);
         }
 
-        var nodeDir = _options.NodeDir ?? TranscriptPaths.DefaultNodeDir();
         SweepTranscripts(TranscriptPaths.TenantDirectory(nodeDir, job.Header.Tenant));
+        SweepInbox(TranscriptPaths.InboxTenantDirectory(nodeDir, job.Header.Tenant), job.Header.Id);
 
         // Spec 16: a worktree job runs in <nodeDir>/worktrees/<tenant>/<id> on zyggy/<id>; the lock stays on the project.
         var runDirectory = project;
@@ -295,7 +310,7 @@ public sealed partial class JobRunner
         // Spec 59 slice 6 (AC-9): the job's own turn limit, never above the node's; a lowered value is said in the report body.
         var maxTurns = Math.Min(fields.MaxTurns ?? policy.MaxTurns, policy.MaxTurns);
         var loweredLine = fields.MaxTurns > policy.MaxTurns ? string.Create(CultureInfo.InvariantCulture, $"max_turns lowered to {maxTurns}") : null;
-        var request = new ModelRunRequest(_prompt.Render(job, runDirectory, allowedTools), runDirectory, AwakeClock.WallLimit + ProcessBackstop)
+        var request = new ModelRunRequest(_prompt.Render(job, runDirectory, allowedTools, attachmentPath), runDirectory, AwakeClock.WallLimit + ProcessBackstop)
         {
             LimitReached = stop.Token,
             MaxTurns = maxTurns,
@@ -690,6 +705,60 @@ public sealed partial class JobRunner
         };
     }
 
+    // Spec 62 §7: the job's file from jobs/claimed/<id>.att of the bus checkout, its SHA-256 against the signed file_sha256, then a copy at
+    // <nodeDir>/inbox/<tenant>/<id>/<file_name>. The path of the copy, or why there is none (for the log; never the file's content).
+    private async Task<(string? Path, string? Why)> PlaceAttachmentAsync(Envelope.Envelope job, string fileName, string sha256, string nodeDir, CancellationToken ct)
+    {
+        if (_options.BusCheckout is not { } checkout)
+        {
+            return (null, "no bus checkout");
+        }
+
+        var claimed = BusPaths.EnvelopeFile(BusPaths.Claimed(job.Header.Tenant, job.Header.To), job.Header.Id);
+        var source = BusPaths.Resolve(checkout, BusPaths.AttachmentFile(new BusFile(claimed, job.Header.Id)));
+        if (!File.Exists(source))
+        {
+            return (null, "missing");
+        }
+
+        var bytes = await File.ReadAllBytesAsync(source, ct).ConfigureAwait(false);
+        if (!string.Equals(Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes)), sha256, StringComparison.Ordinal))
+        {
+            return (null, "hash differs");
+        }
+
+        var folder = TranscriptPaths.InboxFor(nodeDir, job.Header.Tenant, job.Header.Id);
+        Directory.CreateDirectory(folder);
+        var target = Path.Join(folder, fileName);
+        await File.WriteAllBytesAsync(target, bytes, ct).ConfigureAwait(false);
+        return (target, null);
+    }
+
+    // Spec 62 §7: a job's inbox folder goes with its transcript, after the retention; never the running job's own.
+    private void SweepInbox(string inboxDirectory, EnvelopeId running)
+    {
+        if (!Directory.Exists(inboxDirectory))
+        {
+            return;
+        }
+
+        var cutoff = (_clock.GetUtcNow() - _options.TranscriptRetention).UtcDateTime;
+        foreach (var folder in Directory.EnumerateDirectories(inboxDirectory))
+        {
+            try
+            {
+                if (Path.GetFileName(folder) != running.Value && Directory.GetLastWriteTimeUtc(folder) < cutoff)
+                {
+                    Directory.Delete(folder, recursive: true);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // A file another process still holds is swept at a later run.
+            }
+        }
+    }
+
     // §6: transcripts are kept for the retention; this tenant's directory only, once per run, on the injected clock.
     private void SweepTranscripts(string tenantDirectory)
     {
@@ -815,4 +884,7 @@ public sealed partial class JobRunner
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "job {Id}: worktree git step failed: {Step}")]
     private partial void LogWorktreeFailed(string id, string step);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "job {Id}: rejected: schema_unsupported (attachment {Why})")]
+    private partial void LogAttachmentRefused(string id, string why);
 }

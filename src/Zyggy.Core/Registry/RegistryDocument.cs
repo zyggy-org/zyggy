@@ -155,8 +155,8 @@ public sealed record RegistryDocument(
             // Spec 59: every node of this version runs fetch and command jobs; spec 50: and a job on the model it names. Ordinal order,
             // the order the file is written and parsed back in, so an unchanged scan compares equal to the published file.
             Capabilities = configuration.Supervision.Enabled
-                ? [CommandCapability, FetchCapability, ModelCapability, SupervisionCapability]
-                : [CommandCapability, FetchCapability, ModelCapability],
+                ? [AttachCapability, CommandCapability, FetchCapability, ModelCapability, SupervisionCapability]
+                : [AttachCapability, CommandCapability, FetchCapability, ModelCapability],
             Version = version,
         };
     }

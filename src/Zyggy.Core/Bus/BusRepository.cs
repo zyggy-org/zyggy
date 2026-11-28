@@ -282,6 +282,7 @@ public sealed partial class BusRepository
             Subject("claim", job.File.Id, job.Job.Header.From.Value, job.Job.Header.To.Value),
             paths,
             async token => Failure("mv", await _git.MoveAsync(_checkoutRoot, from, to, token).ConfigureAwait(false))
+                ?? await MoveJobAttachmentAsync(from, to, job.File.Id, paths, token).ConfigureAwait(false)
                 ?? await StampRunningAsync(running, paths, token).ConfigureAwait(false),
             ct);
     }
@@ -465,7 +466,8 @@ public sealed partial class BusRepository
                 }
 
                 paths.Add(jobFile);
-                return Failure("rm", await _git.RemoveAsync(_checkoutRoot, [jobFile], token).ConfigureAwait(false));
+                return Failure("rm", await _git.RemoveAsync(_checkoutRoot, [jobFile], token).ConfigureAwait(false))
+                    ?? await RemoveJobAttachmentAsync(jobFile, job, paths, token).ConfigureAwait(false);
             },
             ct);
     }
@@ -505,6 +507,47 @@ public sealed partial class BusRepository
         return parsed.IsAccepted && string.Equals(JobFingerprint.Of(parsed.Envelope!), fingerprint, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// Spec 62 §7: moves the job's attached file (<see cref="BusPaths.AttachmentFile"/> beside <paramref name="from"/>) beside <paramref name="to"/>
+    /// in the same change, adding both paths to the commit's <paramref name="paths"/>; nothing when the job has no file in the checkout.
+    /// </summary>
+    private async Task<WriteFailed?> MoveJobAttachmentAsync(string from, string to, EnvelopeId id, List<string> paths, CancellationToken ct)
+    {
+        if (JobAttachmentBeside(from, id) is not { } source)
+        {
+            return null;
+        }
+
+        string target = BusPaths.AttachmentFile(new BusFile(to, id));
+        paths.Add(source);
+        paths.Add(target);
+        return Failure("mv", await _git.MoveAsync(_checkoutRoot, source, target, ct).ConfigureAwait(false));
+    }
+
+    /// <summary>Spec 62 §7: removes the job's attached file beside <paramref name="jobPath"/> with the job, in the same change; nothing when there is none.</summary>
+    private async Task<WriteFailed?> RemoveJobAttachmentAsync(string jobPath, EnvelopeId id, List<string> paths, CancellationToken ct)
+    {
+        if (JobAttachmentBeside(jobPath, id) is not { } attachment)
+        {
+            return null;
+        }
+
+        paths.Add(attachment);
+        return Failure("rm", await _git.RemoveAsync(_checkoutRoot, [attachment], ct).ConfigureAwait(false));
+    }
+
+    // The job's .att beside its <ULID>.md when the checkout holds one; a file not named <ULID>.md (a malformed intake) has none.
+    private string? JobAttachmentBeside(string jobPath, EnvelopeId id)
+    {
+        if (!jobPath.EndsWith("/" + id.Value + ".md", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        string attachment = BusPaths.AttachmentFile(new BusFile(jobPath, id));
+        return File.Exists(BusPaths.Resolve(_checkoutRoot, attachment)) ? attachment : null;
+    }
+
     /// <summary>True when <paramref name="revision"/> holds a file at <paramref name="path"/>.</summary>
     private async Task<bool> IsInRevisionAsync(string revision, string path, CancellationToken ct) =>
         (await _git.BlobSizeAsync(_checkoutRoot, revision, path, ct).ConfigureAwait(false)).Size is not null;
@@ -540,12 +583,15 @@ public sealed partial class BusRepository
             LogRejectedWithNote(_me.Tenant.Value, _me.Machine.Value, Path.GetFileName(from), reason, job.Field ?? "-", job.Note);
         }
 
+        // Spec 62 §7: the job's attached file moves to jobs/rejected/ with it.
+        var moved = new List<string> { from, to };
         if (job.From is null)
         {
             return await WriteAsync(
                 Subject("reject", job.File.Id, _me.Machine.Value, "unknown"),
-                [from, to],
-                async token => Failure("mv", await _git.MoveAsync(_checkoutRoot, from, to, token).ConfigureAwait(false)),
+                moved,
+                async token => Failure("mv", await _git.MoveAsync(_checkoutRoot, from, to, token).ConfigureAwait(false))
+                    ?? await MoveJobAttachmentAsync(from, to, job.File.Id, moved, token).ConfigureAwait(false),
                 ct).ConfigureAwait(false);
         }
 
@@ -564,15 +610,17 @@ public sealed partial class BusRepository
         string reportPath = BusPaths.EnvelopeFile(BusPaths.Reports(_me.Tenant, _me.Machine), reportId);
         AssertMayWrite(reportPath, BusFolder.Reports);
         byte[] bytes = EnvelopeWriter.Serialize(signed.Envelope!);
+        moved.Add(reportPath);
         return await WriteAsync(
             Subject("reject", job.File.Id, _me.Machine.Value, job.From.Value),
-            [from, to, reportPath],
+            moved,
             async token =>
             {
-                WriteFailed? moved = Failure("mv", await _git.MoveAsync(_checkoutRoot, from, to, token).ConfigureAwait(false));
-                if (moved is not null)
+                WriteFailed? failed = Failure("mv", await _git.MoveAsync(_checkoutRoot, from, to, token).ConfigureAwait(false))
+                    ?? await MoveJobAttachmentAsync(from, to, job.File.Id, moved, token).ConfigureAwait(false);
+                if (failed is not null)
                 {
-                    return moved;
+                    return failed;
                 }
 
                 await WriteFileAsync(reportPath, bytes, token).ConfigureAwait(false);
@@ -1328,12 +1376,15 @@ public sealed partial class BusRepository
         }
 
         byte[] bytes = EnvelopeWriter.Serialize(signedJob);
+        var paths = new List<string> { from, to };
         return WriteAsync(
             Subject("requeue", claim.File.Id, _me.Machine.Value, claim.Folder.Value),
-            [from, to],
+            paths,
             async token =>
             {
-                WriteFailed? moved = Failure("mv", await _git.MoveAsync(_checkoutRoot, from, to, token).ConfigureAwait(false));
+                // Spec 62 §7: the job's attached file goes back to jobs/ with it; the node checks its hash again at the next claim.
+                WriteFailed? moved = Failure("mv", await _git.MoveAsync(_checkoutRoot, from, to, token).ConfigureAwait(false))
+                    ?? await MoveJobAttachmentAsync(from, to, claim.File.Id, paths, token).ConfigureAwait(false);
                 if (moved is not null)
                 {
                     return moved;
@@ -1358,14 +1409,16 @@ public sealed partial class BusRepository
         string claimed = claim.File.RelativePath;
         AssertMaySweep(claimed, BusFolder.Claimed, claim.Folder);
         (string reportPath, byte[] bytes) = SweepReport(claim, signedReport);
+        var paths = new List<string> { reportPath, claimed };
         return WriteAsync(
             Subject("report", signedReport.Header.Id, _me.Machine.Value, signedReport.Header.To.Value),
-            [reportPath, claimed],
+            paths,
             async token =>
             {
                 await WriteFileAsync(reportPath, bytes, token).ConfigureAwait(false);
                 return Failure("add", await _git.AddAsync(_checkoutRoot, [reportPath], token).ConfigureAwait(false))
-                    ?? Failure("rm", await _git.RemoveAsync(_checkoutRoot, [claimed], token).ConfigureAwait(false));
+                    ?? Failure("rm", await _git.RemoveAsync(_checkoutRoot, [claimed], token).ConfigureAwait(false))
+                    ?? await RemoveJobAttachmentAsync(claimed, claim.File.Id, paths, token).ConfigureAwait(false);
             },
             ct);
     }
@@ -1455,22 +1508,28 @@ public sealed partial class BusRepository
         AssertMaySweep(from, BusFolder.Claimed, claim.Folder);
         string to = BusPaths.EnvelopeFile(BusPaths.Rejected(_me.Tenant, claim.Folder), claim.File.Id);
         AssertMaySweep(to, BusFolder.Rejected, claim.Folder);
+
+        // Spec 62 §7: the claim's attached file moves to jobs/rejected/ with it.
+        var paths = new List<string> { from, to };
         if (signedReport is null)
         {
             return WriteAsync(
                 Subject("reject", claim.File.Id, _me.Machine.Value, "unknown"),
-                [from, to],
-                async token => Failure("mv", await _git.MoveAsync(_checkoutRoot, from, to, token).ConfigureAwait(false)),
+                paths,
+                async token => Failure("mv", await _git.MoveAsync(_checkoutRoot, from, to, token).ConfigureAwait(false))
+                    ?? await MoveJobAttachmentAsync(from, to, claim.File.Id, paths, token).ConfigureAwait(false),
                 ct);
         }
 
         (string reportPath, byte[] bytes) = SweepReport(claim, signedReport);
+        paths.Add(reportPath);
         return WriteAsync(
             Subject("reject", claim.File.Id, _me.Machine.Value, signedReport.Header.To.Value),
-            [from, to, reportPath],
+            paths,
             async token =>
             {
-                WriteFailed? moved = Failure("mv", await _git.MoveAsync(_checkoutRoot, from, to, token).ConfigureAwait(false));
+                WriteFailed? moved = Failure("mv", await _git.MoveAsync(_checkoutRoot, from, to, token).ConfigureAwait(false))
+                    ?? await MoveJobAttachmentAsync(from, to, claim.File.Id, paths, token).ConfigureAwait(false);
                 if (moved is not null)
                 {
                     return moved;

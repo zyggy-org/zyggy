@@ -700,6 +700,24 @@ public sealed class JobRunnerTests : IDisposable
             .Which.Should().Be("transcripts: removed 1 older than 30 d");
     }
 
+    // Spec 62 §7: a job's inbox folder (its placed attachment) is removed with its transcript, after 30 days; this tenant's only.
+    [Fact]
+    public async Task RunAsync_OldInboxFoldersOfOwnTenant_DeletedRecentAndOtherTenantKept()
+    {
+        // Arrange
+        var old = InboxFolder("acme", "01M3HJXWQ0OLD0000000000000", TimeSpan.FromDays(31));
+        var recent = InboxFolder("acme", "01M3HJXWQ0NEW0000000000000", TimeSpan.FromDays(1));
+        var foreign = InboxFolder("globex", "01M3HJXWQ0FOREIGN000000000", TimeSpan.FromDays(40));
+        var job = await JobRunnerHarness.JobAsync(new JobFields(_project.Root));
+
+        // Act
+        await _h.Build().RunAsync(job, CancellationToken.None);
+
+        // Assert
+        new { Old = Directory.Exists(old), Recent = Directory.Exists(recent), Foreign = Directory.Exists(foreign) }
+            .Should().BeEquivalentTo(new { Old = false, Recent = true, Foreign = true });
+    }
+
     [Fact]
     public async Task RunAsync_NoOldTranscripts_NoSweepLogLine()
     {
@@ -729,6 +747,15 @@ public sealed class JobRunnerTests : IDisposable
         Encoding.UTF8.GetString(reply.Body.Span).Should().Be("claude_error: runner_exception InvalidOperationException\n");
         ProjectLock.IsHeld(_project.Root).Should().BeFalse();
         await _h.Model.DidNotReceiveWithAnyArgs().RunAsync(default!, TestContext.Current.CancellationToken);
+    }
+
+    private string InboxFolder(string tenant, string id, TimeSpan age)
+    {
+        var folder = Path.Join(_h.Options.NodeDir, "inbox", tenant, id);
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Join(folder, "brief.txt"), "notes\n");
+        Directory.SetLastWriteTimeUtc(folder, (JobRunnerHarness.T - age).UtcDateTime);
+        return folder;
     }
 
     private string Transcript(string tenant, string name, TimeSpan age)
