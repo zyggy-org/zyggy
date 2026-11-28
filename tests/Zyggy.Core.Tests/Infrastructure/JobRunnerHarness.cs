@@ -74,8 +74,14 @@ internal sealed class JobRunnerHarness
     /// <summary>Gets the withdrawal signal the runner shares with the listener (spec 61 slice 5).</summary>
     public RunWithdrawals Withdrawals { get; } = new();
 
+    /// <summary>Gets or sets the node's rescan on a name miss (spec 62 §5); <see langword="null"/> means none, as outside a node.</summary>
+    public Func<DateTimeOffset, CancellationToken, Task>? RescanOnMiss { get; set; }
+
     public JobRunner Build() =>
-        new(Model, Policy, new GitClient(Processes, new GitClientOptions(), Clock), Processes, Registry, Microsoft.Extensions.Options.Options.Create(Options), ClockOverride ?? Clock, Log, Withdrawals);
+        new(Model, Policy, new GitClient(Processes, new GitClientOptions(), Clock), Processes, Registry, Microsoft.Extensions.Options.Options.Create(Options), ClockOverride ?? Clock, Log, Withdrawals)
+        {
+            RescanOnMiss = RescanOnMiss,
+        };
 
     /// <summary>
     /// Runs <paramref name="job"/> while advancing <see cref="Clock"/> one second at a time until the run ends, so a wait on the runner's

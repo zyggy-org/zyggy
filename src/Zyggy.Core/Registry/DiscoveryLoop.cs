@@ -28,6 +28,7 @@ public sealed partial class DiscoveryLoop
     private readonly Dictionary<ScanNoticeKind, HashSet<string>> _noticed = [];
     private int _running;
     private Task _cycle = Task.CompletedTask;
+    private long _lastCycleStartTicks = long.MinValue;
     private bool _published;
     private bool _scanFailedWarned;
 
@@ -129,6 +130,30 @@ public sealed partial class DiscoveryLoop
         }
     }
 
+    /// <summary>
+    /// Spec 62 §5: makes sure the snapshot comes from a scan that started at or after <paramref name="since"/> (the job's claim), so a
+    /// project published at any moment before it is seen. Nothing runs when the last finished cycle already started then; a running cycle
+    /// is awaited, never doubled, and answers every caller it covers; only when it started earlier does one more cycle follow it.
+    /// </summary>
+    /// <param name="since">The instant the scan must not start before (the job's claim).</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>A task that completes when such a cycle has ended (or has been seen to end).</returns>
+    internal async Task RescanUnlessScannedSinceAsync(DateTimeOffset since, CancellationToken ct)
+    {
+        while (Interlocked.Read(ref _lastCycleStartTicks) < since.UtcTicks)
+        {
+            Task running = Volatile.Read(ref _cycle);
+            if (await TryRunCycleAsync(ct).ConfigureAwait(false))
+            {
+                return;
+            }
+
+            // The running cycle's own outcome is its business; its start decides whether it answers this caller.
+            await Task.WhenAny(running).WaitAsync(ct).ConfigureAwait(false);
+            await Task.Yield();
+        }
+    }
+
     // One cycle unless one is running (false).
     private async Task<bool> TryRunCycleAsync(CancellationToken ct)
     {
@@ -139,6 +164,7 @@ public sealed partial class DiscoveryLoop
 
         var ended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         Volatile.Write(ref _cycle, ended.Task);
+        long started = _clock.GetUtcNow().UtcTicks;
         try
         {
             await CycleAsync(ct).ConfigureAwait(false);
@@ -146,6 +172,8 @@ public sealed partial class DiscoveryLoop
         }
         finally
         {
+            // Recorded when the cycle has ended, so a caller never takes a running cycle's start for a finished scan (spec 62 §5).
+            Interlocked.Exchange(ref _lastCycleStartTicks, started);
             Volatile.Write(ref _running, 0);
             ended.TrySetResult();
         }

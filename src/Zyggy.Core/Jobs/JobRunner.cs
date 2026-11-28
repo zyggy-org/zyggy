@@ -67,6 +67,12 @@ public sealed partial class JobRunner
         _log = log ?? throw new ArgumentNullException(nameof(log));
     }
 
+    /// <summary>
+    /// Gets or sets the node's rescan for a name pre-flight did not find (spec 62 §5): called with the run's start (just after the claim),
+    /// it completes once the snapshot comes from a scan that started no earlier; <see langword="null"/> (no discovery here) keeps the one look.
+    /// </summary>
+    internal Func<DateTimeOffset, CancellationToken, Task>? RescanOnMiss { get; set; }
+
     /// <summary>The §6 pipeline for one verified, claimed job.</summary>
     /// <param name="job">The verified job envelope (the listener verified and claimed it, founding spec §5).</param>
     /// <param name="ct">Cancellation token; on cancellation the model process tree is killed and the exception propagates.</param>
@@ -121,6 +127,16 @@ public sealed partial class JobRunner
         // Read first: pre-flight confines a path to the policy's devRoots (plan 14 A14).
         var policy = await _policy.GetAsync(ct).ConfigureAwait(false);
         var preFlight = await PreFlight.CheckAsync(fields, _git, _registry, policy.DevRoots, ct).ConfigureAwait(false);
+
+        // Spec 62 §5: a name this node's snapshot lacks gets one more look after a scan that started no earlier than this run, so a
+        // project added under devRoots since the last scan runs without a restart.
+        if (preFlight is PreFlightResult.Rejected { Check: "unknown name" } && RescanOnMiss is { } rescan)
+        {
+            LogRescanOnMiss(id);
+            await rescan(started, ct).ConfigureAwait(false);
+            preFlight = await PreFlight.CheckAsync(fields, _git, _registry, policy.DevRoots, ct).ConfigureAwait(false);
+        }
+
         if (preFlight is PreFlightResult.Rejected rejected)
         {
             var reason = RunFailureReasonWire.ToWire(rejected.Reason);
@@ -735,6 +751,9 @@ public sealed partial class JobRunner
 
     [LoggerMessage(Level = LogLevel.Information, Message = "job {Id}: finished {Status}{Reason} in {Seconds} s (cost {Cost} USD, turns {Turns})")]
     private partial void LogFinished(string id, string status, string reason, long seconds, string cost, string turns);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "job {Id}: project name not in the last scan, rescanning")]
+    private partial void LogRescanOnMiss(string id);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "job {Id}: rejected at pre-flight: {Reason} ({Check})")]
     private partial void LogRejected(string id, string reason, string check);

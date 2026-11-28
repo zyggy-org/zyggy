@@ -1,6 +1,7 @@
 using Zyggy.Core.Bus;
 using Zyggy.Core.Configuration;
 using Zyggy.Core.Health;
+using Zyggy.Core.Jobs;
 using Zyggy.Core.Registry;
 
 namespace Zyggy.Node;
@@ -9,7 +10,8 @@ namespace Zyggy.Node;
 /// Schedules the node's discovery cycle (spec 14, plan A3): the cycle itself is Core's <see cref="DiscoveryLoop"/>. This service only wires
 /// the node's own <c>/health</c> verdict into the published file and makes the first publish wait for the listener to be up and polled (A2).
 /// The <c>zyggy-core</c> commit of <c>/health</c> is re-read on the same interval (spec 15). It also runs the look at <c>node.json</c>
-/// (spec 55): a valid change of <c>devRoots</c> or <c>discovery.exclude</c> runs a discovery cycle right away.
+/// (spec 55): a valid change of <c>devRoots</c> or <c>discovery.exclude</c> runs a discovery cycle right away. A job whose project name the
+/// last scan lacks gets a scan that started after its claim before it is refused (spec 62 §5).
 /// </summary>
 internal sealed class DiscoveryTimer : BackgroundService
 {
@@ -19,8 +21,10 @@ internal sealed class DiscoveryTimer : BackgroundService
     private readonly AgentCoreCommit _agentCore;
     private readonly SettingsInUse _settings;
 
-    public DiscoveryTimer(DiscoveryLoop loop, AgentCoreCommit agentCore, SettingsInUse settings, NodeStatus status, HealthServer health, PollOptions poll, TimeProvider clock)
+    public DiscoveryTimer(DiscoveryLoop loop, AgentCoreCommit agentCore, SettingsInUse settings, NodeStatus status, HealthServer health, PollOptions poll, TimeProvider clock, JobRunner runner)
     {
+        // Spec 62 §5: a job by a name the last scan lacks makes the runner ask for a scan that started after its claim.
+        runner.RescanOnMiss = loop.RescanUnlessScannedSinceAsync;
         _loop = loop;
         _agentCore = agentCore;
         _settings = settings;

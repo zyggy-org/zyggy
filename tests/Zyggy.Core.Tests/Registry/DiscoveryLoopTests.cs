@@ -261,6 +261,109 @@ public sealed class DiscoveryLoopTests : IDisposable
         (waited, _scans).Should().Be((true, 2));
     }
 
+    // AC-11 (spec 62): a miss rescans unless the last scan started at or after the job's claim; the boundary (the same instant) needs none.
+    [Theory]
+    [InlineData(-60, 1)]
+    [InlineData(0, 1)]
+    [InlineData(1, 2)]
+    public async Task RescanUnlessScannedSince_LastScanStartRelativeToClaim_ScansOnlyWhenOlder(int claimAfterScanSeconds, int scans)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        DiscoveryLoop loop = Loop();
+        DateTimeOffset scanned = _clock.GetUtcNow();
+        await loop.RunCycleAsync(ct);
+        _clock.Advance(TimeSpan.FromMinutes(5));
+
+        // Act
+        await loop.RescanUnlessScannedSinceAsync(scanned.AddSeconds(claimAfterScanSeconds), ct).WaitAsync(TimeSpan.FromSeconds(10), ct);
+
+        // Assert
+        _scans.Should().Be(scans);
+    }
+
+    // AC-11 (spec 62): before the first scan any miss scans.
+    [Fact]
+    public async Task RescanUnlessScannedSince_NoScanYet_ScansOnce()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        DiscoveryLoop loop = Loop();
+
+        // Act
+        await loop.RescanUnlessScannedSinceAsync(_clock.GetUtcNow().AddHours(-1), ct).WaitAsync(TimeSpan.FromSeconds(10), ct);
+
+        // Assert
+        (_scans, _snapshot.Current is not null).Should().Be((1, true));
+    }
+
+    // AC-11 (spec 62): two misses claimed before one rescan started share it; no second rescan follows.
+    [Fact]
+    public async Task RescanUnlessScannedSince_TwoMissesDuringOneRescan_ShareIt()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var block = new ManualResetEventSlim(false);
+        int calls = 0;
+        DiscoveryLoop loop = Loop(root =>
+        {
+            if (Interlocked.Increment(ref calls) == 2)
+            {
+                block.Wait(TimeSpan.FromSeconds(30));
+            }
+
+            return new DirectoryInfo(root).EnumerateDirectories();
+        });
+        await loop.RunCycleAsync(ct);
+        _clock.Advance(TimeSpan.FromMinutes(5));
+        DateTimeOffset claimed = _clock.GetUtcNow();
+        Task first = Task.Run(() => loop.RescanUnlessScannedSinceAsync(claimed, ct), ct);
+        await UntilAsync(() => _scans == 2, ct);
+
+        // Act
+        Task second = Task.Run(() => loop.RescanUnlessScannedSinceAsync(claimed, ct), ct);
+        await SettleAsync(ct);
+        bool waited = !second.IsCompleted;
+        block.Set();
+        await Task.WhenAll(first, second).WaitAsync(TimeSpan.FromSeconds(10), ct);
+
+        // Assert
+        (waited, _scans).Should().Be((true, 2));
+    }
+
+    // AC-11 (spec 62): a scan that was already running when the job was claimed may have missed the project: it is awaited, then one more runs.
+    [Fact]
+    public async Task RescanUnlessScannedSince_RunningScanStartedBeforeClaim_OneMoreAfterIt()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var block = new ManualResetEventSlim(false);
+        int calls = 0;
+        DiscoveryLoop loop = Loop(root =>
+        {
+            if (Interlocked.Increment(ref calls) == 1)
+            {
+                block.Wait(TimeSpan.FromSeconds(30));
+            }
+
+            return new DirectoryInfo(root).EnumerateDirectories();
+        });
+        Task running = Task.Run(() => loop.RunCycleAsync(ct), ct);
+        await UntilAsync(() => _scans == 1, ct);
+        _clock.Advance(TimeSpan.FromMinutes(5));
+
+        // Act
+        Task miss = Task.Run(() => loop.RescanUnlessScannedSinceAsync(_clock.GetUtcNow(), ct), ct);
+        await SettleAsync(ct);
+        bool waited = !miss.IsCompleted;
+        block.Set();
+        await miss.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        await running;
+
+        // Assert
+        (waited, _scans).Should().Be((true, 2));
+    }
+
     [Fact]
     public async Task RunCycleAsync_HealthFunc_UsedOnPublish()
     {
