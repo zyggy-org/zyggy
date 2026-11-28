@@ -240,11 +240,13 @@ Latency: within seconds; measured value pending (deliverable 13, AC-24).
 
 ## Troubleshooting — Project add
 
-A `project_add` job (spec 62 §8) asks this machine to clone a repository into a `devRoots` entry as a new project. The node checks it before any process starts; nothing is cloned or created when a check refuses it.
+A `project_add` job (spec 62 §8, sent with `zyggy project add`) asks this machine to clone a repository into a `devRoots` entry as a new project. The node checks it before any process starts; nothing is cloned or created when a check refuses it. A job that passes clones with this machine's own git credentials (no prompt, no shell, 10 minutes at most), adds an empty `.claude/` folder when the repository has none (never committed or pushed), scans and publishes, and reports `done` with `project <name> at <path>, published`; a job by that name sent right after runs. The node advertises the `project-add` capability only while `projects.cloneFrom` is not empty, and a sender refuses a machine that does not.
 
 | Situation | What you see | What to do |
 |-----------|--------------|------------|
 | Project add refused | the report `rejected` with body `schema_unsupported: clone_url` (the URL starts with no prefix of this machine's `projects.cloneFrom`, or the list is empty), `unknown_project: outside devRoots` (the job's `dev_root` is not one of this machine's `devRoots`, or the machine has none), `schema_unsupported: exists` (the name already routes to a project here, or a folder or file of that name is already in the root), or, when the job is read, `schema_unsupported` naming a field a clone cannot carry (`worktree`, `agent`, `allowed_tools`, `branch`, `base`, `continue`, `file_name`, `file_sha256`) | `clone_url`: add the source's prefix to `projects.cloneFrom` in this machine's `node.json` and restart the node, then send the job again — a job can never widen the list. `outside devRoots`: send it without `--root`, or with one of the roots `zyggy settings show` prints. `exists`: the project is already here — send the work as a normal job by its name — or pick another `--name`; a folder that is not a project is never written into: move it away first. A forbidden field: the sender wrote a field a clone has no use for; send the job again without it |
+| Project add: clone failed | the report `failed` / `git_error` with body `git_error: clone (<git's first error line>)` (no access, not found, network), or `git_error: clone (timed out after 10 min)`; the folder the clone made is removed, nothing else is touched | read git's line: check that this machine's own git can reach the URL (`git ls-remote <url>` as the node's user: its credential helper, SSH key or token), then send the job again |
+| Project add: locked | the report `failed` / `locked` with body `locked: <path>` | another `project_add` is cloning into the same folder on this machine; wait for its report |
 
 ## Troubleshooting — A stray node
 

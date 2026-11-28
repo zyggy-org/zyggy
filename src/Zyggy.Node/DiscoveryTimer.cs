@@ -11,7 +11,8 @@ namespace Zyggy.Node;
 /// the node's own <c>/health</c> verdict into the published file and makes the first publish wait for the listener to be up and polled (A2).
 /// The <c>zyggy-core</c> commit of <c>/health</c> is re-read on the same interval (spec 15). It also runs the look at <c>node.json</c>
 /// (spec 55): a valid change of <c>devRoots</c> or <c>discovery.exclude</c> runs a discovery cycle right away. A job whose project name the
-/// last scan lacks gets a scan that started after its claim before it is refused (spec 62 §5).
+/// last scan lacks gets a scan that started after its claim before it is refused (spec 62 §5), and a <c>project_add</c> clone gets one
+/// before its report (spec 62 §8).
 /// </summary>
 internal sealed class DiscoveryTimer : BackgroundService
 {
@@ -25,6 +26,9 @@ internal sealed class DiscoveryTimer : BackgroundService
     {
         // Spec 62 §5: a job by a name the last scan lacks makes the runner ask for a scan that started after its claim.
         runner.RescanOnMiss = loop.RescanUnlessScannedSinceAsync;
+
+        // Spec 62 §8: a project_add clone is scanned and published before its report, so a job by the new name finds it at once.
+        runner.RescanAfterAdd = loop.RescanAsync;
         _loop = loop;
         _agentCore = agentCore;
         _settings = settings;

@@ -41,6 +41,12 @@ public sealed partial class JobRunner
     // Spec 61 slice 3: the model process's own timer, past the 24-hour wall-clock limit, so it never ends a run before the awake clock does.
     private static readonly TimeSpan ProcessBackstop = TimeSpan.FromMinutes(5);
 
+    // Spec 62 §8: a project_add clone's own limit.
+    private static readonly TimeSpan CloneTimeout = TimeSpan.FromMinutes(10);
+
+    // Spec 62 §8: the target folders a project_add is cloning into on this node, one at a time each.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _adding = new(StringComparer.Ordinal);
+
     private readonly IModelRunner _model;
     private readonly IPolicySource _policy;
     private readonly GitClient _git;
@@ -80,6 +86,12 @@ public sealed partial class JobRunner
     /// it completes once the snapshot comes from a scan that started no earlier; <see langword="null"/> (no discovery here) keeps the one look.
     /// </summary>
     internal Func<DateTimeOffset, CancellationToken, Task>? RescanOnMiss { get; set; }
+
+    /// <summary>
+    /// Gets or sets the node's scan after a <c>project_add</c> clone (spec 62 §8): it completes once a cycle that started after the call has
+    /// scanned, replaced the snapshot and published; <see langword="null"/> (no discovery here) leaves the next timer cycle to find it.
+    /// </summary>
+    internal Func<CancellationToken, Task>? RescanAfterAdd { get; set; }
 
     /// <summary>The §6 pipeline for one verified, claimed job.</summary>
     /// <param name="job">The verified job envelope (the listener verified and claimed it, founding spec §5).</param>
@@ -419,11 +431,99 @@ public sealed partial class JobRunner
             return Reply(ReportStatus.Rejected, reason, $"{reason}: {rejected.Check}\n", started);
         }
 
-        // Slice 11 of spec 62 clones here. Until then no node advertises project_add, and a job that reaches this point anyway is
-        // refused with nothing created.
-        var unsupported = RunFailureReasonWire.ToWire(RunFailureReason.SchemaUnsupported);
-        LogRejected(id, unsupported, "project_add");
-        return Reply(ReportStatus.Rejected, unsupported, $"{unsupported}: project_add\n", started);
+        // No project lock (there is no project yet), but one node-wide lock per target folder: a second clone into it is refused locked.
+        var target = ((PreFlightResult.Ok)checkedOut).ProjectPath;
+        var key = OperatingSystem.IsWindows() ? target.ToUpperInvariant() : target;
+        if (!_adding.TryAdd(key, 0))
+        {
+            LogLocked(id, target);
+            return Reply(ReportStatus.Failed, RunFailureReasonWire.ToWire(RunFailureReason.Locked), $"locked: {target}\n", started);
+        }
+
+        try
+        {
+            return await CloneAsync(id, fields, target, started, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _adding.TryRemove(key, out _);
+        }
+    }
+
+    // Spec 62 §8: git clone into the root (the folder did not exist at pre-flight), an empty .claude/ when the repository has none —
+    // never committed —, then a scan that publishes it. A clone that fails or is cancelled removes the folder it made, the only deletion.
+    private async Task<JobReply> CloneAsync(string id, JobFields fields, string target, DateTimeOffset started, CancellationToken ct)
+    {
+        var gitError = RunFailureReasonWire.ToWire(RunFailureReason.GitError);
+        if (Directory.Exists(target) || File.Exists(target))
+        {
+            var unsupported = RunFailureReasonWire.ToWire(RunFailureReason.SchemaUnsupported);
+            LogRejected(id, unsupported, ProjectAddPreFlight.ExistsCheck);
+            return Reply(ReportStatus.Rejected, unsupported, $"{unsupported}: {ProjectAddPreFlight.ExistsCheck}\n", started);
+        }
+
+        var root = Path.GetDirectoryName(target)!;
+        var minutes = (int)CloneTimeout.TotalMinutes;
+        LogCloneStarted(id, fields.Project, minutes);
+        var cloned = false;
+        try
+        {
+            var result = await _git.CloneAsync(root, fields.CloneUrl!, Path.GetFileName(target), CloneTimeout, ct).ConfigureAwait(false);
+            if (!result.Succeeded)
+            {
+                var line = result.ExitCode is null && string.IsNullOrWhiteSpace(result.Stderr)
+                    ? $"timed out after {minutes} min"
+                    : WorktreeRun.ErrorLine(result.Stderr) ?? "git clone failed";
+                LogCloneFailed(id, fields.Project);
+                return Reply(ReportStatus.Failed, gitError, $"{gitError}: clone ({line})\n", started);
+            }
+
+            cloned = true;
+        }
+        finally
+        {
+            if (!cloned)
+            {
+                RemoveTree(target);
+            }
+        }
+
+        Directory.CreateDirectory(Path.Combine(target, ".claude"));
+        if (RescanAfterAdd is { } rescan)
+        {
+            await rescan(ct).ConfigureAwait(false);
+        }
+
+        LogCloned(id, fields.Project, target);
+        return Reply(ReportStatus.Done, null, $"project {fields.Project} at {target}{(RescanAfterAdd is null ? string.Empty : ", published")}\n", started);
+    }
+
+    // A half-made clone: git's object files are read-only on Windows, so the attributes are cleared first; a folder that cannot be removed
+    // stays (logged by the caller's report), never anything outside it.
+    private static void RemoveTree(string path)
+    {
+        if (!Directory.Exists(path))
+        {
+            return;
+        }
+
+        try
+        {
+            foreach (var file in Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories))
+            {
+                File.SetAttributes(file, FileAttributes.Normal);
+            }
+
+            Directory.Delete(path, recursive: true);
+        }
+        catch (IOException)
+        {
+            // left in place; the next project_add of the name is refused exists, and the owner sees the folder
+        }
+        catch (UnauthorizedAccessException)
+        {
+            // as above
+        }
     }
 
     // Spec 59 Failure modes: the path's shape first (schema_unsupported: fetch_path), then fetch origin, the blob's size against
@@ -571,6 +671,15 @@ public sealed partial class JobRunner
 
     private static string? FirstLine(string text) =>
         text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault();
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "job {Id}: project_add {Project}: clone started (timeout {Minutes} min)")]
+    private partial void LogCloneStarted(string id, string project, int minutes);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "job {Id}: project_add {Project}: clone failed; the folder it made is removed")]
+    private partial void LogCloneFailed(string id, string project);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "job {Id}: project_add {Project}: cloned at {Path}")]
+    private partial void LogCloned(string id, string project, string path);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "job {Id}: fetched {Path} at {Revision} ({Bytes} bytes)")]
     private partial void LogFetched(string id, string path, string revision, int bytes);

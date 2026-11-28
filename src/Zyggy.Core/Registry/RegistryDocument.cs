@@ -160,10 +160,14 @@ public sealed record RegistryDocument(
         {
             // Deliverable 18: this version checks mandates at intake; with supervision off it accepts none, so it does not offer them.
             // Spec 59: every node of this version runs fetch and command jobs; spec 50: and a job on the model it names. Ordinal order,
-            // the order the file is written and parsed back in, so an unchanged scan compares equal to the published file.
-            Capabilities = configuration.Supervision.Enabled
-                ? [AttachCapability, CommandCapability, FetchCapability, ModelCapability, SupervisionCapability]
-                : [AttachCapability, CommandCapability, FetchCapability, ModelCapability],
+            // the order the file is written and parsed back in, so an unchanged scan compares equal to the published file. Spec 62 §8:
+            // project-add only while projects.cloneFrom names a source, since an empty list refuses every project_add.
+            Capabilities =
+            [
+                AttachCapability, CommandCapability, FetchCapability, ModelCapability,
+                .. configuration.CloneFrom.Count > 0 ? [ProjectAddCapability] : Array.Empty<string>(),
+                .. configuration.Supervision.Enabled ? [SupervisionCapability] : Array.Empty<string>(),
+            ],
             Version = version,
         };
     }

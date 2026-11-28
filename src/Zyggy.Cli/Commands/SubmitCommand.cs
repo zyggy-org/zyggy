@@ -404,7 +404,7 @@ internal static class SubmitCommand
         return exit;
     }
 
-    private static async Task<int> RenderAsync(VerbIo io, NodeConfiguration configuration, MachineName to, SubmitResult result)
+    internal static async Task<int> RenderAsync(VerbIo io, NodeConfiguration configuration, MachineName to, SubmitResult result)
     {
         switch (result)
         {
