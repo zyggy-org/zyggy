@@ -27,4 +27,7 @@ internal static class ExitCodes
 
     /// <summary>Spec 59 CLI table: <c>zyggy report --wait</c> saw no report inside its timeout; the same number as <see cref="Configuration"/>.</summary>
     public const int NoReportYet = 3;
+
+    /// <summary>Spec 62 §3: <c>zyggy work --watch</c> saw no arrival inside its timeout; the same number as <see cref="Configuration"/>.</summary>
+    public const int NothingArrived = 3;
 }
