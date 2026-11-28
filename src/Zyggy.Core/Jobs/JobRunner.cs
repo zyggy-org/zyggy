@@ -7,6 +7,7 @@ using Microsoft.Extensions.Options;
 using Zyggy.Core.Bus;
 using Zyggy.Core.Envelope;
 using Zyggy.Core.Git;
+using Zyggy.Core.Jobs.Hook;
 using Zyggy.Core.Models;
 using Zyggy.Core.Policy;
 using Zyggy.Core.Processes;
@@ -26,7 +27,14 @@ public sealed partial class JobRunner
     private static readonly string[] CodeDefaultAllowedTools = ["Read", "Grep", "Glob"];
 
     // The rule names of a blocked-calls line (JobHookVerb), in the order the report looks for them.
-    private static readonly string[] BlockedRules = ["not in allowed_tools", "write outside the project", "network program", "read outside the read root", "hook error"];
+    private static readonly string[] BlockedRules =
+    [
+        HookDecision.NotAllowedRule, HookDecision.WriteOutsideRule, HookDecision.NetworkRule, HookDecision.ReadOutsideRule, HookDecision.HookErrorRule,
+        HookDecision.OutlookActionRule, HookDecision.OutlookReadRule,
+    ];
+
+    // Spec 62 AC-14: the blocked line names at most this many tool-and-rule counts.
+    private const int MaxBlockedKinds = 5;
 
     private static readonly TimeSpan HookSelfTestTimeout = TimeSpan.FromSeconds(15);
 
@@ -272,9 +280,9 @@ public sealed partial class JobRunner
             hookArgs.Add("--work-mail");
         }
 
-        // Spec 06 "ModelRunRequest for a job": no tool set, extra directory, schema or system prompt; the project's own hooks, skills,
-        // MCP servers and memory apply (Isolation.None, ex-Q7). Spec 50: the job's own model when it names one (the parser checked its
-        // shape), else none — never a fallback model.
+        // Spec 06 "ModelRunRequest for a job": no extra directory, schema or system prompt; the project's own hooks, skills and memory
+        // apply (ex-Q7). Spec 62 slice 7 narrows the offered tools and MCP servers to the job's rules (below). Spec 50: the job's own
+        // model when it names one (the parser checked its shape), else none — never a fallback model.
         // Spec 61 slice 3: the limit is counted in awake time by the runner's own clock, and a run ends at 24 h of wall-clock age; the
         // process's own timer is only a backstop past those 24 hours.
         var timeout = _options.TimeoutOverride ?? TimeSpan.FromMinutes(minutes);
@@ -294,8 +302,11 @@ public sealed partial class JobRunner
             Model = fields.Model,
             RequireModel = fields.Model is not null,
             AllowedTools = allowedTools,
+            // Spec 62 slice 7 (AC-12, Q9): only the built-in tools the rules name, plus the session tools, are offered, and no MCP server
+            // loads when no rule names one. A job without rules runs as before: the runtime's tools, the project's MCP servers.
+            Tools = allowedTools.Count > 0 ? JobToolSet.Offered(allowedTools) : null,
             MaxBudgetUsd = policy.MaxBudgetUsd,
-            Isolation = ModelSessionIsolation.None,
+            Isolation = allowedTools.Count > 0 && !JobToolSet.NamesMcp(allowedTools) ? ModelSessionIsolation.NoMcp : ModelSessionIsolation.None,
             PreToolUseHook = new ModelHookCommand(hookExecutable, hookArgs),
             // Founding spec §6 Invocation (amended by deliverable 12, D5): a job run is unattended — the memory and context writers do nothing.
             // Deliverable 18: the run also learns which job it is and in which project, so `zyggy ask` can name it. Spec 61 slice 3: its end
@@ -605,13 +616,18 @@ public sealed partial class JobRunner
             return reply;
         }
 
-        var line = $"blocked: {lines.Length} tool call(s) outside this job's rules (first: {FirstRefusal(lines[0])})\n";
+        // Spec 62 AC-14: the count per tool and rule, most first (a tie keeps the first seen first), at most five.
+        var counts = lines.Select(Refusal).GroupBy(r => r, StringComparer.Ordinal)
+            .OrderByDescending(g => g.Count())
+            .Take(MaxBlockedKinds)
+            .Select(g => string.Create(CultureInfo.InvariantCulture, $"{g.Key} ×{g.Count()}"));
+        var line = $"blocked: {lines.Length} tool call(s) outside this job's rules ({string.Join(", ", counts)})\n";
         var body = Encoding.UTF8.GetString(reply.Body.Span) + (hasResultLines ? string.Empty : "\n") + line;
         return reply with { Body = Encoding.UTF8.GetBytes(body) };
     }
 
     // A blocked-calls line is "<tool>: <rule> (<detail>)"; the report names the tool and the rule, never the detail (it may quote a path or command).
-    private static string FirstRefusal(string line)
+    private static string Refusal(string line)
     {
         foreach (var rule in BlockedRules)
         {

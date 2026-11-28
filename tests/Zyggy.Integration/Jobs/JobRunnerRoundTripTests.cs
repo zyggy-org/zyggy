@@ -206,7 +206,10 @@ public sealed partial class JobRunnerRoundTripTests : IAsyncLifetime
     private static readonly string[] ContractArguments =
     [
         "-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "auto", "--permission-prompts", "none",
-        "--no-session-persistence", "--max-turns", "60", "--allowedTools", "Read,Bash(dotnet *)", "--settings",
+        "--no-session-persistence", "--max-turns", "60",
+        // Spec 62 slice 7 (AC-12): the offered tools and, with no mcp__ rule, no MCP server.
+        "--tools", "Read,Bash,SubagentHandback,TodoWrite,TaskCreate,TaskUpdate,TaskGet,TaskList",
+        "--allowedTools", "Read,Bash(dotnet *)", "--strict-mcp-config", "--disallowedTools", "mcp__*", "--settings",
     ];
 
     private static readonly string[] HookRules = ["--allow", "Read", "--allow", "Bash(dotnet *)"];
