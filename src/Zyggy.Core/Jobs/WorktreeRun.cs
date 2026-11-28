@@ -158,11 +158,14 @@ internal sealed class WorktreeRun(GitClient git)
 
     /// <summary>
     /// Commits what <paramref name="worktree"/> holds uncommitted on its branch (<see cref="RecoveredMessage"/>); <see langword="null"/> when
-    /// nothing was left uncommitted, else why not (git's first line).
+    /// nothing was left uncommitted, else why not (git's first line). With <paramref name="retryOnce"/> (spec 62 §1.4, the after-run
+    /// clean-up) a failed status, add or commit runs once more after <see cref="RetryWait"/>, as Finish's steps do.
     /// </summary>
-    public async Task<string?> CommitLeftoverAsync(string worktree, string jobId, CancellationToken ct)
+    public async Task<string?> CommitLeftoverAsync(string worktree, string jobId, bool retryOnce, CancellationToken ct)
     {
-        var status = await git.StatusPorcelainAsync(worktree, ct).ConfigureAwait(false);
+        Task<GitResult> Step(Func<Task<GitResult>> step) => retryOnce ? TwiceAsync(step, ct) : step();
+
+        var status = await Step(() => git.StatusPorcelainAsync(worktree, ct)).ConfigureAwait(false);
         if (!status.Succeeded)
         {
             return "status: " + (ErrorLine(status.Stderr) ?? "git status failed");
@@ -178,8 +181,9 @@ internal sealed class WorktreeRun(GitClient git)
             return "commit: no identity to commit with";
         }
 
-        var add = await git.AddAllAsync(worktree, ct).ConfigureAwait(false);
-        var commit = add.Succeeded ? await git.CommitStagedAsync(worktree, RecoveredMessage(jobId), Recovery, ct).ConfigureAwait(false) : add;
+        var identity = Recovery;
+        var add = await Step(() => git.AddAllAsync(worktree, ct)).ConfigureAwait(false);
+        var commit = add.Succeeded ? await Step(() => git.CommitStagedAsync(worktree, RecoveredMessage(jobId), identity, ct)).ConfigureAwait(false) : add;
         return commit.Succeeded ? null : "commit: " + (ErrorLine(commit.Stderr) ?? ErrorLine(commit.Stdout) ?? "git commit failed");
     }
 
@@ -223,7 +227,7 @@ internal sealed class WorktreeRun(GitClient git)
             return notOurs;
         }
 
-        if (await CommitLeftoverAsync(worktree, jobId, ct).ConfigureAwait(false) is { } notCommitted)
+        if (await CommitLeftoverAsync(worktree, jobId, retryOnce: false, ct).ConfigureAwait(false) is { } notCommitted)
         {
             return notCommitted;
         }
@@ -399,7 +403,7 @@ internal sealed class WorktreeRun(GitClient git)
     internal static readonly TimeSpan RetryWait = TimeSpan.FromSeconds(5);
 
     // Spec 62 §1: a failed step runs once more after RetryWait on the injected clock; no file (an index.lock or any other) is ever deleted.
-    private async Task<GitResult> TwiceAsync(Func<Task<GitResult>> step, CancellationToken ct)
+    internal async Task<GitResult> TwiceAsync(Func<Task<GitResult>> step, CancellationToken ct)
     {
         var first = await step().ConfigureAwait(false);
         if (first.Succeeded)

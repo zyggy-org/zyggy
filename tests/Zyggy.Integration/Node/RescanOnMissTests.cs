@@ -1,5 +1,4 @@
 using Zyggy.Core.Envelope;
-using Zyggy.Integration.Infrastructure;
 
 using Model = Zyggy.Core.Envelope.Envelope;
 
