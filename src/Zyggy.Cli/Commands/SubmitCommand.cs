@@ -43,11 +43,15 @@ internal static class SubmitCommand
         var continueFrom = new Option<string?>("--continue") { Description = "With --worktree: start from branch zyggy/<job-id> of this earlier job on the project's origin (also under a mandate, same step)." };
         var model = new Option<string?>("--model") { Description = "Override for this job: the full Claude Code model id it must run on (never an alias), on the allow-list (instance/models.json models, else node.json claude.models); the target's node must publish the capability model." };
         var jobType = new Option<string?>("--type") { Description = "The job type: the job gets job_type and the model of that row of Central's table instance/models.json (zyggy models lists them)." };
+        var attach = new Option<string?>("--attach") { Description = "A model job: send this file with the job (jobs/<id>.att, named and hashed in the signed job), at most the sender's jobs.attachMaxBytes; the target's node must publish the capability attach." };
         var command = new Command("submit", "Build, sign and publish a job envelope to a machine's inbox on the bus.")
         {
-            to, project, agent, timeout, allowedTools, priority, worktree, branch, description, body, mandate, kind, step, reference, baseBranch, session, fetch, commandName, maxTurns, continueFrom, model, jobType, BusHost.ConfigOption, BusHost.VerboseOption,
+            to, project, agent, timeout, allowedTools, priority, worktree, branch, description, body, mandate, kind, step, reference, baseBranch, session, fetch, commandName, maxTurns, continueFrom, model, jobType, attach, BusHost.ConfigOption, BusHost.VerboseOption,
         };
-        command.SetAction((parseResult, ct) => parseResult.GetValue(mandate) is not null && (parseResult.GetValue(model) is not null || parseResult.GetValue(jobType) is not null)
+        command.SetAction((parseResult, ct) => parseResult.GetValue(attach) is not null
+                && (parseResult.GetValue(mandate) is not null || parseResult.GetValue(session) || parseResult.GetValue(fetch) is not null || parseResult.GetValue(commandName) is not null)
+            ? RefuseAttachAsync(io)
+            : parseResult.GetValue(mandate) is not null && (parseResult.GetValue(model) is not null || parseResult.GetValue(jobType) is not null)
             ? RefuseModelUnderMandateAsync(io)
             : parseResult.GetValue(mandate) is not null
             ? MandateAsync(
@@ -86,9 +90,41 @@ internal static class SubmitCommand
             parseResult.GetValue(description),
             new FetchGiven(parseResult.GetValue(fetch), parseResult.GetValue(reference), parseResult.GetValue(commandName)),
             new ContinueGiven(parseResult.GetValue(continueFrom), parseResult.GetValue(maxTurns), parseResult.GetValue(model), parseResult.GetValue(jobType)),
+            parseResult.GetValue(attach),
             parseResult.GetValue(body),
             ct));
         return command;
+    }
+
+    // Spec 62 §7 (AC-15): a file travels with a model job the node runs; never with a fetch, a command or a job under a mandate or into a session.
+    private static async Task<int> RefuseAttachAsync(VerbIo io)
+    {
+        await io.Error.WriteLineAsync("zyggy: submit: --attach is for a model job: not with --fetch, --command, --mandate or --session");
+        return ExitCodes.Usage;
+    }
+
+    // Spec 62 §7 (AC-15): the file is read only when it fits the sender's jobs.attachMaxBytes; its name and bytes are checked in Core.
+    private static async Task<(JobRequest? Request, JobRequestError? Error)> WithAttachmentAsync(JobRequest request, string? path, int maxBytes, CancellationToken ct)
+    {
+        if (path is null)
+        {
+            return (request, null);
+        }
+
+        var file = new FileInfo(path);
+        if (!file.Exists)
+        {
+            return (null, new JobRequestError("--attach", path + ": no such file"));
+        }
+
+        if (file.Length > maxBytes)
+        {
+            return (null, JobRequest.AttachmentTooLarge(file.Name, file.Length, maxBytes));
+        }
+
+        byte[] bytes = await File.ReadAllBytesAsync(file.FullName, ct);
+        JobRequestError? error = request.TryWithAttachment(file.Name, bytes, maxBytes, out JobRequest? withFile);
+        return (withFile, error);
     }
 
     // Spec 50 (Q6): under a mandate the model comes from the owner's table by kind, never from one submit.
@@ -127,6 +163,7 @@ internal static class SubmitCommand
         string? description,
         FetchGiven fetch,
         ContinueGiven continued,
+        string? attachPath,
         string? positionalBody,
         CancellationToken ct)
     {
@@ -257,7 +294,13 @@ internal static class SubmitCommand
             return ExitCodes.Usage;
         }
 
-        named = named! with { JobType = pick.JobType };
+        (named, error) = await WithAttachmentAsync(named! with { JobType = pick.JobType }, attachPath, configuration.AttachMaxBytes, ct);
+        if (error is not null)
+        {
+            await io.Error.WriteLineAsync($"zyggy: {error.Field}: {error.Detail}");
+            return ExitCodes.Usage;
+        }
+
         SubmitResult result = await services.GetRequiredService<JobSubmitter>().SubmitAsync(named, ct);
         int exit = await RenderAsync(io, configuration, request!.To, result);
         if (result is Submitted or SubmitDeferred)
@@ -383,7 +426,7 @@ internal static class SubmitCommand
             case SubmitFailed failed:
                 await io.Error.WriteLineAsync($"zyggy: submit failed at {failed.Stage}: {failed.Detail}");
                 return ExitCodes.Failed;
-            case SubmitRefused { Field: "kind" } refused:
+            case SubmitRefused { Field: "kind" or "attach" } refused:
                 await io.Error.WriteLineAsync("zyggy: refused: " + refused.Detail);
                 return ExitCodes.Usage;
             case SubmitRefused { Field: "capability" } refused:

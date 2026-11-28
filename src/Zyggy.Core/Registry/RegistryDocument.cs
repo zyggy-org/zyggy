@@ -47,6 +47,12 @@ public sealed record RegistryDocument(
     /// </summary>
     public const string ModelCapability = "model";
 
+    /// <summary>
+    /// The capability a node publishes once its version checks and places a file attached to a job (spec 62 §7); a sender sends a job
+    /// with a file only to such a machine, since an older node would run it without the file.
+    /// </summary>
+    public const string AttachCapability = "attach";
+
     private const string TimestampFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'";
 
     /// <summary>

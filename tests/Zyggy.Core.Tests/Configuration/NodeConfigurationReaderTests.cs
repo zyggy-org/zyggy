@@ -1021,6 +1021,37 @@ public sealed class NodeConfigurationReaderTests : IDisposable
         new { result.Error, result.Field }.Should().BeEquivalentTo(new { Error = NodeConfigurationError.InvalidField, Field = field }, result.ToString());
     }
 
+    // Spec 62 AC-15: the sender's jobs.attachMaxBytes as written, from 1 to 25 MB; absent or null is 1,048,576.
+    [Theory]
+    [InlineData("", 1_048_576)]
+    [InlineData("\"jobs\": { \"fetchMaxBytes\": 2048 },", 1_048_576)]
+    [InlineData("\"jobs\": { \"attachMaxBytes\": null },", 1_048_576)]
+    [InlineData("\"jobs\": { \"attachMaxBytes\": 1 },", 1)]
+    [InlineData("\"jobs\": { \"attachMaxBytes\": 26214400 },", 26_214_400)]
+    public void Read_JobsAttachMaxBytes_AsWrittenOrDefault(string insert, int expected)
+    {
+        // Act
+        NodeConfigurationResult result = Read(WithTopLevel(insert));
+
+        // Assert
+        result.Configuration!.AttachMaxBytes.Should().Be(expected, result.ToString());
+    }
+
+    // Spec 62 AC-15: a cap outside 1 – 26,214,400 refuses the file, naming the key.
+    [Theory]
+    [InlineData("\"jobs\": { \"attachMaxBytes\": 0 },")]
+    [InlineData("\"jobs\": { \"attachMaxBytes\": 26214401 },")]
+    [InlineData("\"jobs\": { \"attachMaxBytes\": \"1MB\" },")]
+    [InlineData("\"jobs\": { \"attachMaxBytes\": 1.5 },")]
+    public void Read_JobsAttachMaxBytesOutOfRange_RefusedNamesKey(string insert)
+    {
+        // Act
+        NodeConfigurationResult result = Read(WithTopLevel(insert));
+
+        // Assert
+        new { result.Error, result.Field }.Should().BeEquivalentTo(new { Error = NodeConfigurationError.InvalidField, Field = "jobs.attachMaxBytes" }, result.ToString());
+    }
+
     // The policy a node runs with carries the configured fetch size limit.
     [Fact]
     public async Task PolicySource_FetchMaxBytes_PassedToNodePolicy()

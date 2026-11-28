@@ -146,6 +146,10 @@ public sealed class Envelope
         // Spec 50: the model the job must run on and the table row it came from; absent keys keep every older job's bytes.
         AddOptional(entries, "model", job.Model);
         AddOptional(entries, "job_type", job.JobType);
+
+        // Spec 62 §7: the file attached as jobs/<id>.att, named and hashed; absent keys keep every older job's bytes.
+        AddOptional(entries, "file_name", job.FileName);
+        AddOptional(entries, "file_sha256", job.FileSha256);
         return Create(entries, header, body);
     }
 

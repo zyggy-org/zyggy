@@ -11,6 +11,11 @@ namespace Zyggy.Core.Bus;
 /// <param name="Detail">The reason.</param>
 public sealed record JobRequestError(string Field, string Detail);
 
+/// <summary>The file a job carries to its machine (spec 62 §7): its base name and its bytes.</summary>
+/// <param name="Name">The <c>file_name</c>: one path segment of at most 200 characters.</param>
+/// <param name="Bytes">The file's bytes, written as <c>jobs/&lt;id&gt;.att</c>.</param>
+public sealed record JobAttachment(string Name, ReadOnlyMemory<byte> Bytes);
+
 /// <summary>
 /// A validated request for <c>zyggy submit</c> (spec 08 AC-1): every option checked by shape, in field order, before anything is signed,
 /// so no option value can reach the front matter in a form the parser would read differently (the signing path's human entry point).
@@ -84,6 +89,53 @@ public sealed partial record JobRequest(
 
     /// <summary>Gets the informational job type (spec 50, job field <c>job_type</c>): the row of Central's model table the model came from.</summary>
     public string? JobType { get; init; }
+
+    /// <summary>
+    /// Gets the file sent with the job (spec 62 §7, <c>zyggy submit --attach</c>): written as <c>jobs/&lt;id&gt;.att</c> in the job's commit
+    /// and named and hashed in its signed <c>file_name</c> and <c>file_sha256</c>; <see langword="null"/> sends none. Set by <see cref="TryWithAttachment"/>.
+    /// </summary>
+    public JobAttachment? Attachment { get; init; }
+
+    /// <summary>
+    /// Makes this request carry <paramref name="bytes"/> as its attached file (spec 62 §7): <paramref name="fileName"/> is one path
+    /// segment of at most 200 characters, the job is a model job run by the node (not <c>fetch</c>, <c>command</c> or a session delivery;
+    /// call after <see cref="TryWithFetch"/> and <see cref="TryWithCommand"/>), and the file is at most <paramref name="maxBytes"/> (the
+    /// sender's <c>jobs.attachMaxBytes</c>). Whether the target can take it is the submitter's capability check.
+    /// </summary>
+    /// <param name="fileName">The file's base name, sent as <c>file_name</c>.</param>
+    /// <param name="bytes">The file's bytes.</param>
+    /// <param name="maxBytes">The sender's <c>jobs.attachMaxBytes</c>.</param>
+    /// <param name="withFile">This request with the file, when every check passes.</param>
+    /// <returns>The first refusal (field <c>file_name</c> or <c>--attach</c>), or <see langword="null"/>.</returns>
+    public JobRequestError? TryWithAttachment(string fileName, ReadOnlyMemory<byte> bytes, int maxBytes, out JobRequest? withFile)
+    {
+        withFile = null;
+        if (!FetchPaths.IsFileName(fileName))
+        {
+            return new JobRequestError("file_name", "file_name must be one path segment of at most 200 characters");
+        }
+
+        if (Kind != JobKind.Model || Deliver != JobDelivery.Run)
+        {
+            return new JobRequestError("--attach", "a file travels with a model job only: not with a fetch, a command or a session delivery");
+        }
+
+        if (bytes.Length > maxBytes)
+        {
+            return AttachmentTooLarge(fileName, bytes.Length, maxBytes);
+        }
+
+        withFile = this with { Attachment = new JobAttachment(fileName, bytes) };
+        return null;
+    }
+
+    /// <summary>The refusal of a file above the sender's cap (spec 62 §7), for a caller that knows the size before reading the file.</summary>
+    /// <param name="fileName">The file's base name.</param>
+    /// <param name="size">The file's size in bytes.</param>
+    /// <param name="maxBytes">The sender's <c>jobs.attachMaxBytes</c>.</param>
+    /// <returns>The refusal, field <c>--attach</c>.</returns>
+    public static JobRequestError AttachmentTooLarge(string fileName, long size, int maxBytes) =>
+        new("--attach", string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{fileName} is {size} bytes, above jobs.attachMaxBytes ({maxBytes})"));
 
     /// <summary>The body cap in UTF-8 bytes (a sanity check against a pasted document, not a protocol rule).</summary>
     public const int MaxBodyBytes = 65_536;

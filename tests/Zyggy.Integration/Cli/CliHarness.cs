@@ -106,7 +106,8 @@ internal sealed class CliHarness : IAsyncDisposable
         string? secretsRoot = null,
         string? nodeDir = null,
         IReadOnlyList<string>? devRoots = null,
-        string? discoveryJson = null) =>
+        string? discoveryJson = null,
+        string? extraTopLevelJson = null) =>
         NodeJson.Write(
             Scratch.File("config-" + name),
             Acme,
@@ -118,7 +119,8 @@ internal sealed class CliHarness : IAsyncDisposable
             claudePath: FakeClaude.ExecutablePath,
             nodeDir: nodeDir ?? Scratch.File("node-" + name),
             devRoots: devRoots,
-            discoveryJson: discoveryJson);
+            discoveryJson: discoveryJson,
+            extraTopLevelJson: extraTopLevelJson);
 
     /// <summary>The test-side registrations on top of the production ones: the doorbell, the fixture's git configuration, no jitter, recorded processes.</summary>
     public void Configure(IServiceCollection services)

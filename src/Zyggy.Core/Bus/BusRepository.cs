@@ -587,7 +587,20 @@ public sealed partial class BusRepository
     /// <returns>The write outcome.</returns>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="signedJob"/> is null.</exception>
     /// <exception cref="InvalidOperationException">Thrown when the envelope is unsigned or belongs to another tenant (a caller bug).</exception>
-    public Task<WriteOutcome> SubmitAsync(Model signedJob, CancellationToken ct)
+    public Task<WriteOutcome> SubmitAsync(Model signedJob, CancellationToken ct) => SubmitAsync(signedJob, null, ct);
+
+    /// <summary>
+    /// §4 state machine row 1 (the sender), with the file of spec 62 §7: adds a signed job to <c>nodes/&lt;to&gt;/jobs/</c> of this tenant
+    /// and, when <paramref name="attachment"/> is given, its bytes as <see cref="BusPaths.AttachmentFile"/> beside it, in one commit
+    /// <c>&lt;tenant&gt; job &lt;id&gt; &lt;from&gt;→&lt;to&gt;</c>; the job's signed <c>file_name</c> and <c>file_sha256</c> name and hash it.
+    /// </summary>
+    /// <param name="signedJob">The signed job envelope.</param>
+    /// <param name="attachment">The attached file's bytes, or <see langword="null"/>.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The write outcome.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="signedJob"/> is null.</exception>
+    /// <exception cref="InvalidOperationException">Thrown when the envelope is unsigned or belongs to another tenant (a caller bug).</exception>
+    public Task<WriteOutcome> SubmitAsync(Model signedJob, ReadOnlyMemory<byte>? attachment, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(signedJob);
         if (signedJob.Header.Tenant != _me.Tenant)
@@ -598,13 +611,20 @@ public sealed partial class BusRepository
         byte[] bytes = EnvelopeWriter.Serialize(signedJob);
         string path = BusPaths.EnvelopeFile(BusPaths.Jobs(_me.Tenant, signedJob.Header.To), signedJob.Header.Id);
         AssertMayWrite(path, BusFolder.Jobs, submission: true);
+        string? attachmentPath = attachment is null ? null : BusPaths.AttachmentFile(new BusFile(path, signedJob.Header.Id));
+        string[] added = attachmentPath is null ? [path] : [path, attachmentPath];
         return WriteAsync(
             Subject("job", signedJob.Header.Id, signedJob.Header.From.Value, signedJob.Header.To.Value),
-            [path],
+            added,
             async token =>
             {
                 await WriteFileAsync(path, bytes, token).ConfigureAwait(false);
-                return Failure("add", await _git.AddAsync(_checkoutRoot, [path], token).ConfigureAwait(false));
+                if (attachmentPath is not null)
+                {
+                    await WriteFileAsync(attachmentPath, attachment!.Value.ToArray(), token).ConfigureAwait(false);
+                }
+
+                return Failure("add", await _git.AddAsync(_checkoutRoot, added, token).ConfigureAwait(false));
             },
             ct);
     }

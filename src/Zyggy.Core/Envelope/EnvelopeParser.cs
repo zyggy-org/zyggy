@@ -314,12 +314,19 @@ public static class EnvelopeParser
 
             if (!ReadContinue(kind, worktree == true, out int? maxTurns, out EnvelopeId? continueFrom)
                 || !ReadModel(kind, out string? model)
-                || !JobType(out string? jobType))
+                || !JobType(out string? jobType)
+                || !AttachedFile(out string? fileName, out string? fileSha256))
             {
                 return false;
             }
 
-            job = new JobFields(project!, agent, worktree ?? false, allowedTools, reportBack, timeout, deadline, attempt ?? 1, branch, description, mandate, step, baseBranch, deliver, kind, fetchPath, fetchRef, command, maxTurns, continueFrom, model, jobType);
+            // Spec 62 §7: a file travels with a model job only.
+            if (fileName is not null && kind != JobKind.Model)
+            {
+                return Reject(FieldReader.Invalid("file_name", "requires kind: model"));
+            }
+
+            job = new JobFields(project!, agent, worktree ?? false, allowedTools, reportBack, timeout, deadline, attempt ?? 1, branch, description, mandate, step, baseBranch, deliver, kind, fetchPath, fetchRef, command, maxTurns, continueFrom, model, jobType, fileName, fileSha256);
             return true;
         }
 
@@ -638,7 +645,20 @@ public static class EnvelopeParser
             }
 
             // Spec 59 (Q2): the attached file's name and hash come together.
-            if (!Text("file_name", false, out string? fileName) || !Text("file_sha256", false, out string? fileSha256))
+            if (!AttachedFile(out string? fileName, out string? fileSha256) || !JobType(out string? jobType))
+            {
+                return false;
+            }
+
+            report = new ReportFields(status, reason, started, finished, duration, cost, inputTokens, outputTokens, numTurns, model, filesChanged, diffRef, mandate, step, fileName, fileSha256, maxTurns, cacheWriteTokens, cacheReadTokens, jobType);
+            return true;
+        }
+
+        // Spec 59 (Q2) on a report, spec 62 §7 on a job: an attached file's name (one path segment) and hash come together.
+        private bool AttachedFile(out string? fileName, out string? fileSha256)
+        {
+            fileSha256 = null;
+            if (!Text("file_name", false, out fileName) || !Text("file_sha256", false, out fileSha256))
             {
                 return false;
             }
@@ -653,18 +673,8 @@ public static class EnvelopeParser
                 return Reject(FieldReader.Invalid("file_sha256", "must be 64 lowercase hexadecimal characters"));
             }
 
-            if (fileName is null != fileSha256 is null)
-            {
-                return Reject(FieldReader.Invalid(fileName is null ? "file_name" : "file_sha256", "file_name and file_sha256 come together"));
-            }
-
-            if (!JobType(out string? jobType))
-            {
-                return false;
-            }
-
-            report = new ReportFields(status, reason, started, finished, duration, cost, inputTokens, outputTokens, numTurns, model, filesChanged, diffRef, mandate, step, fileName, fileSha256, maxTurns, cacheWriteTokens, cacheReadTokens, jobType);
-            return true;
+            return fileName is null == fileSha256 is null
+                || Reject(FieldReader.Invalid(fileName is null ? "file_name" : "file_sha256", "file_name and file_sha256 come together"));
         }
 
         private bool ReadContext(out ContextFields? context)
