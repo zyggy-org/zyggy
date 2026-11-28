@@ -202,8 +202,14 @@ internal sealed class WorktreeRun(GitClient git)
             return "not a worktree of " + project;
         }
 
+        return await CheckedOutElsewhereAsync(folder, jobId, ct).ConfigureAwait(false);
+    }
+
+    // Spec 61 §5 and spec 62 §1.1: "checked out <ref>, not zyggy/<id>" when the worktree's HEAD is another branch or detached, else null.
+    private async Task<string?> CheckedOutElsewhereAsync(string worktree, string jobId, CancellationToken ct)
+    {
         string branch = BranchFor(jobId);
-        var head = await git.RunAsync(folder, ["symbolic-ref", "-q", "HEAD"], null, ct).ConfigureAwait(false);
+        var head = await git.RunAsync(worktree, ["symbolic-ref", "-q", "HEAD"], null, ct).ConfigureAwait(false);
         return head.Succeeded && head.Stdout.Trim() == "refs/heads/" + branch
             ? null
             : "checked out " + (head.Succeeded ? head.Stdout.Trim() : "a detached HEAD") + ", not " + branch;
@@ -256,6 +262,15 @@ internal sealed class WorktreeRun(GitClient git)
         CancellationToken ct)
     {
         var branch = BranchFor(jobId);
+
+        // Spec 62 §1.1: a worktree the model left on another branch, or detached, is kept whole and listed — nothing is committed,
+        // pushed, removed or deleted; the run ends failed / git_error, a named branch is not changed.
+        if (await CheckedOutElsewhereAsync(worktree, jobId, ct).ConfigureAwait(false) is { } elsewhere)
+        {
+            List<string> keptLines = ["git_error: finish (" + elsewhere + ")", "worktree kept at " + worktree];
+            AddNotChanged(keptLines, namedBranch, "worktree kept");
+            return new WorktreeOutcome([], null, string.Join('\n', keptLines), "finish") { KeptWhy = "finish: " + elsewhere };
+        }
 
         // Spec 62 §1: each step that can end in "worktree kept" is tried once more after 5 s; a second failure keeps the folder.
         var status = await TwiceAsync(() => git.StatusPorcelainAsync(worktree, ct), ct).ConfigureAwait(false);

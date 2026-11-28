@@ -328,4 +328,40 @@ public sealed class WorktreeFinishRetryTests : IDisposable
             Pushes = new[] { "refs/heads/" + Branch(job) + ":refs/heads/" + Branch(job) },
         });
     }
+
+    // AC-3 (spec 62 slice 2), the named-branch case the integration test does not reach: a done run on a named branch whose worktree the
+    // model left on another branch is kept whole — nothing committed, pushed, removed or deleted — and the body says the named branch
+    // was not changed.
+    [Fact]
+    public async Task RunAsync_NamedDoneWorktreeOnAnotherBranch_KeptNothingTouchedNamedBranchNotChanged()
+    {
+        // Arrange
+        var job = await WorktreeJobAsync(branch: Name);
+        var answer = _h.Processes.Hook!;
+        _h.Processes.Hook = spec => spec.WorkingDirectory == WorktreePath(job) && spec.Arguments.Contains("-q") && spec.Arguments[^1] == "HEAD"
+            ? RecordingProcessRunner.Ok("refs/heads/other-work\n")
+            : answer(spec);
+
+        // Act
+        var reply = await _h.RunAdvancingAsync(job);
+
+        // Assert
+        new
+        {
+            reply.Status,
+            reply.Reason,
+            Body = Body(reply),
+            Touched = _h.Processes.Calls
+                .Where(c => RecordingProcessRunner.SubCommand(c) is "add" or "commit" or "push" or "branch" || (RecordingProcessRunner.SubCommand(c) == "worktree" && c.Arguments.Contains("remove")))
+                .Select(c => string.Join(' ', c.Arguments))
+                .ToList(),
+        }.Should().BeEquivalentTo(new
+        {
+            Status = ReportStatus.Failed,
+            Reason = "git_error",
+            Body = "done\n\ngit_error: finish (checked out refs/heads/other-work, not " + Branch(job) + ")\nworktree kept at " + WorktreePath(job)
+                + "\nbranch " + Name + " not changed: worktree kept\n",
+            Touched = Array.Empty<string>(),
+        });
+    }
 }
