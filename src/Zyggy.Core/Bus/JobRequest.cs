@@ -96,6 +96,62 @@ public sealed partial record JobRequest(
     /// </summary>
     public JobAttachment? Attachment { get; init; }
 
+    /// <summary>Gets the repository a <see cref="JobKind.ProjectAdd"/> job clones (spec 62 §8, job field <c>clone_url</c>). Set by <see cref="TryCreateProjectAdd"/>.</summary>
+    public string? CloneUrl { get; init; }
+
+    /// <summary>Gets the <c>devRoots</c> entry a <see cref="JobKind.ProjectAdd"/> job clones under (job field <c>dev_root</c>); <see langword="null"/> for the node's first.</summary>
+    public string? DevRoot { get; init; }
+
+    /// <summary>
+    /// Builds the request of <c>zyggy project add &lt;clone-url&gt; --to &lt;machine&gt; [--root &lt;devRoot&gt;] [--name &lt;folder&gt;]</c> (spec 62 §8): a
+    /// <see cref="JobKind.ProjectAdd"/> job whose <c>project</c> is the registry name the new project will have — <paramref name="name"/>,
+    /// else the URL's last path segment without <c>.git</c> — folded by the registry-name rule, so it routes by <c>to</c> like any job.
+    /// The URL has the parser's <c>clone_url</c> shape; whether the node may clone from it, and whether the root is one of its
+    /// <c>devRoots</c>, are the node's checks. Whether the target can run it is the submitter's capability check.
+    /// </summary>
+    /// <param name="to">The <c>--to</c> value.</param>
+    /// <param name="cloneUrl">The repository to clone, sent as <c>clone_url</c>.</param>
+    /// <param name="devRoot">The <c>--root</c> value, sent as <c>dev_root</c>; <see langword="null"/> for the node's first <c>devRoots</c> entry.</param>
+    /// <param name="name">The <c>--name</c> value; <see langword="null"/> derives the name from the URL.</param>
+    /// <param name="request">The request, when every value passes.</param>
+    /// <returns>The first refusal (field <c>clone_url</c>, <c>name</c>, <c>dev_root</c> or <c>to</c>), or <see langword="null"/>.</returns>
+    public static JobRequestError? TryCreateProjectAdd(string? to, string cloneUrl, string? devRoot, string? name, out JobRequest? request)
+    {
+        request = null;
+        if (!CloneUrls.IsValid(cloneUrl))
+        {
+            return new JobRequestError("clone_url", "clone_url " + CloneUrls.Rule);
+        }
+
+        string folded = Registry.ProjectName.Derive(name ?? LastSegment(cloneUrl));
+        if (!Registry.ProjectName.IsLabel(folded))
+        {
+            return new JobRequestError("name", "the project's name folds to no registry name ([a-z0-9-]); give --name");
+        }
+
+        if (devRoot is not null && (devRoot.Length == 0 || devRoot.Any(char.IsControl)))
+        {
+            return new JobRequestError("dev_root", "dev_root must be a path on one line");
+        }
+
+        JobRequestError? error = TryCreate(to, folded, null, null, null, null, $"Add the project {folded} from {cloneUrl}.\n", out JobRequest? created);
+        if (error is not null)
+        {
+            return error;
+        }
+
+        request = created! with { Kind = JobKind.ProjectAdd, CloneUrl = cloneUrl, DevRoot = devRoot };
+        return null;
+    }
+
+    // The URL's last path segment (after / or :), without a trailing / and without .git.
+    private static string LastSegment(string url)
+    {
+        string trimmed = url.TrimEnd('/');
+        string segment = trimmed[(trimmed.LastIndexOfAny(['/', ':']) + 1)..];
+        return segment.EndsWith(".git", StringComparison.OrdinalIgnoreCase) ? segment[..^4] : segment;
+    }
+
     /// <summary>
     /// Makes this request carry <paramref name="bytes"/> as its attached file (spec 62 §7): <paramref name="fileName"/> is one path
     /// segment of at most 200 characters, the job is a model job run by the node (not <c>fetch</c>, <c>command</c> or a session delivery;

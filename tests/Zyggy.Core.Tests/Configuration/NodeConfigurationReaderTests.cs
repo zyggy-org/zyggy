@@ -1066,6 +1066,41 @@ public sealed class NodeConfigurationReaderTests : IDisposable
         policy.FetchMaxBytes.Should().Be(4096);
     }
 
+    // Spec 62 AC-19: the target's projects.cloneFrom as written, through the policy the job runner reads; absent, null or a section
+    // without the key is the empty list, which refuses every project_add.
+    [Theory]
+    [InlineData("", new string[0])]
+    [InlineData("\"projects\": null,", new string[0])]
+    [InlineData("\"projects\": { },", new string[0])]
+    [InlineData("\"projects\": { \"cloneFrom\": [\"https://github.com/alice/\", \"git@github.com:alice/\"] },", new[] { "https://github.com/alice/", "git@github.com:alice/" })]
+    public async Task PolicySource_ProjectsCloneFrom_AsWrittenOrEmpty(string insert, string[] expected)
+    {
+        // Arrange
+        NodeConfiguration configuration = Read(WithTopLevel(insert)).Configuration!;
+
+        // Act
+        NodePolicy policy = await new NodeJsonPolicySource(configuration).GetAsync(TestContext.Current.CancellationToken);
+
+        // Assert
+        policy.CloneFrom.Should().Equal(expected);
+    }
+
+    // Spec 62 AC-19: a projects section that is not an object, or a cloneFrom that is not a list of non-blank texts, refuses the file,
+    // naming the key.
+    [Theory]
+    [InlineData("\"projects\": [],", "projects")]
+    [InlineData("\"projects\": { \"cloneFrom\": \"https://github.com/alice/\" },", "projects.cloneFrom")]
+    [InlineData("\"projects\": { \"cloneFrom\": [\"\"] },", "projects.cloneFrom")]
+    [InlineData("\"projects\": { \"cloneFrom\": [1] },", "projects.cloneFrom")]
+    public void Read_ProjectsCloneFromNotTextList_RefusedNamesKey(string insert, string field)
+    {
+        // Act
+        NodeConfigurationResult result = Read(WithTopLevel(insert));
+
+        // Assert
+        new { result.Error, result.Field }.Should().BeEquivalentTo(new { Error = NodeConfigurationError.InvalidField, Field = field }, result.ToString());
+    }
+
     private const string Section10Keys = "\"workHours\": { \"timezone\": \"Europe/Brussels\", \"days\": [\"Mon\",\"Tue\",\"Wed\",\"Thu\",\"Fri\"], \"from\": \"08:00\", \"to\": \"19:00\" }, \"maxConcurrentJobs\": 2, \"log\": { \"level\": \"Information\" },";
 
     private static string AsCentral(string json) =>

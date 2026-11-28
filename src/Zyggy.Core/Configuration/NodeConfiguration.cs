@@ -74,6 +74,12 @@ public sealed record NodeConfiguration(
     /// </summary>
     public int AttachMaxBytes { get; init; } = DefaultAttachMaxBytes;
 
+    /// <summary>
+    /// Gets <c>projects.cloneFrom</c> (spec 62 §8, Q3): on the target, the URL prefixes a <c>project_add</c> job may clone from; empty when
+    /// absent, which refuses every <c>project_add</c>.
+    /// </summary>
+    public IReadOnlyList<string> CloneFrom { get; init; } = [];
+
     /// <summary>The default of <c>jobs.attachMaxBytes</c>: 1 MB.</summary>
     public const int DefaultAttachMaxBytes = 1_048_576;
 

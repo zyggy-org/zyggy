@@ -33,6 +33,9 @@ public sealed partial class JobSubmitter
 
         // Spec 62 §7: the file sent with the job.
         "file_name", "file_sha256",
+
+        // Spec 62 §8: the repository a project_add job clones and the root it goes under.
+        "clone_url", "dev_root",
     ];
 
     private readonly BusRepository _bus;
@@ -99,7 +102,9 @@ public sealed partial class JobSubmitter
             request.Model,
             request.JobType,
             request.Attachment?.Name,
-            Sha256Of(request.Attachment));
+            Sha256Of(request.Attachment),
+            request.CloneUrl,
+            request.DevRoot);
         Model job;
         try
         {
@@ -158,6 +163,13 @@ public sealed partial class JobSubmitter
         {
             LogRefusing("kind");
             return new SubmitRefused("kind", $"kind command: machine {request.To.Value} does not advertise the command capability in its registry file");
+        }
+
+        // Spec 62 §8 (AC-22): an older node would run a project_add as a model job; send it only to a machine that advertises it.
+        if (request.Kind == JobKind.ProjectAdd && !await AdvertisesAsync(request.To, Registry.RegistryDocument.ProjectAddCapability, ct).ConfigureAwait(false))
+        {
+            LogRefusing("kind");
+            return new SubmitRefused("kind", $"kind project_add: machine {request.To.Value} does not advertise the project-add capability in its registry file");
         }
 
         // Spec 50 (AC-7): an older node treats `model` as an unknown field and would run its default model; send a job with a model
@@ -374,6 +386,16 @@ public sealed partial class JobSubmitter
         if (!string.Equals(j.FileSha256, Sha256Of(request.Attachment), StringComparison.Ordinal))
         {
             return "file_sha256";
+        }
+
+        if (!string.Equals(j.CloneUrl, request.CloneUrl, StringComparison.Ordinal))
+        {
+            return "clone_url";
+        }
+
+        if (!string.Equals(j.DevRoot, request.DevRoot, StringComparison.Ordinal))
+        {
+            return "dev_root";
         }
 
         if (!parsed.Body.Span.SequenceEqual(request.Body.Span))

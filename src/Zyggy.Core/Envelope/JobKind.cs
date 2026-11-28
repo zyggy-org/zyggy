@@ -11,4 +11,10 @@ public enum JobKind
 
     /// <summary><c>command</c>: the node runs the argv its own <c>node.json</c> <c>commands</c> lists under the job's <c>command</c> name; no model, no shell.</summary>
     Command,
+
+    /// <summary>
+    /// <c>project_add</c> (spec 62 §8): the node clones the job's <c>clone_url</c> into a <c>devRoots</c> entry as the new project named by
+    /// the job's <c>project</c>; no model. Sent only to a machine whose registry advertises <c>project_add</c>.
+    /// </summary>
+    ProjectAdd,
 }

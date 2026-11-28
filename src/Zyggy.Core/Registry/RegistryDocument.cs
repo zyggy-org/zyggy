@@ -53,6 +53,13 @@ public sealed record RegistryDocument(
     /// </summary>
     public const string AttachCapability = "attach";
 
+    /// <summary>
+    /// The capability a node publishes once its version runs <c>project_add</c> jobs and its <c>projects.cloneFrom</c> is not empty
+    /// (spec 62 §8); a sender sends a <c>project_add</c> only to such a machine, since an older node would run it as a model job. Written
+    /// <c>project-add</c>: a capability is a label (<c>[a-z0-9-]</c>), and a registry file with any other entry is refused by every reader.
+    /// </summary>
+    public const string ProjectAddCapability = "project-add";
+
     private const string TimestampFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'";
 
     /// <summary>

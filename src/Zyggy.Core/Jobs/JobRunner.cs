@@ -134,6 +134,13 @@ public sealed partial class JobRunner
         var id = job.Header.Id.Value;
         // Read first: pre-flight confines a path to the policy's devRoots (plan 14 A14).
         var policy = await _policy.GetAsync(ct).ConfigureAwait(false);
+
+        // Spec 62 §8: a project_add job names a project that must not exist yet, so it has a pre-flight of its own.
+        if (fields.Kind == JobKind.ProjectAdd)
+        {
+            return await ProjectAddAsync(id, fields, policy, started, ct).ConfigureAwait(false);
+        }
+
         var preFlight = await PreFlight.CheckAsync(fields, _git, _registry, policy.DevRoots, ct).ConfigureAwait(false);
 
         // Spec 62 §5: a name this node's snapshot lacks gets one more look after a scan that started no earlier than this run, so a
@@ -391,6 +398,32 @@ public sealed partial class JobRunner
         reply = WithBlocked(id, reply, blockedFile, hasResultLines);
         LogFinished(id, reply, result);
         return reply;
+    }
+
+    // Spec 62 §8 (AC-19): the clone source, the root, the name in a fresh scan and the target folder, refused before any process; a
+    // name the snapshot lacks gets the same one more look as a §6 miss, so a project made since the last scan is never cloned over.
+    private async Task<JobReply> ProjectAddAsync(string id, JobFields fields, NodePolicy policy, DateTimeOffset started, CancellationToken ct)
+    {
+        var checkedOut = ProjectAddPreFlight.Check(fields, _registry, policy.DevRoots, policy.CloneFrom);
+        if (checkedOut is PreFlightResult.Ok && RescanOnMiss is { } rescan)
+        {
+            LogRescanOnMiss(id);
+            await rescan(started, ct).ConfigureAwait(false);
+            checkedOut = ProjectAddPreFlight.Check(fields, _registry, policy.DevRoots, policy.CloneFrom);
+        }
+
+        if (checkedOut is PreFlightResult.Rejected rejected)
+        {
+            var reason = RunFailureReasonWire.ToWire(rejected.Reason);
+            LogRejected(id, reason, rejected.Check);
+            return Reply(ReportStatus.Rejected, reason, $"{reason}: {rejected.Check}\n", started);
+        }
+
+        // Slice 11 of spec 62 clones here. Until then no node advertises project_add, and a job that reaches this point anyway is
+        // refused with nothing created.
+        var unsupported = RunFailureReasonWire.ToWire(RunFailureReason.SchemaUnsupported);
+        LogRejected(id, unsupported, "project_add");
+        return Reply(ReportStatus.Rejected, unsupported, $"{unsupported}: project_add\n", started);
     }
 
     // Spec 59 Failure modes: the path's shape first (schema_unsupported: fetch_path), then fetch origin, the blob's size against

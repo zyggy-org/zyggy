@@ -150,6 +150,10 @@ public sealed class Envelope
         // Spec 62 §7: the file attached as jobs/<id>.att, named and hashed; absent keys keep every older job's bytes.
         AddOptional(entries, "file_name", job.FileName);
         AddOptional(entries, "file_sha256", job.FileSha256);
+
+        // Spec 62 §8: the repository a project_add job clones and the root it goes under; absent keys keep every older job's bytes.
+        AddOptional(entries, "clone_url", job.CloneUrl);
+        AddOptional(entries, "dev_root", job.DevRoot);
         return Create(entries, header, body);
     }
 

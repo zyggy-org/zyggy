@@ -239,7 +239,8 @@ public static partial class NodeConfigurationReader
             || !TrySupervision(root, machine, discovery, out SupervisionSettings supervision, out failure)
             || !TryAgentCore(root, out AgentCoreSettings agentCore, out failure)
             || !TryCommands(root, out IReadOnlyDictionary<string, Policy.NodeCommand> commands, out failure)
-            || !TryJobs(root, out int fetchMaxBytes, out int attachMaxBytes, out failure))
+            || !TryJobs(root, out int fetchMaxBytes, out int attachMaxBytes, out failure)
+            || !TryProjects(root, out IReadOnlyList<string> cloneFrom, out failure))
         {
             return failure;
         }
@@ -266,8 +267,44 @@ public static partial class NodeConfigurationReader
             Commands = commands,
             FetchMaxBytes = fetchMaxBytes,
             AttachMaxBytes = attachMaxBytes,
+            CloneFrom = cloneFrom,
             Outlook = OutlookSection(root),
         });
+    }
+
+    /// <summary>
+    /// The <c>projects</c> section (spec 62 §8): absent or <c>null</c> means no clone source; <c>cloneFrom</c> a list of non-blank URL
+    /// prefixes, absent or <c>null</c> meaning none. Unknown keys inside the section are ignored.
+    /// </summary>
+    private static bool TryProjects(JsonElement root, out IReadOnlyList<string> cloneFrom, out NodeConfigurationResult failure)
+    {
+        cloneFrom = [];
+        failure = null!;
+        if (!root.TryGetProperty("projects", out JsonElement section) || section.ValueKind == JsonValueKind.Null)
+        {
+            return true;
+        }
+
+        if (section.ValueKind != JsonValueKind.Object)
+        {
+            failure = Invalid("projects", "must be an object");
+            return false;
+        }
+
+        if (!section.TryGetProperty("cloneFrom", out JsonElement list) || list.ValueKind == JsonValueKind.Null)
+        {
+            return true;
+        }
+
+        if (list.ValueKind != JsonValueKind.Array
+            || list.EnumerateArray().Any(item => item.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(item.GetString())))
+        {
+            failure = Invalid("projects.cloneFrom", "must be a list of URL prefixes");
+            return false;
+        }
+
+        cloneFrom = [.. list.EnumerateArray().Select(item => item.GetString()!)];
+        return true;
     }
 
     /// <summary>

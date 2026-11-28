@@ -53,6 +53,15 @@ namespace Zyggy.Core.Envelope;
 /// <param name="FileSha256">
 /// The <c>file_sha256</c> of the attached file, 64 lowercase hexadecimal characters; signed with the job, so the signature covers the file.
 /// </param>
+/// <param name="CloneUrl">
+/// The <c>clone_url</c> of a <see cref="JobKind.ProjectAdd"/> job (spec 62 §8; mandatory there, refused on any other kind): the repository
+/// the node clones, one line without spaces, never starting with <c>-</c>; whether this node may clone from it is its own
+/// <c>projects.cloneFrom</c> check.
+/// </param>
+/// <param name="DevRoot">
+/// The optional <c>dev_root</c> of a <see cref="JobKind.ProjectAdd"/> job: the <c>devRoots</c> entry the project is created under;
+/// <see langword="null"/> uses the node's first entry.
+/// </param>
 public sealed record JobFields(
     string Project,
     string? Agent = null,
@@ -77,4 +86,6 @@ public sealed record JobFields(
     string? Model = null,
     string? JobType = null,
     string? FileName = null,
-    string? FileSha256 = null);
+    string? FileSha256 = null,
+    string? CloneUrl = null,
+    string? DevRoot = null);
