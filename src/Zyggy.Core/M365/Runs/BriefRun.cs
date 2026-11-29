@@ -11,6 +11,7 @@ using Zyggy.Core.M365.Mcp;
 using Zyggy.Core.M365.Tools;
 using Zyggy.Core.Memory;
 using Zyggy.Core.Models;
+using Zyggy.Core.Reminders;
 using Zyggy.Core.Secrets;
 
 namespace Zyggy.Core.M365.Runs;
@@ -30,7 +31,8 @@ internal sealed class BriefRun(
     IGraphReader reader,
     IModelRunner model,
     TimeProvider clock,
-    Func<DateTimeOffset, IReadOnlyList<DecidedLine>>? decided = null)
+    Func<DateTimeOffset, IReadOnlyList<DecidedLine>>? decided = null,
+    ReminderPaths? reminders = null)
 {
     private const string Prefix = "m365-brief: ";
     private const string Runbook = "runbook 13 \"Model run failed\"";
@@ -233,7 +235,7 @@ internal sealed class BriefRun(
             return new RunOutcome(signalExit?.Invoke() ?? 143, _stdout, _stderr);
         }
 
-        document = document with { Ideas = ideas.Lines, IdeasNote = ideas.Failure, IdeasOff = config.IdeasCap == 0, Decided = DecidedSince(store, today, now) };
+        document = WithReminders(document with { Ideas = ideas.Lines, IdeasNote = ideas.Failure, IdeasOff = config.IdeasCap == 0, Decided = DecidedSince(store, today, now) });
         var c = document.Counts;
         var summary = $"mail {c.NewMails} ({c.Urgent} urgent, {c.Important} important, {c.Other} other), files {c.Files + c.FilesOther}, replies {output.Replies}, z {document.Items.Count}, you {document.You.Count}, ideas {document.Ideas.Count}, facts {output.Facts}";
         Remember($"Morning brief {_date} written: {summary}, audit {verdict}");
@@ -340,6 +342,7 @@ internal sealed class BriefRun(
             IdeasOff = session.Configuration.IdeasCap == 0,
             Decided = DecidedSince(store, today, now),
         };
+        document = WithReminders(document);
         Remember($"Morning brief {_date} written: weekend, ideas {ideas.Lines.Count}");
         var (markdown, pageExceeded) = BriefRenderer.RenderMarkdown(document, session.Configuration.PageMaxLines, session.Configuration.PageMaxChars);
         document = document with { PageExceeded = pageExceeded };
@@ -409,6 +412,21 @@ internal sealed class BriefRun(
 
         DateOnly[] earlier = [.. store.BriefDates().Where(d => d < today)];
         return decided(earlier.Length > 0 ? store.Generated(earlier[^1]) : now.AddHours(-24));
+    }
+
+    // Spec 46 AC-9/AC-10: the reminder store, read by the binary alone after both model runs, so no model ever receives it; read only,
+    // never written. An unreadable store or a newer schema is a note in the section, never a failed brief. Without a store (the unit
+    // tests' runs) the section stays empty, so no test reads the developer's own state directory.
+    private BriefDocument WithReminders(BriefDocument document)
+    {
+        if (reminders is null)
+        {
+            return document;
+        }
+
+        return ReminderStore.Load(reminders) is { } kept
+            ? document with { Reminders = kept.Items }
+            : document with { RemindersNote = "store unreadable: " + reminders.RemindersFile };
     }
 
     private void RecordIdeas(BriefPaths briefPaths, DateOnly today, IdeasPart ideas)
