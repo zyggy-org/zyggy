@@ -5,7 +5,6 @@ using Zyggy.Core.Bus;
 using Zyggy.Core.Envelope;
 using Zyggy.Core.Registry;
 using Zyggy.Core.Tests.Infrastructure;
-using Zyggy.Integration.Infrastructure;
 
 using Model = Zyggy.Core.Envelope.Envelope;
 
@@ -106,7 +105,7 @@ public sealed class MandateGrantCommandTests : IAsyncLifetime
         (await _harness.CommitCountOnMainAsync(ct)).Should().Be(commits);
     }
 
-    // AC-18 (owner correction 2026-11-23): Central's node.json lists home-laptop in supervision.workMachines; a mandate for it whose
+    // AC-18 (owner correction 2026-11-23; spec 63 slice 3: on the supervised Central-shaped tree): Central's node.json lists home-laptop in supervision.workMachines; a mandate for it whose
     // allowed_tools grant the outlook verbs beside a code-running tool is granted (the node runs such a mail job with its read rules only).
     [Theory]
     [InlineData("Read,Bash(zyggy outlook *),Bash(python *)")]
@@ -116,17 +115,9 @@ public sealed class MandateGrantCommandTests : IAsyncLifetime
         // Arrange
         var ct = TestContext.Current.CancellationToken;
         string outbound = _harness.Scratch.File("outbound").Replace('\\', '/');
-        string nodeJson = NodeJson.Write(
-            _harness.Scratch.File("config-central-work-machines"),
-            CliHarness.Acme,
-            CliHarness.Central,
-            TestKeys.Acme1,
-            busLocalPath: _harness.Bus.SenderDir,
-            remote: TestHost.Remote.HttpsUrl!.ToString(),
-            secretsRoot: _harness.SecretsRoot,
-            claudePath: FakeClaude.ExecutablePath,
-            nodeDir: _harness.NodeDirOf("central-work-machines"),
-            extraTopLevelJson: "\"supervision\": { \"workMachines\": [\"home-laptop\"], \"outboundPaths\": [\"" + outbound + "\"] }");
+        string nodeJson = _harness.WriteCentralShaped(
+            "central-work-machines",
+            "{ \"project\": \"instance\", \"workMachines\": [\"home-laptop\"], \"outboundPaths\": [\"" + outbound + "\"] }");
         int commits = await _harness.CommitCountOnMainAsync(ct);
 
         // Act
@@ -449,8 +440,15 @@ public sealed class MandateGrantCommandTests : IAsyncLifetime
             options[overrides[i]] = overrides[i + 1];
         }
 
+        // Spec 63 slice 3: Central grants only where its supervisor can run, so the grant runs on the supervised Central configuration.
         string[] args = ["mandate", "grant", .. options.SelectMany(o => new[] { o.Key, o.Value })];
-        return _harness.RunAsync(args, nodeJson ?? _harness.CentralNodeJson, extraEnvironment: env, more: Clock, ct: ct);
+        (string supervised, Dictionary<string, string?> environment) = _harness.SupervisedCentral();
+        foreach (var (name, value) in env ?? new Dictionary<string, string?>())
+        {
+            environment[name] = value;
+        }
+
+        return _harness.RunAsync(args, nodeJson ?? supervised, extraEnvironment: environment, more: Clock, ct: ct);
     }
 
     private async Task<string> GrantAsync(CancellationToken ct)

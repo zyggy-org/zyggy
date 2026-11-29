@@ -348,7 +348,8 @@ public sealed class SessionTaskCommandTests : IAsyncLifetime
             args.Add("--sessions");
         }
 
-        var (exit, console) = await _harness.RunAsync([.. args], _harness.CentralNodeJson, more: Clock, ct: ct);
+        (string central, Dictionary<string, string?> health) = _harness.SupervisedCentral(); // spec 63 slice 3: a grant needs a supervisor that can run
+        var (exit, console) = await _harness.RunAsync([.. args], central, extraEnvironment: health, more: Clock, ct: ct);
         exit.Should().Be(0, console.Stderr);
         return console.Stdout.Split(' ', 3)[1].Trim();
     }

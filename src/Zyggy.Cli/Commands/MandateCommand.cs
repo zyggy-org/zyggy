@@ -8,6 +8,7 @@ using Zyggy.Core.Bus;
 using Zyggy.Core.Configuration;
 using Zyggy.Core.Envelope;
 using Zyggy.Core.Memory;
+using Zyggy.Core.Supervision;
 using Zyggy.Core.Tenancy;
 using Zyggy.Core.Verbs;
 
@@ -236,11 +237,25 @@ internal static class MandateCommand
             given.PerStep ?? MandateFields.DefaultMaxJobsPerStep,
             grants.Count == 0 ? null : grants,
             given.Sessions);
+
+        // Spec 63 (AC-6, AC-7): a mandate nothing would supervise is refused before anything is signed; a runtime cause only warns.
+        SupervisionReadiness? readiness = await SupervisionLine.ReadAsync(configuration, services, environment, ct);
+        if (readiness is { Kind: SupervisionCauseKind.Settings })
+        {
+            await io.Error.WriteLineAsync(SupervisionLine.Refusal(readiness));
+            return ExitCodes.Configuration;
+        }
+
         AskDecideResult result = await services.GetRequiredService<MandateGranter>().GrantAsync(to, fields, ct);
         switch (result)
         {
             case AskDecidePublished published:
                 await io.Out.WriteAsync(RenderGrant(published.Id, to, fields));
+                if (readiness is { Kind: SupervisionCauseKind.Runtime })
+                {
+                    await io.Error.WriteLineAsync(SupervisionLine.Warning(readiness));
+                }
+
                 if (!published.Pushed)
                 {
                     await io.Out.WriteLineAsync("(not pushed yet: the next bus write on this machine pushes it)");

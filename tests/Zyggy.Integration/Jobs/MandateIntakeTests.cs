@@ -358,7 +358,8 @@ public sealed class MandateIntakeTests : IAsyncLifetime
             "mandate", "grant", "--to", to, "--project", Project, "--goal", "Build the shop", "--spec", "_specs/12-shop.md", "--spec-commit", "0123456789abcdef0123456789abcdef01234567",
             "--allowed-tools", "Read,Edit", "--max-jobs", maxJobs, "--expires", "3d",
         ];
-        var (exit, console) = await _harness.RunAsync(args, _harness.CentralNodeJson, more: clock is null ? null : s => s.AddSingleton<TimeProvider>(clock), ct: ct);
+        (string central, Dictionary<string, string?> health) = _harness.SupervisedCentral(); // spec 63 slice 3: a grant needs a supervisor that can run
+        var (exit, console) = await _harness.RunAsync(args, central, extraEnvironment: health, more: clock is null ? null : s => s.AddSingleton<TimeProvider>(clock), ct: ct);
         exit.Should().Be(0, console.Stderr);
         return console.Stdout.Split(' ', 3)[1];
     }

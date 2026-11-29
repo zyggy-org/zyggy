@@ -45,6 +45,14 @@ internal static class SupervisionLine
     public static string Render(SupervisionReadiness readiness) =>
         readiness.IsReady ? "supervisor: " + readiness.Text : "supervisor: cannot run: " + readiness.Text + " — " + readiness.Remedy;
 
+    /// <summary>Spec 63 (AC-6): the grant's refusal on a settings cause.</summary>
+    public static string Refusal(SupervisionReadiness readiness) =>
+        "zyggy: refused: supervision cannot run: " + readiness.Text + " — " + readiness.Remedy;
+
+    /// <summary>Spec 63 (AC-7): the grant's warning on a runtime cause; the mandate is granted.</summary>
+    public static string Warning(SupervisionReadiness readiness) =>
+        "zyggy: warning: the supervisor cannot run now: " + readiness.Text + " — " + readiness.Remedy;
+
     /// <summary>Names only; a scan that fails is cause 3 with <c>(projects: scan failed)</c>.</summary>
     private static IReadOnlyList<string>? Scan(NodeConfiguration configuration, IServiceProvider services, CancellationToken ct)
     {

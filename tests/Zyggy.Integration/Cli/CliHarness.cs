@@ -28,6 +28,8 @@ internal sealed class CliHarness : IAsyncDisposable
 
     public static readonly MachineName WorkLaptop = MachineName.Parse("work-laptop");
 
+    private StubHealthServer? _readyHealth;
+
     private CliHarness()
     {
         Bus = new BusRepoFixture(Acme);
@@ -171,6 +173,18 @@ internal sealed class CliHarness : IAsyncDisposable
     /// <summary>The environment that points a verb's health read at <paramref name="url"/> (<c>ZYGGY_HEALTH_URL</c>).</summary>
     public static Dictionary<string, string?> HealthAt(Uri url) => new() { ["ZYGGY_HEALTH_URL"] = url.ToString() };
 
+    /// <summary>
+    /// Spec 63 slice 3: a Central <c>node.json</c> whose supervisor is ready — the Central-shaped tree with <c>supervision.project</c>
+    /// <c>instance</c> — and the environment that points its health read at a stand-in answering ok, so <c>zyggy mandate grant</c> grants
+    /// as before the readiness check. Same bus checkout as <see cref="CentralNodeJson"/>; its own node folder
+    /// (<see cref="NodeDirOf"/>(<c>central-supervised</c>)).
+    /// </summary>
+    public (string NodeJson, Dictionary<string, string?> Environment) SupervisedCentral()
+    {
+        _readyHealth ??= StartHealth(claudeAuthOk: true);
+        return (WriteCentralShaped("central-supervised", "{ \"project\": \"instance\" }"), HealthAt(_readyHealth.Url));
+    }
+
     /// <summary>The test-side registrations on top of the production ones: the doorbell, the fixture's git configuration, no jitter, recorded processes.</summary>
     public void Configure(IServiceCollection services)
     {
@@ -233,6 +247,11 @@ internal sealed class CliHarness : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        if (_readyHealth is not null)
+        {
+            await _readyHealth.DisposeAsync();
+        }
+
         Scratch.Dispose();
         await Bus.DisposeAsync();
     }

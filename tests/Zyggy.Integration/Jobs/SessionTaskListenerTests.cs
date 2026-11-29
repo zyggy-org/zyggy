@@ -99,7 +99,8 @@ public sealed class SessionTaskListenerTests : IAsyncLifetime
             "mandate", "grant", "--to", "home-laptop", "--project", Project, "--goal", "Build the shop", "--spec", "_specs/12-shop.md", "--spec-commit", "0123456789abcdef0123456789abcdef01234567",
             "--allowed-tools", "Read,Edit", "--max-jobs", "3", "--expires", "3d", "--sessions",
         ];
-        var (exit, console) = await _harness.RunAsync(args, _harness.CentralNodeJson, ct: ct);
+        (string central, Dictionary<string, string?> health) = _harness.SupervisedCentral(); // spec 63 slice 3: a grant needs a supervisor that can run
+        var (exit, console) = await _harness.RunAsync(args, central, extraEnvironment: health, ct: ct);
         exit.Should().Be(0, console.Stderr);
         return console.Stdout.Split(' ', 3)[1].Trim();
     }
