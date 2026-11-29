@@ -18,7 +18,8 @@ namespace Zyggy.Core.Bus;
 /// <param name="Options">The options the agent sees, 0–5 lines.</param>
 /// <param name="Session">The asking session's 8-character id, from a session.</param>
 /// <param name="Job">The asking job's id, from a job run.</param>
-public sealed record QuestionRequest(string Project, string Text, string Default, IReadOnlyList<string> Options, string? Session = null, EnvelopeId? Job = null);
+/// <param name="Topic">The question's <c>topic</c>: <see cref="QuestionFields.MemoryTopic"/> for a memory question (deliverable 48), else <see langword="null"/>.</param>
+public sealed record QuestionRequest(string Project, string Text, string Default, IReadOnlyList<string> Options, string? Session = null, EnvelopeId? Job = null, string? Topic = null);
 
 /// <summary>What Central decides (deliverable 18, "Questions and decisions").</summary>
 /// <param name="InReplyTo">The question, report, job or mandate the decision settles.</param>
@@ -128,7 +129,7 @@ public sealed partial class QuestionAsker
             _signer,
             _signWith,
             me.Tenant,
-            () => Model.CreateQuestion(header, new QuestionFields(request.Project, request.Default, request.Options, request.Session, request.Job), AskDecideSupport.Body(request.Text)),
+            () => Model.CreateQuestion(header, new QuestionFields(request.Project, request.Default, request.Options, request.Session, request.Job, request.Topic), AskDecideSupport.Body(request.Text)),
             ct).ConfigureAwait(false);
         if (signed is null)
         {
