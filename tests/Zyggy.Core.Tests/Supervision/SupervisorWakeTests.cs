@@ -174,6 +174,116 @@ public sealed class SupervisorWakeTests
         next.Should().BeTrue();
     }
 
+    // Spec 63 AC-3: one line per change of readiness, none per pass: ready -> not ready -> ready, each held over several passes.
+    [Fact]
+    public void Watch_ReadinessFlipsOverManyPasses_ChangedOncePerFlip()
+    {
+        // Arrange
+        var watch = new SupervisorReadinessWatch();
+        SupervisionReadiness ready = SupervisionReadiness.Check(true, "desk", ["desk"], false, null);
+        SupervisionReadiness notSet = SupervisionReadiness.Check(true, null, ["desk"], false, null);
+        SupervisionReadiness[] passes = [ready, ready, notSet, notSet, notSet, ready, ready];
+
+        // Act
+        bool[] changed = [.. passes.Select(watch.Changed)];
+
+        // Assert
+        changed.Should().Equal(true, false, true, false, false, true, false);
+    }
+
+    // Spec 63 AC-3: another project name is another readiness; another list of names found for the same cause is not.
+    [Fact]
+    public void Watch_ProjectRenamedVersusNamesFoundChanged_OnlyTheRenameIsAChange()
+    {
+        // Arrange
+        var watch = new SupervisorReadinessWatch();
+        SupervisionReadiness[] passes =
+        [
+            SupervisionReadiness.Check(true, "shop", ["desk"], false, null),
+            SupervisionReadiness.Check(true, "shop", ["desk", "web"], false, null),
+            SupervisionReadiness.Check(true, "shoop", ["desk", "web"], false, null),
+        ];
+
+        // Act
+        bool[] changed = [.. passes.Select(watch.Changed)];
+
+        // Assert
+        changed.Should().Equal(true, false, true);
+    }
+
+    // Spec 63 AC-3: which event gets a waits line while the supervisor cannot run, a data row per case.
+    [Theory]
+    [InlineData("report-active", false, 0, "", false, true)]
+    [InlineData("question", false, 0, "", false, true)]
+    [InlineData("report-active", true, 0, "", false, false)]
+    [InlineData("report-active", false, 2, "", false, false)]
+    [InlineData("report-active", false, 1, "", false, true)]
+    [InlineData("report-paused", false, 0, "", false, false)]
+    [InlineData("report-none", false, 0, "", false, false)]
+    [InlineData("question", false, 0, "work", false, false)]
+    [InlineData("question", false, 0, "work", true, true)]
+    [InlineData("report-active", false, 0, "ready", false, false)]
+    public void Watch_Waiting_NamesOnlyEventsThatWouldStartARun(string kind, bool handled, int attempts, string flags, bool outbound, bool named)
+    {
+        // Arrange
+        var watch = new SupervisorReadinessWatch();
+        SupervisorEvent supervisorEvent = Event(kind, handled);
+        SupervisionReadiness readiness = flags == "ready"
+            ? SupervisionReadiness.Check(true, "desk", ["desk"], false, null)
+            : SupervisionReadiness.Check(true, null, [], false, null);
+
+        // Act
+        IReadOnlyList<SupervisorEvent> waiting = watch.Waiting(readiness, [supervisorEvent], _ => attempts, _ => flags == "work", outbound);
+
+        // Assert
+        waiting.Should().HaveCount(named ? 1 : 0);
+    }
+
+    // Spec 63 AC-3: an event named once is not named again while it waits, whatever passes and flips come between.
+    [Fact]
+    public void Watch_EventStillWaiting_NamedOnce()
+    {
+        // Arrange
+        var watch = new SupervisorReadinessWatch();
+        SupervisorEvent waiting = Event("report-active", false);
+        SupervisionReadiness notSet = SupervisionReadiness.Check(true, null, [], false, null);
+        SupervisionReadiness ready = SupervisionReadiness.Check(true, "desk", ["desk"], false, null);
+        watch.Waiting(notSet, [waiting], _ => 0, _ => false, false);
+        watch.Waiting(ready, [waiting], _ => 0, _ => false, false);
+
+        // Act
+        IReadOnlyList<SupervisorEvent> again = watch.Waiting(notSet, [waiting], _ => 0, _ => false, false);
+
+        // Assert
+        again.Should().BeEmpty();
+    }
+
+    // Spec 63 AC-3: an id is forgotten once its event is decided, so the memory is bounded by the open events.
+    [Fact]
+    public void Watch_EventDecided_Forgotten()
+    {
+        // Arrange
+        var watch = new SupervisorReadinessWatch();
+        SupervisorEvent open = Event("report-active", false);
+        SupervisionReadiness notSet = SupervisionReadiness.Check(true, null, [], false, null);
+        watch.Waiting(notSet, [open], _ => 0, _ => false, false);
+        watch.Waiting(notSet, [open with { Handled = true }], _ => 0, _ => false, false);
+
+        // Act: were the id still remembered, the event would not be named
+        IReadOnlyList<SupervisorEvent> named = watch.Waiting(notSet, [open], _ => 0, _ => false, false);
+
+        // Assert
+        named.Should().ContainSingle().Which.Should().Be(open);
+    }
+
+    private SupervisorEvent Event(string kind, bool handled) => kind switch
+    {
+        "question" => new SupervisorEvent(Id(), SupervisorEventKind.Question, HomeLaptop, null, null, handled),
+        "report-paused" => new SupervisorEvent(Id(), SupervisorEventKind.Report, HomeLaptop, MandateId, MandateState.Paused, handled),
+        "report-none" => new SupervisorEvent(Id(), SupervisorEventKind.Report, HomeLaptop, null, null, handled),
+        _ => new SupervisorEvent(Id(), SupervisorEventKind.Report, HomeLaptop, MandateId, MandateState.Active, handled),
+    };
+
     private EnvelopeId Id() => EnvelopeId.New(Granted.AddMinutes(++_sequence));
 
     private DecisionRecord Decision(EnvelopeId inReplyTo, DecisionKind kind, string? step = null, IReadOnlyList<string>? evidence = null)

@@ -95,10 +95,9 @@ internal sealed partial class SupervisorWake : IDisposable
     private readonly Dictionary<string, string?> _models = new(StringComparer.Ordinal);
     private Task _run = Task.CompletedTask;
     private bool _running;
-    private bool _announced;
     private bool _capLogged;
     private readonly SettingsInUse? _settings;
-    private string? _unknownLogged;
+    private readonly SupervisorReadinessWatch _watch = new();
     private string? _tableLogged;
     private string? _lastFailure;
     private readonly OwnerNotifier? _owner;
@@ -106,7 +105,6 @@ internal sealed partial class SupervisorWake : IDisposable
     private readonly TimeSpan _ownerTick;
     private Task _tick = Task.CompletedTask;
     private bool _ticking;
-    private bool _stoppedLogged;
 
     public SupervisorWake(
         BusInventory inventory,
@@ -220,15 +218,6 @@ internal sealed partial class SupervisorWake : IDisposable
         try
         {
             runEnded?.Invoke();
-            if (!_announced)
-            {
-                _announced = true;
-                if (Keys().Project is null)
-                {
-                    LogNoProject();
-                }
-            }
-
             if (full)
             {
                 await PassAsync(ct).ConfigureAwait(false);
@@ -268,7 +257,18 @@ internal sealed partial class SupervisorWake : IDisposable
             LogArrived(arrived);
         }
 
-        if (OwnerStopped())
+        // Spec 63: one line per change of readiness, and one per event that waits while no run can start; the stop marker is cause 4,
+        // so its waiting events are named before the pass returns on it.
+        bool stopped = SupervisionSwitch.IsStopped(_options.NodeDir);
+        SupervisionReadiness readiness = SupervisionReadiness.Check(true, keys.Project, ProjectsFound(), stopped, null);
+        NoteReadiness(readiness);
+        foreach (SupervisorEvent waiting in _watch.Waiting(readiness, all, Attempts, keys.WorkMachines.Contains, keys.OutboundPaths.Count > 0))
+        {
+            LogWaits(waiting.Kind == SupervisorEventKind.Report ? "report" : "question", waiting.Id.Value, readiness.Text);
+        }
+
+        // Deliverable 18 ("Stop"): while the owner's marker is in the node folder no run starts; the node-written decisions and the mail go on.
+        if (stopped)
         {
             return;
         }
@@ -291,7 +291,9 @@ internal sealed partial class SupervisorWake : IDisposable
                 ct).ConfigureAwait(false);
         }
 
-        if (SupervisorStep.Next([.. events.Where(e => Attempts(e) < MaxAttempts)]) is not { } next || ProjectDirectory(keys.Project) is not { } directory)
+        if (!readiness.IsReady
+            || SupervisorStep.Next([.. events.Where(e => Attempts(e) < MaxAttempts)]) is not { } next
+            || !_registry.TryResolve(keys.Project!, out string? directory))
         {
             return;
         }
@@ -333,25 +335,34 @@ internal sealed partial class SupervisorWake : IDisposable
         _run = Task.Run(() => StepAsync(next, directory, attempt, keys, model.Model, stop), CancellationToken.None);
     }
 
-    // Deliverable 18 ("Stop"): while the owner's marker is in the node folder no run starts; the node-written decisions and the mail go on.
-    private bool OwnerStopped()
+    // Spec 63: the line of a change of readiness; today's wording for the project and stop causes (the wake never sees causes 1, 5, 6).
+    private void NoteReadiness(SupervisionReadiness readiness)
     {
-        bool stopped = SupervisionSwitch.IsStopped(_options.NodeDir);
-        if (stopped != _stoppedLogged)
+        if (!_watch.Changed(readiness))
         {
-            _stoppedLogged = stopped;
-            if (stopped)
-            {
-                LogOwnerStopped();
-            }
-            else
-            {
-                LogOwnerStarted();
-            }
+            return;
         }
 
-        return stopped;
+        switch (readiness.Cause)
+        {
+            case SupervisionCause.Ready:
+                LogReady(readiness.Project!);
+                break;
+            case SupervisionCause.ProjectNotSet:
+                LogNoProject();
+                break;
+            case SupervisionCause.ProjectNotFound:
+                LogUnknownProject(readiness.Project!);
+                break;
+            case SupervisionCause.Stopped:
+                LogOwnerStopped();
+                break;
+        }
     }
+
+    // "Found on this machine" in the node: the names of the latest scan that resolve to a folder, as a run's directory is resolved.
+    private string[] ProjectsFound() =>
+        [.. (_registry.Current?.Projects ?? []).Select(p => p.Name).Where(n => _registry.TryResolve(n, out _))];
 
     // Deliverable 18 ("The owner's view"): one mail per change of the waiting list, and the decisions handed to the morning brief.
     private async Task OwnerPassAsync(CancellationToken ct)
@@ -491,28 +502,6 @@ internal sealed partial class SupervisorWake : IDisposable
         }
     }
 
-    private string? ProjectDirectory(string? project)
-    {
-        if (project is null)
-        {
-            return null;
-        }
-
-        if (_registry.TryResolve(project, out string? path))
-        {
-            _unknownLogged = null;
-            return path;
-        }
-
-        if (!string.Equals(_unknownLogged, project, StringComparison.Ordinal))
-        {
-            _unknownLogged = project;
-            LogUnknownProject(project);
-        }
-
-        return null;
-    }
-
     // One bounded run on one event; whatever happens it ends in the run line and the next pass.
     private async Task StepAsync(SupervisorEvent supervisorEvent, string directory, int attempt, SupervisorKeys keys, string? model, CancellationToken ct)
     {
@@ -626,8 +615,11 @@ internal sealed partial class SupervisorWake : IDisposable
     [LoggerMessage(Level = LogLevel.Warning, Message = "supervisor: stopped by the owner; no run starts until zyggy supervise start")]
     private partial void LogOwnerStopped();
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "supervisor: started again by the owner")]
-    private partial void LogOwnerStarted();
+    [LoggerMessage(Level = LogLevel.Information, Message = "supervisor: ready in {Project}")]
+    private partial void LogReady(string project);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "supervisor: {Kind} {Event} waits, no run starts: {Cause}")]
+    private partial void LogWaits(string kind, string @event, string cause);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "supervisor: hourly cap of {Cap} run(s) reached; the next event waits")]
     private partial void LogCapReached(int cap);

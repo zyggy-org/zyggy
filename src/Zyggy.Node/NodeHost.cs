@@ -196,6 +196,11 @@ public static class NodeHost
             {
                 builder.Services.AddSupervisorWake();
             }
+            else
+            {
+                // Spec 63: no wake is registered, so the node says once at start why no supervisor run will ever start.
+                logger.ForContext<NodeHostMarker>().Warning("supervisor: off, supervision.enabled is false");
+            }
         }
         builder.Services.AddJobDispatcher();
         builder.Services.AddSingleton<NodeExitState>();
