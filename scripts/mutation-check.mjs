@@ -3,14 +3,21 @@
 // Installed as <project>/scripts/mutation-check.mjs.
 //
 //   node scripts/mutation-check.mjs --slice <name> --base <commit> [--feature <FeatureName>] [--files <path>...]
+//          [--test-project <csproj>...] [--test-filter <expression>] [--runner vstest|mtp]
+//
+// The spec is <specs>/<Feature>/spec.md or, an older single-file layout, <specs>/<Feature>.md; the evidence goes to
+// <specs>/<Feature>/ in both. --test-project replaces the Pack values' test projects for this run; --test-filter (a dotnet test
+// --filter expression, such as the slice gate's FullyQualifiedName~<Class>) limits the tests Stryker.NET runs; --runner
+// overrides the runner picked from the test projects (pickRunner): mtp for testing platform applications and for xunit.v3 and
+// TUnit, whose tests run outside the VSTest host where Stryker.NET's VSTest runner cannot activate a mutant; vstest otherwise.
 //
 // 1. The files: the production files the slice changed since --base (git diff and untracked files), under src/ only,
 //    without tests, generated code, markup-only .razor files and resources; --files replaces the list.
 //    The lines (2.6.5): per file the line ranges the slice added or modified (git diff -U0 against --base); a file that
 //    is untracked counts whole. A listed file without a changed line is not mutated.
 // 2. Stryker.NET (the local tool dotnet-stryker, pinned in .config/dotnet-tools.json) runs once per production project,
-//    on the Microsoft testing platform runner (-t mtp), mutating only those lines, with every test project of
-//    CLAUDE.md § Project settings, Pack values **Test projects**; the full JSON and HTML report go to
+//    on the runner the test projects need (-t mtp or -t vstest), mutating only those lines, with every test project of
+//    CLAUDE.md § Project settings, Pack values **Test projects** (or --test-project); the full JSON and HTML report go to
 //    artifacts/mutation/<slice>/ (ignored by git). Each changed range is one --mutate pattern with a Stryker.NET text
 //    span, "File.cs{first..last}": Stryker.NET's mutate filter takes the indices of the first and the last character,
 //    not line numbers, so each line range is turned into its character span (characterSpans).
@@ -247,20 +254,88 @@ export function evidence({ slice, base, threshold, files, line, mutants, previou
   ].join('\n');
 }
 
-function parseArgs(argv) {
-  const options = { files: null };
+export const RUNNERS = ['vstest', 'mtp'];
+
+export function parseArgs(argv) {
+  const options = { files: null, testProjects: null };
+  const list = (i) => {
+    const values = [];
+    while (i + 1 < argv.length && !argv[i + 1].startsWith('--')) values.push(argv[++i]);
+    return [values, i];
+  };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
-    if (arg === '--slice' || arg === '--base' || arg === '--feature') options[arg.slice(2)] = argv[++i];
-    else if (arg === '--files') {
-      options.files = [];
-      while (i + 1 < argv.length && !argv[i + 1].startsWith('--')) options.files.push(argv[++i]);
+    if (arg === '--slice' || arg === '--base' || arg === '--feature' || arg === '--runner') options[arg.slice(2)] = argv[++i];
+    else if (arg === '--test-filter') {
+      options.testFilter = argv[++i];
+      if (!options.testFilter) throw new Error('--test-filter takes a dotnet test --filter expression');
+    } else if (arg === '--files') [options.files, i] = list(i);
+    else if (arg === '--test-project') {
+      [options.testProjects, i] = list(i);
+      options.testProjects = options.testProjects.map(slash);
+      if (options.testProjects.length === 0 || options.testProjects.some((p) => !p.endsWith('.csproj'))) {
+        throw new Error('--test-project takes one or more .csproj paths, relative to the project root');
+      }
     } else throw new Error(`unknown option ${arg}`);
   }
   if (!options.slice || !/^[\w.-]+$/.test(options.slice)) throw new Error('--slice <name> is required (letters, digits, _ . - only)');
   if (!options.base) throw new Error('--base <commit> is required: the commit the slice started from');
-  if (options.feature !== undefined && !/^[\w.-]+$/.test(options.feature)) throw new Error('--feature takes the name of a folder under the specs folder');
+  if (options.feature !== undefined) options.feature = options.feature.replace(/\.md$/, '');
+  if (options.feature !== undefined && !/^[\w.-]+$/.test(options.feature)) throw new Error('--feature takes the name of a spec under the specs folder (<F>/spec.md or <F>.md)');
+  if (options.runner !== undefined && !RUNNERS.includes(options.runner)) throw new Error(`--runner takes ${RUNNERS.join(' or ')}`);
   return options;
+}
+
+/**
+ * Where a feature's spec is: the folder layout <specs>/<F>/spec.md, or the single-file layout <specs>/<F>.md (the folder layout
+ * wins when both exist). The evidence goes to <specs>/<F>/ in both layouts. exists(path) checks a path relative to the root.
+ */
+export function specLocation(specsDir, feature, exists) {
+  const folder = `${specsDir}/${feature}/spec.md`;
+  const single = `${specsDir}/${feature}.md`;
+  const evidenceDir = `${specsDir}/${feature}`;
+  if (exists(folder)) return { spec: folder, evidenceDir };
+  if (exists(single)) return { spec: single, evidenceDir };
+  return null;
+}
+
+/**
+ * Test frameworks whose tests run inside the test executable itself, never inside the VSTest host: Stryker.NET's VSTest runner
+ * activates a mutant and captures coverage by setting a static field in the VSTest host process, so with these it reports every
+ * mutant as surviving (and "test coverage capture failed"); their executables speak the testing platform protocol, so mtp works.
+ */
+const OUT_OF_HOST = /^(?:xunit\.v3(?:\..+)?|TUnit(?:\..+)?)$/i;
+
+/**
+ * The Stryker.NET test runner: the --runner option, else the one that can drive the test projects: mtp for a project that is a
+ * testing platform application (IsTestingPlatformApplication true) or uses a framework that runs outside the VSTest host
+ * (xunit.v3, TUnit), vstest for the others; a mix is an error (one Stryker run takes one runner).
+ * projects: [{ isTestingPlatform: the evaluated property, packages: the PackageReference names }].
+ */
+export function pickRunner(option, projects) {
+  if (option) return { runner: option };
+  const mtp = projects.map((p) => String(p.isTestingPlatform ?? '').trim().toLowerCase() === 'true' || (p.packages ?? []).some((n) => OUT_OF_HOST.test(n)));
+  if (mtp.length && mtp.every(Boolean)) return { runner: 'mtp' };
+  if (!mtp.some(Boolean)) return { runner: 'vstest' };
+  return { error: 'the test projects need different test runners: choose one with --runner vstest|mtp and the matching --test-project' };
+}
+
+/** A test project's runner facts from `dotnet msbuild -getProperty:IsTestingPlatformApplication -getItem:PackageReference` (JSON after any restore lines); null without JSON. */
+export function projectProbe(output) {
+  const text = String(output ?? '');
+  const start = text.search(/^\{/m);
+  if (start < 0) return null;
+  try {
+    const json = JSON.parse(text.slice(start, text.lastIndexOf('}') + 1));
+    return { isTestingPlatform: json.Properties?.IsTestingPlatformApplication ?? '', packages: (json.Items?.PackageReference ?? []).map((i) => i.Identity) };
+  } catch {
+    return null;
+  }
+}
+
+/** The Stryker.NET config file the check writes for options the command line does not take. */
+export function strykerConfig({ testFilter }) {
+  return { 'stryker-config': { 'test-case-filter': testFilter } };
 }
 
 function git(root, args) {
@@ -297,9 +372,10 @@ function featureOfBranch(root, specsDir) {
   }
   const dir = join(root, specsDir);
   if (!branch || branch === 'HEAD' || !existsSync(dir)) return null;
-  const named = readdirSync(dir).filter((name) => {
-    const spec = join(dir, name, 'spec.md');
-    return existsSync(spec) && readFileSync(spec, 'utf8').split(/^## /m).find((s) => s.startsWith('Status'))?.includes(branch);
+  const names = new Set(readdirSync(dir).map((name) => name.replace(/\.md$/, '')));
+  const named = [...names].filter((name) => {
+    const found = specLocation(slash(specsDir), name, (p) => existsSync(join(root, p)) && statSync(join(root, p)).isFile());
+    return found && readFileSync(join(root, found.spec), 'utf8').split(/^## /m).find((s) => s.startsWith('Status'))?.includes(branch);
   });
   return named.length === 1 ? named[0] : null;
 }
@@ -345,7 +421,7 @@ function main() {
   try {
     options = parseArgs(process.argv.slice(2));
   } catch (error) {
-    fail(EXIT.usage, `mutation-check: ${error.message}\nUsage: node scripts/mutation-check.mjs --slice <name> --base <commit> [--feature <FeatureName>] [--files <path>...]`);
+    fail(EXIT.usage, `mutation-check: ${error.message}\nUsage: node scripts/mutation-check.mjs --slice <name> --base <commit> [--feature <FeatureName>] [--files <path>...] [--test-project <csproj>...] [--test-filter <expression>] [--runner vstest|mtp]`);
   }
   const claude = join(root, 'CLAUDE.md');
   const settings = readSettings(existsSync(claude) ? readFileSync(claude, 'utf8') : '');
@@ -355,10 +431,13 @@ function main() {
     fail(EXIT.usage, `mutation-check: --base ${options.base} is not a commit of this repository`);
   }
   const feature = options.feature ?? featureOfBranch(root, settings.specsDir);
-  if (!feature || !existsSync(join(root, settings.specsDir, feature, 'spec.md'))) {
-    fail(EXIT.usage, `mutation-check: name the feature whose spec the slice builds: --feature <FeatureName> (${settings.specsDir}/<FeatureName>/spec.md must exist)`);
+  const isFile = (p) => existsSync(join(root, p)) && statSync(join(root, p)).isFile();
+  const location = feature ? specLocation(settings.specsDir, feature, isFile) : null;
+  if (!location) {
+    fail(EXIT.usage, `mutation-check: name the feature whose spec the slice builds: --feature <FeatureName> (${settings.specsDir}/<FeatureName>/spec.md or ${settings.specsDir}/<FeatureName>.md must exist)`);
   }
-  const evidenceFile = join(root, settings.specsDir, feature, `mutation-${options.slice}.md`);
+  mkdirSync(join(root, location.evidenceDir), { recursive: true });
+  const evidenceFile = join(root, location.evidenceDir, `mutation-${options.slice}.md`);
   const previous = existsSync(evidenceFile) ? readFileSync(evidenceFile, 'utf8') : '';
   const read = (path) => readFileSync(join(root, path), 'utf8');
   const candidates = productionFiles(options.files ?? changedPaths(root, options.base), read);
@@ -375,9 +454,12 @@ function main() {
     write(line, []);
     process.exit(EXIT.green);
   }
-  if (settings.testProjects.length === 0) {
-    fail(EXIT.usage, 'mutation-check: no test project in CLAUDE.md § Project settings, Pack values **Test projects** (each .csproj in backticks)');
+  const testProjects = options.testProjects ?? settings.testProjects;
+  if (testProjects.length === 0) {
+    fail(EXIT.usage, 'mutation-check: no test project: pass --test-project, or list them in CLAUDE.md § Project settings, Pack values **Test projects** (each .csproj in backticks)');
   }
+  const missing = testProjects.filter((p) => !isFile(p));
+  if (missing.length) fail(EXIT.usage, `mutation-check: test project not found: ${missing.join(', ')}`);
   const toolsFile = join(root, '.config/dotnet-tools.json');
   let listed = false;
   try {
@@ -388,6 +470,23 @@ function main() {
   if (!listed) fail(EXIT.tool, `${NOT_AVAILABLE} (it is not in .config/dotnet-tools.json; the kit's installer pins it there)`);
   const restore = dotnet(['tool', 'restore'], root);
   if (restore.status !== 0) fail(EXIT.tool, `${NOT_AVAILABLE}\n${tail(restore.output)}`);
+
+  // The runner that can drive the test projects (pickRunner): evaluated from each project, unless --runner names it.
+  // A project that cannot be evaluated keeps the former default, mtp, with a warning.
+  let unevaluated = false;
+  const probes = options.runner ? [] : testProjects.map((p) => {
+    const probe = dotnet(['msbuild', p, '-restore', '-nologo', '-getProperty:IsTestingPlatformApplication', '-getItem:PackageReference'], root);
+    const facts = probe.status === 0 ? projectProbe(probe.output) : null;
+    if (!facts) {
+      unevaluated = true;
+      console.error(`mutation-check: cannot evaluate ${p} with dotnet msbuild -getProperty; runner mtp assumed (pass --runner vstest|mtp)`);
+    }
+    return facts ?? { isTestingPlatform: 'true', packages: [] };
+  });
+  const picked = pickRunner(options.runner, probes);
+  if (picked.error) fail(EXIT.usage, `mutation-check: ${picked.error}`);
+  const why = options.runner ? '--runner' : unevaluated ? 'assumed' : 'from the test projects';
+  console.error(`mutation-check: runner ${picked.runner} (${why}); test projects ${testProjects.join(', ')}${options.testFilter ? `; tests ${options.testFilter}` : ''}`);
 
   const groups = new Map();
   for (const file of files) {
@@ -403,8 +502,15 @@ function main() {
   for (const { dir, csproj, files: mutate } of groups.values()) {
     const output = join(out, basename(csproj, '.csproj'));
     mkdirSync(output, { recursive: true });
-    const args = ['tool', 'run', TOOL, '-t', 'mtp', '--project', csproj,
-      ...settings.testProjects.flatMap((p) => ['--test-project', slash(relative(dir, join(root, p)))]),
+    const config = [];
+    if (options.testFilter) {
+      // The filter goes through a config file of the run's own (test-case-filter), proven with the mtp runner on Stryker.NET 5.1.0.
+      const file = join(output, 'stryker-config.json');
+      writeFileSync(file, JSON.stringify(strykerConfig({ testFilter: options.testFilter }), null, 2));
+      config.push('--config-file', slash(relative(dir, file)));
+    }
+    const args = ['tool', 'run', TOOL, '-t', picked.runner, '--project', csproj, ...config,
+      ...testProjects.flatMap((p) => ['--test-project', slash(relative(dir, join(root, p)))]),
       ...mutate.flatMap((f) => mutatePatterns(slash(relative(dir, join(root, f))), read(f), ranges.get(f)).flatMap((p) => ['--mutate', p])),
       '--reporter', 'json', '--reporter', 'html', '--output', output];
     const run = dotnet(args, dir);
