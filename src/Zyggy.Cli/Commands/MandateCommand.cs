@@ -281,6 +281,13 @@ internal static class MandateCommand
             }
 
             IReadOnlyList<MandateLedger> ledgers = await services.GetRequiredService<BusInventory>().MandatesAsync(ct);
+
+            // Spec 63 (AC-4): on Central, the supervisor's readiness first.
+            if (await SupervisionLine.ReadAsync(configuration, services, environment, ct) is { } readiness)
+            {
+                await io.Out.WriteLineAsync(SupervisionLine.Render(readiness));
+            }
+
             await io.Out.WriteAsync(RenderShow(ledgers, services.GetRequiredService<TimeProvider>().GetUtcNow()));
             return ExitCodes.Ok;
         }
