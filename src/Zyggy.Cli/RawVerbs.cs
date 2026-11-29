@@ -4,6 +4,7 @@ using Zyggy.Core.Jobs;
 using Zyggy.Core.LinkedIn;
 using Zyggy.Core.M365;
 using Zyggy.Core.Memory;
+using Zyggy.Core.Reminders;
 using Zyggy.Core.Verbs;
 
 namespace Zyggy.Cli;
@@ -49,6 +50,13 @@ internal static class RawVerbs
         if (args is ["hook", .. var hook])
         {
             run = JobHookVerb.ForThisSystem().RunAsync(hook, VerbIo.FromConsole(), CancellationToken.None);
+            return true;
+        }
+
+        // Spec 46: the owner's reminders, its own parser and exit codes.
+        if (args is ["remind", .. var remind])
+        {
+            run = new RemindVerb(environment.Variables, TimeProvider.System).RunAsync(remind, VerbIo.FromConsole(), CancellationToken.None);
             return true;
         }
 

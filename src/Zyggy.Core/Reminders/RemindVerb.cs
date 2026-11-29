@@ -4,7 +4,7 @@ using Zyggy.Core.Verbs;
 namespace Zyggy.Core.Reminders;
 
 /// <summary>
-/// <c>zyggy remind add | list | change | done | cancel</c> (spec 46): the owner's reminders in
+/// <c>zyggy remind add | list | change | done | cancel | repair</c> (spec 46): the owner's reminders in
 /// <c>&lt;ZYGGY_STATE_DIR&gt;/reminders/reminders.json</c>, due times in <c>ZYGGY_TIMEZONE</c>. Exit 0 · 3 configuration, store
 /// unreadable or busy · 4 usage · 5 refused (an unattended run, <c>ZYGGY_HOOKS=off</c>, may only list; a secret pattern) · 6 unknown
 /// id or a closed reminder. Writers hold the store's lock for one read-modify-write. Builds no host.
@@ -58,6 +58,12 @@ public sealed class RemindVerb(IReadOnlyDictionary<string, string?> environment,
         if (verb != "list" && environment.TryGetValue("ZYGGY_HOOKS", out var hooks) && hooks == "off")
         {
             return await FailAsync(io, Refused, "refused in an unattended run").ConfigureAwait(false);
+        }
+
+        // The store, not a due time, is broken: repair needs no time zone.
+        if (verb == "repair")
+        {
+            return await RepairAsync(args, io, cancellationToken).ConfigureAwait(false);
         }
 
         if (!RemindArguments.IsVerb(verb))
@@ -187,6 +193,38 @@ public sealed class RemindVerb(IReadOnlyDictionary<string, string?> environment,
             .Select(i => options.Json ? ReminderStore.ToJsonLine(i) : i.ListLine)
             .ToList();
         await io.Out.WriteAsync(shown.Count == 0 ? "no reminders\n" : string.Concat(shown.Select(l => l + "\n"))).ConfigureAwait(false);
+        return 0;
+    }
+
+    // Spec 46 Storage: only an attended repair, on the owner's request, sets an unreadable store aside as *.corrupt-<utc>, kept, never deleted.
+    private async Task<int> RepairAsync(IReadOnlyList<string> args, VerbIo io, CancellationToken cancellationToken)
+    {
+        if (args.Count > 1)
+        {
+            return await FailAsync(io, Usage, $"unexpected argument '{ShellText.Prefix(args[1], 40)}' (usage: zyggy remind repair)").ConfigureAwait(false);
+        }
+
+        var paths = new ReminderPaths(environment);
+        using var held = await ReminderLock.AcquireAsync(paths, _lockWait, cancellationToken).ConfigureAwait(false);
+        if (held is null)
+        {
+            return await FailAsync(io, Configuration, "store busy: " + paths.LockFile).ConfigureAwait(false);
+        }
+
+        if (!File.Exists(paths.RemindersFile))
+        {
+            return await FailAsync(io, Configuration, $"nothing to repair: {paths.RemindersFile} is missing").ConfigureAwait(false);
+        }
+
+        if (ReminderStore.Load(paths) is not null)
+        {
+            return await FailAsync(io, Configuration, $"nothing to repair: {paths.RemindersFile} is readable").ConfigureAwait(false);
+        }
+
+        var aside = paths.RemindersFile + ".corrupt-" + clock.GetUtcNow().UtcDateTime.ToString("yyyyMMdd'T'HHmmss'Z'", System.Globalization.CultureInfo.InvariantCulture);
+        File.Move(paths.RemindersFile, aside);
+        ReminderStore.Save(paths, ReminderDocument.Empty);
+        await io.Out.WriteAsync($"{paths.RemindersFile} set aside as {aside}; an empty store started\n").ConfigureAwait(false);
         return 0;
     }
 
