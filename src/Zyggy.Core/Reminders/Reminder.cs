@@ -40,6 +40,9 @@ internal sealed record Reminder(
 
     public bool IsClosed => State is ReminderState.Done or ReminderState.Cancelled;
 
+    /// <summary>The local day the reminder is due on, from <see cref="DueLocal"/> (its date part for a timed reminder).</summary>
+    public DateOnly LocalDay => DateOnly.ParseExact(DueLocal[..10], ReminderWire.DayFormat, CultureInfo.InvariantCulture);
+
     /// <summary>The due as the owner reads it: <c>Mon 14 Dec 2026</c>, or <c>Mon 14 Dec 2026 14:00</c> for a timed reminder.</summary>
     public string DueDisplay => Kind == ReminderKind.Day
         ? DateOnly.ParseExact(DueLocal, ReminderWire.DayFormat, CultureInfo.InvariantCulture).ToString("ddd d MMM yyyy", CultureInfo.InvariantCulture)

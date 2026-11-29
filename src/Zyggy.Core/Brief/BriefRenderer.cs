@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Text;
 
+using Zyggy.Core.Reminders;
+
 namespace Zyggy.Core.Brief;
 
 /// <summary>
@@ -10,6 +12,9 @@ namespace Zyggy.Core.Brief;
 internal static class BriefRenderer
 {
     public const string ICanDoTitle = "## I can do these — say \"do Z1, Z3\" or \"do all Z\" (each one asks you to confirm)";
+
+    /// <summary>The most reminder lines the section shows (spec 46 AC-9); the rest are counted.</summary>
+    public const int ReminderLines = 10;
 
     public static (string Markdown, bool PageExceeded) RenderMarkdown(BriefDocument document, int maxLines, int maxChars)
     {
@@ -41,6 +46,7 @@ internal static class BriefRenderer
         {
             Fixed($"Zyggy — morning brief {date} (weekend)");
             Fixed(string.Empty);
+            Reminders(d, lines);
             Fixed("## For the long run");
             Ideas(d, lines);
             return lines;
@@ -49,6 +55,7 @@ internal static class BriefRenderer
         var c = d.Counts;
         Fixed($"Zyggy — morning brief {date} ({c.NewMails} new mail{(c.NewMails == 1 ? string.Empty : "s")} since {d.Watermark}: {c.Urgent} urgent, {c.Important} important, {c.Other} other; {c.Files + c.FilesOther} changed file{(c.Files + c.FilesOther == 1 ? string.Empty : "s")})");
         Fixed(string.Empty);
+        Reminders(d, lines);
         Fixed("## Mail");
         var order = 0;
         foreach (var m in d.Mail.Where(m => m.Class != MailClass.Other))
@@ -138,6 +145,40 @@ internal static class BriefRenderer
         }
 
         return lines;
+    }
+
+    // Spec 46 AC-9: open reminders due on the brief's day or before it, oldest first, at most ReminderLines of them and then a count
+    // line; or why the store could not be read; nothing at all when there is neither. Fixed lines: the page cap never drops them.
+    private static void Reminders(BriefDocument d, List<RenderedLine> lines)
+    {
+        var shown = d.Reminders
+            .Where(r => !r.IsClosed && r.LocalDay <= d.Date)
+            .OrderBy(r => r.DueUtc)
+            .ToList();
+        if (d.RemindersNote is null && shown.Count == 0)
+        {
+            return;
+        }
+
+        lines.Add(new RenderedLine("## Reminders and follow-ups", LineKind.Fixed));
+        if (d.RemindersNote is { } note)
+        {
+            lines.Add(new RenderedLine($"- Reminders unavailable: {note}", LineKind.Fixed));
+        }
+
+        foreach (var r in shown.Take(ReminderLines))
+        {
+            var when = r.LocalDay < d.Date ? "overdue" : "today";
+            var reference = r.Ref is { } text ? $" (ref: {text})" : string.Empty;
+            lines.Add(new RenderedLine($"- {r.Id} {when}, due {r.DueDisplay} ({ReminderWire.ToWire(r.Kind)}): {r.Text}{reference}", LineKind.Fixed));
+        }
+
+        if (shown.Count > ReminderLines)
+        {
+            lines.Add(new RenderedLine($"… and {shown.Count - ReminderLines} more — say \"list reminders\"", LineKind.Fixed));
+        }
+
+        lines.Add(new RenderedLine(string.Empty, LineKind.Fixed));
     }
 
     // AC-35: "<n>. <text> — <why now> — <area> → I can prepare: <what> | you   (basis: <file>, "<line>")"; AC-37: the note when the run failed.

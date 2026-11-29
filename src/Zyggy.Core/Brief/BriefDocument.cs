@@ -1,3 +1,5 @@
+using Zyggy.Core.Reminders;
+
 namespace Zyggy.Core.Brief;
 
 /// <summary>One Mail line of the brief, as the validator settled it.</summary>
@@ -49,6 +51,15 @@ internal sealed record BriefDocument(
 
     /// <summary>Gets the decisions Central made since the previous brief; the section "Decided for you" is rendered only when this is not empty.</summary>
     public IReadOnlyList<DecidedLine> Decided { get; init; } = [];
+
+    /// <summary>
+    /// Gets the reminder store's items (spec 46); the renderer keeps the open ones due today or overdue for the section
+    /// "Reminders and follow-ups".
+    /// </summary>
+    public IReadOnlyList<Reminder> Reminders { get; init; } = [];
+
+    /// <summary>Gets why the reminder store could not be read (spec 46 Failure modes), or <see langword="null"/>.</summary>
+    public string? RemindersNote { get; init; }
 
     /// <summary>Gets a value indicating whether the ideas run is off (<c>ideas_cap</c> 0): the section is omitted.</summary>
     public bool IdeasOff { get; init; }
