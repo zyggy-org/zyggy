@@ -144,6 +144,39 @@ public sealed class OwnerViewNodeTests : IAsyncLifetime
             .Should().BeEquivalentTo(new { Errors = 1, Statuses = 3 }, Log());
     }
 
+    // Spec 48 Q4 bugfix (AC-28's mail part): an item of a work machine is listed for the owner (zyggy work --waiting, the brief) but
+    // never mailed, so nothing a work machine sent starts an m365 action.
+    [Fact]
+    public async Task Mail_PausedMandateOfAWorkMachine_NoSendMail_StillHandedToTheBrief()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        string path = _harness.NodeJsonPath;
+        JsonNode json = JsonNode.Parse(File.ReadAllText(path))!;
+        json["supervision"] = new JsonObject
+        {
+            ["project"] = Desk,
+            ["workMachines"] = new JsonArray(HomeLaptop.Value),
+            ["outboundPaths"] = new JsonArray(Path.Combine(_harness.NodeDir, "outbound")),
+        };
+        File.WriteAllText(path, json.ToJsonString());
+        await SeedPausedMandateAsync(ct);
+
+        // Act
+        int exit = await _harness.RunUntilAsync(
+            async () => File.Exists(DecidedFile)
+                && Zyggy.Core.Supervision.DecidedFile.Read(DecidedFile, DateTimeOffset.MinValue, TimeZoneInfo.Utc).Any()
+                && await QuietForAsync(TimeSpan.FromSeconds(4)),
+            Limit,
+            ct,
+            Services);
+
+        // Assert
+        exit.Should().Be(0, Log());
+        new { Sends = Sends().Count, Brief = Zyggy.Core.Supervision.DecidedFile.Read(DecidedFile, DateTimeOffset.MinValue, TimeZoneInfo.Utc).Select(l => (l.Kind, l.Machine)).ToArray() }
+            .Should().BeEquivalentTo(new { Sends = 0, Brief = new[] { ("escalate", "home-laptop") } }, Log());
+    }
+
     // "Record": the node-written escalate of a pause reaches the brief's decided.json as kind, machine, project and id.
     [Fact]
     public async Task Brief_NodeWrittenDecision_HandedToTheBriefWithoutItsText()

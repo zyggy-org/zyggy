@@ -354,12 +354,15 @@ internal sealed partial class SupervisorWake : IDisposable
     }
 
     // Deliverable 18 ("The owner's view"): one mail per change of the waiting list, and the decisions handed to the morning brief.
+    // Spec 48 Q4: a work machine's item is never mailed (no m365 action started by what a work machine sent); it stays in
+    // `zyggy work --waiting` and the brief.
     private async Task OwnerPassAsync(CancellationToken ct)
     {
         SupervisorKeys keys = Keys();
         if (_owner is not null)
         {
-            await _owner.RunAsync(await _inventory.WaitingAsync(keys.WorkMachines, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+            IReadOnlyList<OwnerItem> waiting = await _inventory.WaitingAsync(keys.WorkMachines, ct).ConfigureAwait(false);
+            await _owner.RunAsync([.. waiting.Where(i => !keys.WorkMachines.Contains(i.Machine))], ct).ConfigureAwait(false);
         }
 
         if (_decidedFile is not null)
