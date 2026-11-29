@@ -128,9 +128,10 @@ public static class ServiceCollectionExtensions
     /// Only Central's node calls this.
     /// </summary>
     /// <param name="services">The service collection.</param>
+    /// <param name="memory">The memory paths of Central's pickup: a memory question (deliverable 48) is answered from them; <see langword="null"/>: none is.</param>
     /// <returns><paramref name="services"/>.</returns>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="services"/> is null.</exception>
-    public static IServiceCollection AddSupervisorWake(this IServiceCollection services)
+    public static IServiceCollection AddSupervisorWake(this IServiceCollection services, MemoryPaths? memory = null)
     {
         ArgumentNullException.ThrowIfNull(services);
         services.AddOptions<JobRunnerOptions>();
@@ -166,7 +167,11 @@ public static class ServiceCollectionExtensions
                     nodeDir,
                     runs.HookExecutable ?? TranscriptPaths.DefaultHookExecutable(),
                     runs.ModelEnvironment,
-                    runs.TimeoutOverride),
+                    runs.TimeoutOverride)
+                {
+                    RecallReach = node.RecallReach,
+                    PrincipalDirectory = memory?.PrincipalDirectory,
+                },
                 sp.GetRequiredService<TimeProvider>(),
                 log,
                 sp.GetRequiredService<SettingsInUse>(),

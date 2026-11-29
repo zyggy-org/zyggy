@@ -824,7 +824,28 @@ public static class EnvelopeParser
                 return Reject(FieldReader.Invalid("body", "must be 1 to 600 characters"));
             }
 
-            question = new QuestionFields(project!, fallback!, options ?? [], session, job);
+            // Deliverable 48: one topic, memory; a memory question has no options and the fixed default.
+            if (!Text("topic", false, out string? topic))
+            {
+                return false;
+            }
+
+            if (topic is not null && !string.Equals(topic, QuestionFields.MemoryTopic, StringComparison.Ordinal))
+            {
+                return Reject(FieldReader.Invalid("topic", "must be memory"));
+            }
+
+            if (topic is not null && options is { Count: > 0 })
+            {
+                return Reject(FieldReader.Invalid("options", "must be absent for topic memory"));
+            }
+
+            if (topic is not null && !string.Equals(fallback, QuestionFields.MemoryDefault, StringComparison.Ordinal))
+            {
+                return Reject(FieldReader.Invalid("default", "must be '" + QuestionFields.MemoryDefault + "' for topic memory"));
+            }
+
+            question = new QuestionFields(project!, fallback!, options ?? [], session, job, topic);
             return true;
         }
 

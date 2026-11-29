@@ -53,6 +53,15 @@ public sealed record NodeConfiguration(
     /// <summary>Gets the <c>supervision</c> section (deliverable 18); enabled, a status at most every 10 minutes, full detail when absent.</summary>
     public SupervisionSettings Supervision { get; init; } = new();
 
+    /// <summary>
+    /// Gets <c>recall.reach</c> (deliverable 48, Central only): the folders, relative to the memory principal, that a memory question from
+    /// a machine outside <c>supervision.workMachines</c> is answered from; <see cref="DefaultRecallReach"/> when absent.
+    /// </summary>
+    public IReadOnlyList<string> RecallReach { get; init; } = DefaultRecallReach;
+
+    /// <summary>The default <c>recall.reach</c>: <c>business/</c> and <c>private/problems/</c>.</summary>
+    public static IReadOnlyList<string> DefaultRecallReach { get; } = ["business/", "private/problems/"];
+
     /// <summary>Gets the <c>agentCore</c> section (spec 15); the default checkout of <c>zyggy setup</c> when absent.</summary>
     public AgentCoreSettings AgentCore { get; init; } = new();
 
