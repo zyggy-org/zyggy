@@ -291,14 +291,16 @@ public sealed class FollowUpBounceCheckTests : IDisposable
         new { State = Stored(0)["state"], Notices = _sent.Count }.Should().BeEquivalentTo(new { State = "closed", Notices = 0 });
     }
 
-    // AC-19: every Graph request of a full check (locate, then the NDR check) is a GET whose $select names no body or attachment.
+    // AC-19: every Graph request of a full check (locate, then the NDR check, then the reply check of slice 10) is a GET whose $select
+    // names no body or attachment.
     [Fact]
     public async Task Run_FullCheck_OnlyMetadataGets()
     {
         // Arrange
-        Seed(Item(1, "locating"));
+        Seed(Item(1, "locating", extra: ""","reply_days":5,"reply_until":"2026-10-05T10:00:00Z" """));
         _graph.Stub.Always("GET", CopiesRoute, 200, Values(Copy()));
         _graph.Stub.Always("GET", NdrRoute, 200, NoCopy);
+        _graph.Stub.Always("GET", @"/messages\?\$filter=conversationId eq 'CONV1'", 200, NoCopy);
 
         // Act
         await RunAtAsync(Check(), Utc(10, 2));
@@ -313,7 +315,7 @@ public sealed class FollowUpBounceCheckTests : IDisposable
             _graph.Stub.Violations,
         }.Should().BeEquivalentTo(new
         {
-            Count = 2,
+            Count = 3,
             Methods = OnlyGet,
             Selects = MetadataFields,
             Violations = Array.Empty<string>(),
@@ -322,7 +324,7 @@ public sealed class FollowUpBounceCheckTests : IDisposable
 
     private static readonly string[] OnlyGet = ["GET"];
 
-    private static readonly string[] MetadataFields = ["ccRecipients", "conversationId", "internetMessageId", "receivedDateTime", "sentDateTime", "subject", "toRecipients"];
+    private static readonly string[] MetadataFields = ["ccRecipients", "conversationId", "from", "internetMessageId", "receivedDateTime", "sentDateTime", "subject", "toRecipients"];
 
     private static string[] SelectFields(Uri uri)
     {

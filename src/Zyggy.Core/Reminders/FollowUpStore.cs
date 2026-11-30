@@ -73,6 +73,19 @@ internal static class FollowUpStore
         return Encoding.UTF8.GetString(buffer.ToArray()) + "\n";
     }
 
+    /// <summary>One follow-up as one line of JSON, the store's fields (<c>zyggy followup list --json</c>).</summary>
+    public static string ToJsonLine(FollowUp item)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        using var buffer = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }))
+        {
+            Write(writer, item);
+        }
+
+        return Encoding.UTF8.GetString(buffer.ToArray());
+    }
+
     private static void Write(Utf8JsonWriter writer, FollowUp item)
     {
         static void Optional(Utf8JsonWriter writer, string name, string? value)
@@ -105,6 +118,12 @@ internal static class FollowUpStore
         writer.WriteString("state", FollowUpWire.ToWire(item.State));
         Optional(writer, "conversation_id", item.ConversationId);
         Optional(writer, "internet_message_id", item.InternetMessageId);
+        if (item.ReplyDays is { } days)
+        {
+            writer.WriteNumber("reply_days", days);
+        }
+
+        Optional(writer, "reply_until", item.ReplyUntil is { } u ? ReminderWire.Instant(u) : null);
         Optional(writer, "checked", item.Checked is { } c ? ReminderWire.Instant(c) : null);
         Optional(writer, "told", item.Told is { } t ? ReminderWire.Instant(t) : null);
         Optional(writer, "closed", item.Closed is { } d ? ReminderWire.Instant(d) : null);
@@ -147,7 +166,8 @@ internal static class FollowUpStore
             || Addresses(item, "cc") is not { } cc
             || Text("subject") is not { } subject
             || !ReminderWire.TryInstant(Text("sent"), out var sent)
-            || !FollowUpWire.TryState(Text("state"), out var state))
+            || !FollowUpWire.TryState(Text("state"), out var state)
+            || !TryReplyWatch(item, out var replyDays, out var replyUntil))
         {
             return null;
         }
@@ -156,10 +176,40 @@ internal static class FollowUpStore
         {
             ConversationId = Text("conversation_id"),
             InternetMessageId = Text("internet_message_id"),
+            ReplyDays = replyDays,
+            ReplyUntil = replyUntil,
             Checked = Time("checked"),
             Told = Time("told"),
             Closed = Time("closed"),
         };
+    }
+
+    // The optional reply watch: absent, or reply_days a positive whole number and reply_until an instant; anything else is unreadable.
+    private static bool TryReplyWatch(JsonElement item, out int? days, out DateTimeOffset? until)
+    {
+        days = null;
+        until = null;
+        if (item.TryGetProperty("reply_days", out var daysElement))
+        {
+            if (daysElement.ValueKind != JsonValueKind.Number || !daysElement.TryGetInt32(out var value) || value < 1)
+            {
+                return false;
+            }
+
+            days = value;
+        }
+
+        if (item.TryGetProperty("reply_until", out var untilElement))
+        {
+            if (untilElement.ValueKind != JsonValueKind.String || !ReminderWire.TryInstant(untilElement.GetString(), out var at))
+            {
+                return false;
+            }
+
+            until = at;
+        }
+
+        return true;
     }
 
     private static List<string>? Addresses(JsonElement item, string name)

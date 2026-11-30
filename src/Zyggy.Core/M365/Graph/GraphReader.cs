@@ -55,6 +55,12 @@ internal interface IGraphReader
     /// </summary>
     Task<GraphRead<IReadOnlyList<NdrMessage>>> NdrsSinceAsync(string sinceIso, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Spec 46 (reply watch, Q7): the messages of conversation <paramref name="conversationId"/> in every folder of the mailbox; sender and
+    /// received time only, never a body. Pages followed under the mailbox only.
+    /// </summary>
+    Task<GraphRead<IReadOnlyList<ConversationMessage>>> ConversationAsync(string conversationId, CancellationToken cancellationToken);
+
     /// <summary>Where a message is now (its folder), or <see cref="MessageLocation.Absent"/> for a 404.</summary>
     Task<GraphRead<MessageLocation>> MessageLocationAsync(string messageId, CancellationToken cancellationToken);
 
@@ -416,6 +422,39 @@ internal sealed partial class GraphReader(GraphTokenClient tokens, GraphHttp htt
             [
                 .. Values(page.Value!.Body).Select(m => new NdrMessage(Str(m, "subject"), Str(m, "receivedDateTime"), Str(m, "conversationId"))),
             ]);
+    }
+
+    public async Task<GraphRead<IReadOnlyList<ConversationMessage>>> ConversationAsync(string conversationId, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(conversationId);
+        var quoted = Uri.EscapeDataString(conversationId.Replace("'", "''", StringComparison.Ordinal));
+        var url = $"{Mailbox}/messages?$filter=conversationId%20eq%20'{quoted}'&$select=from,receivedDateTime&$top={Page}";
+        var messages = new List<ConversationMessage>();
+        for (var pages = 0; pages < MaxSentPages; pages++)
+        {
+            var page = await CallAsync(url, None, cancellationToken).ConfigureAwait(false);
+            if (page.Failure is not null)
+            {
+                return GraphRead<IReadOnlyList<ConversationMessage>>.Fail(page.Failure);
+            }
+
+            using var document = JsonDocument.Parse(page.Value!.Body);
+            messages.AddRange(Values(document.RootElement).Select(m => new ConversationMessage(
+                (Address(m.TryGetProperty("from", out var from) ? from : default) ?? string.Empty).ToLowerInvariant(), Str(m, "receivedDateTime"))));
+            if (Text(document.RootElement, "@odata.nextLink") is not { Length: > 0 } next)
+            {
+                return GraphRead<IReadOnlyList<ConversationMessage>>.Ok(messages);
+            }
+
+            if (!next.StartsWith(Mailbox + "/", StringComparison.Ordinal))
+            {
+                return GraphRead<IReadOnlyList<ConversationMessage>>.Fail(new GraphFailure(6, "Graph returned a next page outside the mailbox"));
+            }
+
+            url = next;
+        }
+
+        return GraphRead<IReadOnlyList<ConversationMessage>>.Fail(new GraphFailure(6, $"conversation listing did not end within {MaxSentPages} pages"));
     }
 
     public async Task<GraphRead<MessageLocation>> MessageLocationAsync(string messageId, CancellationToken cancellationToken)

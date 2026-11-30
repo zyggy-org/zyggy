@@ -16,9 +16,11 @@ namespace Zyggy.Core.Reminders;
 /// <c>unmatched</c>. A <c>watching</c> one is checked for an NDR (message class <c>REPORT.IPM.Note.NDR</c>, received after the send, in
 /// its conversation, or else ending with its subject while naming no other mail sent in the window) at 2, 5, 15, 30 and 60 minutes after
 /// the send, then hourly, until <c>bounceWindowHours</c>: found is <c>bounced</c>; none by the end is <c>closed</c>, decided only by a
-/// successful check, so a window that ends during an outage is extended to the first one. <c>bounced</c> and <c>unmatched</c> are told
-/// once in one fixed-text notice (ids, kinds, local times; Q3). Graph metadata reads only. A failure leaves the store as it is and is
-/// logged once per streak.
+/// successful check, so a window that ends during an outage is extended to the first one. With the owner's reply watch (slice 10) the
+/// checks go on hourly until the watch's end, reading the mail's conversation in every folder (Q7): a message from a recipient received
+/// after the send is <c>replied</c>, closed untold; none by the end is <c>no_reply</c>, and the bounce window's end no longer closes it.
+/// <c>bounced</c>, <c>unmatched</c> and <c>no_reply</c> are told once in one fixed-text notice (ids, kinds, local times; Q3). Graph
+/// metadata reads only. A failure leaves the store as it is and is logged once per streak.
 /// </summary>
 internal sealed partial class FollowUpBounceCheck(
     IGraphReader graph,
@@ -96,11 +98,18 @@ internal sealed partial class FollowUpBounceCheck(
     internal static OwnerNotice Notice(IReadOnlyList<FollowUp> untold, TimeZoneInfo zone) =>
         new(ReminderDueNotices.Subject(untold.Count), [.. untold.Select(f => Line(f, zone)), ReminderDueNotices.LastLine]);
 
-    private static string Line(FollowUp item, TimeZoneInfo zone) => item.State == FollowUpState.Bounced
-        ? $"Mail follow-up {item.Id}: not delivered (sent {TimeZoneInfo.ConvertTime(item.Sent, zone).ToString("ddd d MMM HH:mm", CultureInfo.InvariantCulture)})."
-        : $"Mail follow-up {item.Id}: cannot be followed (not found in Sent Items).";
+    private static string Line(FollowUp item, TimeZoneInfo zone)
+    {
+        var sent = TimeZoneInfo.ConvertTime(item.Sent, zone).ToString("ddd d MMM HH:mm", CultureInfo.InvariantCulture);
+        return item.State switch
+        {
+            FollowUpState.Bounced => $"Mail follow-up {item.Id}: not delivered (sent {sent}).",
+            FollowUpState.NoReply => $"Mail follow-up {item.Id}: no reply in {item.ReplyDays.GetValueOrDefault().ToString(CultureInfo.InvariantCulture)} days (sent {sent}).",
+            _ => $"Mail follow-up {item.Id}: cannot be followed (not found in Sent Items).",
+        };
+    }
 
-    private static bool IsTold(FollowUpState state) => state is FollowUpState.Bounced or FollowUpState.Unmatched;
+    private static bool IsTold(FollowUpState state) => state is FollowUpState.Bounced or FollowUpState.Unmatched or FollowUpState.NoReply;
 
     private static string Iso(DateTimeOffset at) => ReminderWire.Instant(at);
 
@@ -146,10 +155,10 @@ internal sealed partial class FollowUpBounceCheck(
                 next = Located(next, copies.Value!, now);
             }
 
-            if (next.State == FollowUpState.Watching && BounceCheckDue(next, now))
+            if (next.State == FollowUpState.Watching && CheckDue(next, now))
             {
-                var ndrs = await graph.NdrsSinceAsync(Iso(next.Sent), cancellationToken).ConfigureAwait(false);
-                if (Failed(ndrs.Failure))
+                var (watched, failed) = await WatchAsync(next, items, now, cancellationToken).ConfigureAwait(false);
+                if (failed)
                 {
                     if (next != item)
                     {
@@ -159,11 +168,7 @@ internal sealed partial class FollowUpBounceCheck(
                     break;
                 }
 
-                next = ndrs.Value!.Any(n => BelongsTo(n, next, items))
-                    ? next with { State = FollowUpState.Bounced, Closed = now }
-                    : now >= next.Sent + BounceWindow
-                        ? next with { State = FollowUpState.Closed, Checked = now, Closed = now }
-                        : next with { Checked = now };
+                next = watched;
             }
 
             if (next != item)
@@ -173,6 +178,48 @@ internal sealed partial class FollowUpBounceCheck(
         }
 
         return changes;
+    }
+
+    // One due check of a watching follow-up: the NDRs until a successful check has covered the bounce window, then the conversation
+    // while a reply watch runs. Bounced wins over replied; no reply by the watch's end is no_reply; without a watch the bounce window's
+    // end is closed. (item, true) when a read failed.
+    private async Task<(FollowUp Item, bool Failed)> WatchAsync(FollowUp item, IReadOnlyList<FollowUp> items, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        if (item.Checked is not { } checkedAt || checkedAt < item.Sent + BounceWindow)
+        {
+            var ndrs = await graph.NdrsSinceAsync(Iso(item.Sent), cancellationToken).ConfigureAwait(false);
+            if (Failed(ndrs.Failure))
+            {
+                return (item, true);
+            }
+
+            if (ndrs.Value!.Any(n => BelongsTo(n, item, items)))
+            {
+                return (item with { State = FollowUpState.Bounced, Closed = now }, false);
+            }
+        }
+
+        if (item.ReplyUntil is not { } until)
+        {
+            return (now >= item.Sent + BounceWindow ? item with { State = FollowUpState.Closed, Checked = now, Closed = now } : item with { Checked = now }, false);
+        }
+
+        if (item.ConversationId is { Length: > 0 } conversation)
+        {
+            var messages = await graph.ConversationAsync(conversation, cancellationToken).ConfigureAwait(false);
+            if (Failed(messages.Failure))
+            {
+                return (item, true);
+            }
+
+            var recipients = item.Recipients;
+            if (messages.Value!.Any(m => recipients.Contains(m.From) && Parse(m.Received) is { } received && received > item.Sent))
+            {
+                return (item with { State = FollowUpState.Replied, Checked = now, Closed = now }, false);
+            }
+        }
+
+        return (now >= until ? item with { State = FollowUpState.NoReply, Checked = now, Closed = now } : item with { Checked = now }, false);
     }
 
     private FollowUp Located(FollowUp item, IReadOnlyList<SentCopy> copies, DateTimeOffset now)
@@ -190,13 +237,20 @@ internal sealed partial class FollowUpBounceCheck(
             : now >= to ? item with { State = FollowUpState.Unmatched, Closed = now } : item;
     }
 
-    // Due when a check time (2, 5, 15, 30, 60 minutes, then every hour, and the window's end) has passed since the last successful check.
-    private bool BounceCheckDue(FollowUp item, DateTimeOffset now)
+    // Due when a check time (2, 5, 15, 30, 60 minutes, then every hour, the bounce window's end and the reply watch's end, up to the later
+    // of the two ends) has passed since the last successful check.
+    private bool CheckDue(FollowUp item, DateTimeOffset now)
     {
         var elapsed = now - item.Sent;
-        var last = elapsed >= BounceWindow
-            ? BounceWindow
-            : EarlyChecks.Where(p => p <= elapsed).Append(TimeSpan.FromHours(Math.Floor(elapsed.TotalHours))).Where(p => p >= EarlyChecks[0]).DefaultIfEmpty(TimeSpan.MinValue).Max();
+        var watch = item.ReplyUntil is { } until ? until - item.Sent : TimeSpan.Zero;
+        var horizon = watch > BounceWindow ? watch : BounceWindow;
+        var last = EarlyChecks
+            .Append(TimeSpan.FromHours(Math.Floor(elapsed.TotalHours)))
+            .Append(BounceWindow)
+            .Append(watch)
+            .Where(p => p >= EarlyChecks[0] && p <= elapsed && p <= horizon)
+            .DefaultIfEmpty(TimeSpan.MinValue)
+            .Max();
         return last != TimeSpan.MinValue && (item.Checked is not { } checkedAt || item.Sent + last > checkedAt);
     }
 
@@ -223,7 +277,8 @@ internal sealed partial class FollowUpBounceCheck(
         return true;
     }
 
-    // Each change is applied only when the stored follow-up is still as it was read (a cancel in between wins); the untold ones are returned.
+    // Each change is applied only when the stored follow-up is still as it was read (a cancel or a reply watch in between wins); the
+    // untold ones are returned.
     private async Task<IReadOnlyList<FollowUp>?> ApplyAsync(List<(FollowUp Before, FollowUp After)> changes, CancellationToken cancellationToken)
     {
         using var held = await ReminderLock.AcquireAsync(_paths, _lockWait, cancellationToken).ConfigureAwait(false);
@@ -233,7 +288,8 @@ internal sealed partial class FollowUpBounceCheck(
         }
 
         var items = document.Items
-            .Select(i => changes.FirstOrDefault(c => c.Before.Number == i.Number) is ({ } before, { } after) && before.State == i.State && before.Checked == i.Checked ? after : i)
+            .Select(i => changes.FirstOrDefault(c => c.Before.Number == i.Number) is ({ } before, { } after)
+                && before.State == i.State && before.Checked == i.Checked && before.ReplyUntil == i.ReplyUntil ? after : i)
             .ToList();
         if (changes.Count > 0)
         {

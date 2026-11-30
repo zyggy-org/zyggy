@@ -61,10 +61,11 @@ internal static class CliApplication
         var brief = new Command("brief", "The morning brief, shown when the owner asks for it (zyggy brief show [--full] [<date>]); zyggy brief request asks the unit for a run now.");
         var linkedin = new Command("linkedin", "LinkedIn on Central: connect (auth start|finish|status) and the publishing server (mcp-server).");
         var remind = new Command("remind", "The owner's reminders on Central (zyggy remind add --due <YYYY-MM-DD|YYYY-MM-DDTHH:MM> --text <t> | list | change | done | cancel | repair).");
+        var followUp = new Command("followup", "The owner's mail follow-ups on Central (zyggy followup reply <F-id|last> --days <n> | list [--all] [--json] | cancel <F-id>).");
         var hub = new Command("hub", "The memory MCP server over stdio (get_context, remember); started by Claude Code from .mcp.json, never by hand.");
         var root = new RootCommand("Zyggy: the personal agent platform command line.")
         {
-            memory, DreamCommand.Create(environment), m365, brief, remind, linkedin, hub, ProbeCommand.Create(environment, configure), SecretCommand.Create(environment, io, configure),
+            memory, DreamCommand.Create(environment), m365, brief, remind, followUp, linkedin, hub, ProbeCommand.Create(environment, configure), SecretCommand.Create(environment, io, configure),
             SubmitCommand.Create(environment, io, configure), ContextCommand.Create(environment, io, configure), ArchiveCommand.Create(environment, io, configure), StatusCommand.Create(environment, io, configure),
             ReportCommand.Create(environment, io, configure), WorkCommand.Create(environment, io, configure), AskCommand.Create(environment, io, configure), DecideCommand.Create(environment, io, configure), DecideCommand.CreateList(environment, io, configure), RegistryCommand.Create(environment, io, configure), VerifyCommand.Create(environment, io, configure), SetupCommand.Create(environment, io, configure), DiscoverCommand.Create(environment, io, configure),
             SweepCommand.Create(environment, io, configure), WithdrawCommand.Create(environment, io, configure), NodeCommand.Create(environment, io, configure), MandateCommand.Create(environment, io, configure), SuperviseCommand.Create(environment, io, configure), SettingsCommand.Create(), OutlookCommand.Create(), ModelsCommand.Create(environment, io),

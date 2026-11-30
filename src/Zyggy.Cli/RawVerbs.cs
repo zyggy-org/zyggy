@@ -60,6 +60,12 @@ internal static class RawVerbs
             return true;
         }
 
+        if (args is ["followup", .. var followUp])
+        {
+            run = new FollowUpVerb(environment.Variables, TimeProvider.System).RunAsync(followUp, VerbIo.FromConsole(), CancellationToken.None);
+            return true;
+        }
+
         if (args is ["linkedin", .. var linkedin])
         {
             run = new LinkedInVerbHost(environment.Variables).RunAsync(linkedin, VerbIo.FromConsole(), CancellationToken.None);

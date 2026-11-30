@@ -35,7 +35,13 @@ internal sealed record FollowUp(
     /// <summary>Gets the Sent Items copy's <c>internetMessageId</c>, once located.</summary>
     public string? InternetMessageId { get; init; }
 
-    /// <summary>Gets the time of the last successful bounce check.</summary>
+    /// <summary>Gets the days of the owner's reply watch, counted from the send; <see langword="null"/> without one.</summary>
+    public int? ReplyDays { get; init; }
+
+    /// <summary>Gets the end of the reply watch: the send plus <see cref="ReplyDays"/> days.</summary>
+    public DateTimeOffset? ReplyUntil { get; init; }
+
+    /// <summary>Gets the time of the last successful check.</summary>
     public DateTimeOffset? Checked { get; init; }
 
     /// <summary>Gets the time the owner was told of this follow-up's end state.</summary>
@@ -46,6 +52,9 @@ internal sealed record FollowUp(
 
     /// <summary>Gets the recipient set (to ∪ cc), lower-cased.</summary>
     public IReadOnlySet<string> Recipients => To.Concat(Cc).ToHashSet(StringComparer.Ordinal);
+
+    /// <summary>Gets whether the follow-up is still followed: <c>locating</c> or <c>watching</c>.</summary>
+    public bool IsActive => State is FollowUpState.Locating or FollowUpState.Watching;
 }
 
 /// <summary>The store's strings for follow-up states (spec 46 Storage).</summary>
