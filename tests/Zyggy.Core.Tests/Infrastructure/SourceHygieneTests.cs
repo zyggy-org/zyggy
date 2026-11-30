@@ -1556,6 +1556,31 @@ public sealed partial class SourceHygieneTests
         missing.Should().BeEmpty();
     }
 
+    // AC-27 (spec 46, slice 7, reminder rows): the Cli README documents the `remind` verbs with their exits, the two `reminders.*`
+    // node.json keys, and one troubleshooting row per reminder failure mode of the spec (store unreadable, time zone missing, notice
+    // refused, an unattended refusal, notices off).
+    [Fact]
+    public void Readmes_RemindVerbsAndKeysDocumented()
+    {
+        // Arrange
+        var cli = File.ReadAllText(Path.Combine(RepoRoot(), "src/Zyggy.Cli/README.md"));
+        string[] needles =
+        [
+            "| `remind add --due <YYYY-MM-DD\\|YYYY-MM-DDTHH:MM> --text <text> [--ref <text>] [--overdue-ok]`", "| `remind list [--all] [--json]`",
+            "| `remind change <R-id> [--due …] [--text …]`", "| `remind done <R-id>` · `remind cancel <R-id>`", "| `remind repair`",
+            "`R<n> due <weekday> <local due> (day\\|time)`", "Exit 0 · 3 configuration", "· 4 usage", "· 5 refused", "· 6 unknown id",
+            "| `reminders.enabled`", "| `reminders.dayNotifyAt`",
+            "## Troubleshooting — Reminders", "| Reminder store unreadable", "| Reminder time zone missing", "| Reminder notice not sent",
+            "| Reminder refused in an unattended run", "| Reminder notices off",
+        ];
+
+        // Act
+        var missing = needles.Where(n => !cli.Contains(n, StringComparison.Ordinal)).ToList();
+
+        // Assert
+        missing.Should().BeEmpty();
+    }
+
     // AC-17 (spec 55, slice 6): the Node and Core READMEs document the changed `discovery.exclude` rule (an excluded folder is not published)
     // and the five keys a running node applies; the Cli README's "Supervisor does not start" row needs no restart any more.
     [Fact]
