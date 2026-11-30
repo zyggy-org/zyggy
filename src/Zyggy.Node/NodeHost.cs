@@ -200,11 +200,13 @@ public static class NodeHost
             }
 
             // Spec 46 slice 6: Central's due check tells the owner of a due reminder through the owner mail of deliverable 18 (INotifier,
-            // registered by AddBusPickup when Central has an M365 instance); reminders.enabled false means no check at all.
+            // registered by AddBusPickup when Central has an M365 instance); reminders.enabled false means no check at all. Slice 9: with
+            // followups.enabled the same timer runs the follow-up check (locate the sent copy, find its NDR, tell the owner).
             if (configuration.Reminders.Enabled)
             {
                 IReadOnlyDictionary<string, string?> reminderEnvironment = environment;
                 TimeOnly dayNotifyAt = configuration.Reminders.DayNotifyAt;
+                FollowUpSettings followUps = configuration.FollowUps;
                 builder.Services.AddSingleton<IHostedService>(sp => new ReminderNoticeTimer(
                     sp.GetService<INotifier>() is { } notifier
                         ? new ReminderDueNotices(
@@ -216,7 +218,8 @@ public static class NodeHost
                             sp.GetRequiredService<ILogger<ReminderDueNotices>>())
                         : null,
                     sp.GetRequiredService<TimeProvider>(),
-                    sp.GetRequiredService<ILogger<ReminderNoticeTimer>>()));
+                    sp.GetRequiredService<ILogger<ReminderNoticeTimer>>(),
+                    followUps.Enabled && sp.GetService<INotifier>() is { } owner ? () => OpenFollowUps(sp, owner, reminderEnvironment, followUps) : null));
             }
         }
         builder.Services.AddJobDispatcher();
@@ -281,6 +284,21 @@ public static class NodeHost
 
     /// <summary>The one place the log directory is derived from the node directory (§11: <c>&lt;nodeDir&gt;/logs/</c>).</summary>
     internal static string LogDirectory(string nodeDir) => Path.GetFullPath(Path.Join(nodeDir, "logs"));
+
+    /// <summary>
+    /// Spec 46 slice 9: Central's follow-up check over the instance's read-only Graph reader (metadata GETs only) and the owner mail; a
+    /// reader that does not open is the reason there is no check yet.
+    /// </summary>
+    private static (FollowUpBounceCheck? Check, string? Error) OpenFollowUps(
+        IServiceProvider sp, INotifier owner, IReadOnlyDictionary<string, string?> environment, FollowUpSettings settings)
+    {
+        TimeProvider clock = sp.GetRequiredService<TimeProvider>();
+        (Core.M365.Graph.IGraphReader? reader, string? error) = Core.Bus.ServiceCollectionExtensions.OpenGraphReader(
+            environment, clock, sp.GetRequiredService<IProcessRunner>(), sp.GetRequiredService<ItemDriveOptions>());
+        return reader is null
+            ? (null, error)
+            : (new FollowUpBounceCheck(reader, owner, clock, environment, TimeZoneInfo.FindSystemTimeZoneById, settings, sp.GetRequiredService<ILogger<FollowUpBounceCheck>>()), null);
+    }
 
     private static Serilog.Core.Logger CreateLogger(NodeConfiguration configuration, string logDirectory) =>
         new LoggerConfiguration()
