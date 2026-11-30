@@ -149,50 +149,27 @@ internal static class ProblemCommand
         }
 
         SubmitResult result = await services.GetRequiredService<JobSubmitter>().SubmitAsync(request!, ct);
-        switch (result)
+        EnvelopeId? written = result switch
         {
-            case Submitted submitted:
-                return await WrittenAsync(io, services, submission, target, request!, submitted.Id, submitted.RelativePath, deferred: false, ct);
-            case SubmitDeferred deferred:
-                return await WrittenAsync(io, services, submission, target, request!, deferred.Id, deferred.RelativePath, deferred: true, ct);
-            case SubmitRefused { Field: "capability" } capability:
-                await io.Error.WriteLineAsync("zyggy: refused: " + capability.Detail);
-                return ExitCodes.Configuration;
-            case SubmitRefused other:
-                await io.Error.WriteLineAsync($"zyggy: refusing to submit: the envelope does not round-trip ({other.Field})");
-                return ExitCodes.Usage;
-            case SubmitFailed { Stage: "sign" }:
-                await io.Error.WriteLineAsync($"zyggy: signing key {configuration.SignWith} is not in the secret store; run: zyggy secret set {configuration.SignWith.SecretName} --hex");
-                return ExitCodes.Failed;
-            case SubmitFailed failed:
-                await io.Error.WriteLineAsync($"zyggy: submit failed at {failed.Stage}: {failed.Detail}");
-                return ExitCodes.Failed;
-            default:
-                await io.Error.WriteLineAsync("zyggy: submit failed: " + result.GetType().Name);
-                return ExitCodes.Failed;
-        }
-    }
+            Submitted submitted => submitted.Id,
+            SubmitDeferred deferred => deferred.Id,
+            _ => null,
+        };
 
-    // The register entry (ids, machine, project, title; never the text), the result line, and for a work machine the detail command.
-    private static async Task<int> WrittenAsync(
-        VerbIo io,
-        ServiceProvider services,
-        ProblemSubmission submission,
-        ProblemTarget target,
-        JobRequest request,
-        EnvelopeId id,
-        string path,
-        bool deferred,
-        CancellationToken ct)
-    {
-        await services.GetRequiredService<ProblemRegister>().AddAsync(id, target.Machine, submission.Project, request.Description!, ct);
-        await io.Out.WriteLineAsync($"submitted {id.Value} to {target.Machine.Value} ({path})" + (deferred ? " (committed locally, not yet pushed: the next bus write on this machine pushes it)" : string.Empty));
-        if (target.Work)
+        // The register entry (ids, machine, project, title; never the text) before the result line, which `zyggy submit` renders the
+        // same way for every outcome; for a work machine then the detail command.
+        if (written is { } id)
         {
-            await io.Out.WriteLineAsync($"paste the detail on {target.Machine.Value}: zyggy problem detail {id.Value} <file | ->");
+            await services.GetRequiredService<ProblemRegister>().AddAsync(id, target.Machine, submission.Project, request!.Description!, ct);
         }
 
-        return deferred ? ExitCodes.PushDeferred : ExitCodes.Ok;
+        int exit = await SubmitCommand.RenderAsync(io, configuration, target.Machine, result);
+        if (written is { } detailId && target.Work)
+        {
+            await io.Out.WriteLineAsync($"paste the detail on {target.Machine.Value}: zyggy problem detail {detailId.Value} <file | ->");
+        }
+
+        return exit;
     }
 
     private static async Task<int> RefuseOutsideCentralAsync(VerbIo io)

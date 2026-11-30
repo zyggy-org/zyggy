@@ -361,7 +361,8 @@ internal static class SubmitCommand
         return exit;
     }
 
-    private static async Task<int> RenderAsync(VerbIo io, NodeConfiguration configuration, MachineName to, SubmitResult result)
+    /// <summary>The result line of a written or refused job, shared with <c>zyggy problem submit</c>.</summary>
+    internal static async Task<int> RenderAsync(VerbIo io, NodeConfiguration configuration, MachineName to, SubmitResult result)
     {
         switch (result)
         {

@@ -81,6 +81,21 @@ public sealed class MemoryRequestTests : IDisposable
         reach.Refusal.Should().BeNull();
     }
 
+    // Behavior §0: a machine outside workMachines disagrees only when every entry is names-only; one entry with a path is full detail.
+    [Fact]
+    public void WorkSignalsDisagree_MixedShapeOutsideWorkMachines_Agree()
+    {
+        // Arrange
+        var registry = new RegistryDocument(Acme, HomeLaptop, RegistryOs.Windows, null, null, null,
+            [new RegistryProject("calizr", "/home/alice/dev/calizr", null, [], [], null), new RegistryProject("shop", null, null, [], [], null)]);
+
+        // Act
+        bool disagree = MemoryRequest.WorkSignalsDisagree(registry, work: false);
+
+        // Assert
+        disagree.Should().BeFalse();
+    }
+
     // AC-4: each case is refused with its line, and no folder is given.
     [Theory]
     [InlineData("unknown machine", "unknown machine")]

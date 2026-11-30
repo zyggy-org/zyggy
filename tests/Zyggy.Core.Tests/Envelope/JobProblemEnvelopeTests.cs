@@ -60,6 +60,18 @@ public sealed class JobProblemEnvelopeTests
             .Should().BeEquivalentTo(new { Reason = (EnvelopeRejectionReason?)EnvelopeRejectionReason.InvalidField, Field = "kind" });
     }
 
+    // AC-12: problem is a member of the closed kind list, and the refusal of an unknown kind names it.
+    [Fact]
+    public void Parse_UnknownKind_InvalidFieldKindNamingProblem()
+    {
+        // Act
+        EnvelopeResult result = EnvelopeParser.Parse(Problem.WithValue("kind", "bogus").ToBytes(), Acme);
+
+        // Assert
+        new { result.Rejection?.Reason, result.Rejection?.Field, NamesProblem = result.Rejection?.Detail.EndsWith("must be model, fetch, command or problem", StringComparison.Ordinal) }
+            .Should().BeEquivalentTo(new { Reason = (EnvelopeRejectionReason?)EnvelopeRejectionReason.InvalidField, Field = "kind", NamesProblem = true }, result.Rejection?.Detail);
+    }
+
     // Behavior §2: model and continue are allowed on a problem job as on a model job (max_turns is in the golden).
     [Fact]
     public void Parse_ProblemWithModelAndContinue_Accepted()

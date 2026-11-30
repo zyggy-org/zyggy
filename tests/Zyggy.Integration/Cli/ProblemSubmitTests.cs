@@ -1,8 +1,11 @@
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
+using Microsoft.Extensions.DependencyInjection;
+
 using Zyggy.Core.Bus;
 using Zyggy.Core.Envelope;
+using Zyggy.Core.Processes;
 using Zyggy.Core.Registry;
 using Zyggy.Core.Tenancy;
 using Zyggy.Core.Tests.Infrastructure;
@@ -239,6 +242,7 @@ public sealed partial class ProblemSubmitTests : IAsyncLifetime
         { "a home target without a problem text", ["--project", "shop"], null, "zyggy: problem: give the problem as a file or - for standard input" },
         { "--timeout 0 before routing", ["--project", "nope", "--timeout", "0", "{file}"], null, "zyggy: timeout_minutes: timeout_minutes must be between 1 and 1440" },
         { "--max-turns 0 before routing", ["--project", "nope", "--max-turns", "0", "{file}"], null, "zyggy: max_turns: max_turns must be at least 1" },
+        { "an agent name of another shape before routing", ["--project", "nope", "--agent", "shop debugger", "{file}"], null, "zyggy: agent: agent must be 1–64 characters of A–Z a–z 0–9 . _ -" },
     };
 
     // AC-13 and the order of the checks: usage → exit 2, nothing written; target-independent usage before routing.
@@ -283,6 +287,95 @@ public sealed partial class ProblemSubmitTests : IAsyncLifetime
 
         // Act + Assert
         await AssertRefusedAsync(["problem", "submit", .. options.Select(o => files.GetValueOrDefault(o, o))], _central, null, 5, line, ct, because: because);
+    }
+
+    // AC-13: the description of a home problem is its first line cut to the description limit; the body keeps the whole text.
+    [Fact]
+    public async Task Submit_HomeProblemWithLongFirstLine_DescriptionCutToTheLimit()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await SeedRegistryAsync(CliHarness.HomeLaptop, "shop", namesOnly: false, AllCapabilities, ct);
+        string text = string.Concat(Enumerable.Repeat("coupon total ", 20)).TrimEnd() + "\nmore\n";
+
+        // Act
+        var (exit, console) = await _harness.RunAsync(["problem", "submit", "--project", "shop", WriteProblem(text)], _central, ct: ct);
+
+        // Assert
+        Model job = await SubmittedJobAsync(console.Stdout, CliHarness.HomeLaptop, ct);
+        new { Exit = exit, job.Job!.Description, job.BodyText }
+            .Should().BeEquivalentTo(new { Exit = 0, Description = string.Concat(Enumerable.Repeat("coupon total ", 15)) + "coupo", BodyText = text }, console.Stderr + console.Stdout);
+    }
+
+    // AC-13: a byte-order mark and Windows line ends on standard input are not part of the problem: the title is the first line.
+    [Fact]
+    public async Task Submit_TextOnStdinWithBomAndCrLf_TitleWithoutTheMark()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await SeedRegistryAsync(CliHarness.HomeLaptop, "shop", namesOnly: false, AllCapabilities, ct);
+
+        // Act
+        var (exit, console) = await _harness.RunAsync(["problem", "submit", "--project", "shop", "-"], _central, stdin: "﻿" + Text.Replace("\n", "\r\n", StringComparison.Ordinal), ct: ct);
+
+        // Assert
+        Model job = await SubmittedJobAsync(console.Stdout, CliHarness.HomeLaptop, ct);
+        new { Exit = exit, job.Job!.Description, job.BodyText }.Should().BeEquivalentTo(new { Exit = 0, Description = Title, BodyText = Text }, console.Stderr);
+    }
+
+    // AC-13: a home problem text with no line to use as its title, a problem file that cannot be read → exit 2, nothing written.
+    [Theory]
+    [InlineData("blank", "zyggy: problem: the problem has no line to use as its title; give --title")]
+    [InlineData("missing", "zyggy: problem: cannot read {path}")]
+    public async Task Submit_HomeProblemTextUnusable_ExitTwoNothingWritten(string kind, string line)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await SeedRegistryAsync(CliHarness.HomeLaptop, "shop", namesOnly: false, AllCapabilities, ct);
+        string path = kind == "blank" ? WriteProblem("\n  \n\n", "blank.md") : _harness.Scratch.File("no-such-problem.md");
+
+        // Act + Assert
+        await AssertRefusedAsync(["problem", "submit", "--project", "shop", path], _central, null, 2, line.Replace("{path}", path, StringComparison.Ordinal), ct);
+    }
+
+    // Configuration errors before any routing: Central's node.json without signWith, a bus that cannot be pulled → exit 3, nothing written.
+    [Fact]
+    public async Task Submit_SignWithMissing_ExitThreeNothingWritten()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await SeedRegistryAsync(CliHarness.HomeLaptop, "shop", namesOnly: false, AllCapabilities, ct);
+        string nodeJson = _harness.WriteNodeJson(CliHarness.Central, _harness.Bus.SenderDir, "central-nosign", omitSignWith: true);
+
+        // Act + Assert
+        await AssertRefusedAsync(["problem", "submit", "--project", "shop", WriteProblem(Text)], nodeJson, null, 3, "zyggy: configuration error: signWith missing", ct);
+    }
+
+    // The registry files are read only after a pull; a pull that fails refuses the submit with git's line.
+    [Fact]
+    public async Task Submit_BusPullFails_ExitThreeNothingWritten()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await SeedRegistryAsync(CliHarness.HomeLaptop, "shop", namesOnly: false, AllCapabilities, ct);
+        int before = await _harness.CommitCountOnMainAsync(ct);
+
+        // Act
+        var (exit, console) = await _harness.RunAsync(
+            ["problem", "submit", "--project", "shop", WriteProblem(Text)],
+            _central,
+            more: s => s.AddSingleton<IProcessRunner>(new FailingPull(_harness.Hooks)),
+            ct: ct);
+
+        // Assert
+        new
+        {
+            Exit = exit,
+            Refused = console.Stderr.StartsWith("zyggy: configuration error: bus pull failed: ", StringComparison.Ordinal),
+            Stdout = console.Stdout,
+            Commits = await _harness.CommitCountOnMainAsync(ct),
+            Register = File.Exists(Register),
+        }.Should().BeEquivalentTo(new { Exit = 3, Refused = true, Stdout = string.Empty, Commits = before, Register = false }, console.Stderr);
     }
 
     [GeneratedRegex(@"^submitted (?<id>[0-9A-Z]{26}) to (?<to>[a-z0-9-]+) \(")]
@@ -368,4 +461,13 @@ public sealed partial class ProblemSubmitTests : IAsyncLifetime
     }
 
     private sealed record RegisterEntry(string Keys, string? Id, string? Machine, string? Project, string? Title);
+
+    // The real git for every command but `git pull`, which fails as an unreachable remote would.
+    private sealed class FailingPull(IProcessRunner inner) : IProcessRunner
+    {
+        public Task<ProcessResult> RunAsync(ProcessSpec spec, CancellationToken cancellationToken) =>
+            spec.Arguments.Contains("pull")
+                ? Task.FromResult(new ProcessResult(1, string.Empty, "fatal: unable to access the remote", TimedOut: false, StartFailed: false, StdoutTruncated: false, TimeSpan.Zero))
+                : inner.RunAsync(spec, cancellationToken);
+    }
 }
