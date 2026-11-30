@@ -21,6 +21,9 @@ internal sealed class ReminderPaths
     /// <summary>Gets the reminders file.</summary>
     public string RemindersFile => Path.Join(StateDirectory, "reminders.json");
 
+    /// <summary>Gets the follow-ups file.</summary>
+    public string FollowUpsFile => Path.Join(StateDirectory, "followups.json");
+
     /// <summary>Gets the lock every writer holds for a read-modify-write.</summary>
     public string LockFile => Path.Join(StateDirectory, "reminders.lock");
 }

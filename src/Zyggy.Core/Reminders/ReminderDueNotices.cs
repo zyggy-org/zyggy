@@ -86,10 +86,12 @@ internal sealed partial class ReminderDueNotices(
     /// <summary>The notice for <paramref name="due"/>: fixed lines with ids, kinds and local times only (spec 46, Q3 option a).</summary>
     internal static OwnerNotice Notice(IReadOnlyList<Reminder> due)
     {
-        var count = due.Count.ToString(CultureInfo.InvariantCulture);
-        var subject = "Zyggy: " + count + (due.Count == 1 ? " item for you" : " items for you");
-        return new OwnerNotice(subject, [.. due.Select(Line), LastLine]);
+        return new OwnerNotice(Subject(due.Count), [.. due.Select(Line), LastLine]);
     }
+
+    /// <summary>The notice's subject for <paramref name="count"/> items: <c>Zyggy: 2 items for you</c>.</summary>
+    internal static string Subject(int count) =>
+        "Zyggy: " + count.ToString(CultureInfo.InvariantCulture) + (count == 1 ? " item for you" : " items for you");
 
     private static string Line(Reminder item)
     {

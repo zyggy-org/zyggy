@@ -48,8 +48,16 @@ internal static class ReminderStore
     {
         ArgumentNullException.ThrowIfNull(paths);
         ArgumentNullException.ThrowIfNull(document);
+        WriteWhole(paths, paths.RemindersFile, ToJson(document));
+    }
+
+    /// <summary>Writes <paramref name="content"/> to <paramref name="file"/> in the store's directory, whole: a temporary file, then a rename.</summary>
+    /// <exception cref="IOException">Thrown when the file cannot be written.</exception>
+    public static void WriteWhole(ReminderPaths paths, string file, string content)
+    {
+        ArgumentNullException.ThrowIfNull(paths);
         EnsureDirectory(paths);
-        var temp = paths.RemindersFile + ".zyggy-tmp-" + Ulid.NewUlid();
+        var temp = file + ".zyggy-tmp-" + Ulid.NewUlid();
         try
         {
             var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
@@ -60,10 +68,10 @@ internal static class ReminderStore
 
             using (var stream = new FileStream(temp, options))
             {
-                stream.Write(Encoding.UTF8.GetBytes(ToJson(document)));
+                stream.Write(Encoding.UTF8.GetBytes(content));
             }
 
-            File.Move(temp, paths.RemindersFile, overwrite: true);
+            File.Move(temp, file, overwrite: true);
         }
         finally
         {
