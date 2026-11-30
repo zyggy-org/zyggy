@@ -312,6 +312,12 @@ public static class EnvelopeParser
                 return false;
             }
 
+            // Deliverable 48: a problem job runs in a worktree only, so the node commits on zyggy/<id> and never on another branch.
+            if (kind == JobKind.Problem && worktree != true)
+            {
+                return Reject(FieldReader.Invalid("kind", "kind problem requires worktree: true"));
+            }
+
             if (!ReadContinue(kind, worktree == true, out int? maxTurns, out EnvelopeId? continueFrom)
                 || !ReadModel(kind, out string? model)
                 || !JobType(out string? jobType))
@@ -336,13 +342,16 @@ public static class EnvelopeParser
                 return true;
             }
 
-            if (kind != JobKind.Model)
+            if (!RunsModel(kind))
             {
                 return Reject(FieldReader.Invalid("model", "requires kind: model"));
             }
 
             return JobModelRules.IsValidModel(model) || Reject(FieldReader.Invalid("model", JobModelRules.ModelRule));
         }
+
+        // Spec 59 slice 6, spec 50: model, max_turns and continue belong to a job that runs the model — kind model, or (deliverable 48) problem.
+        private static bool RunsModel(JobKind kind) => kind is JobKind.Model or JobKind.Problem;
 
         // Spec 50: the informational `job_type` label a job carries and its report copies.
         private bool JobType(out string? jobType) =>
@@ -359,7 +368,7 @@ public static class EnvelopeParser
                 return false;
             }
 
-            if (maxTurns is not null && kind != JobKind.Model)
+            if (maxTurns is not null && !RunsModel(kind))
             {
                 return Reject(FieldReader.Invalid("max_turns", "requires kind: model"));
             }
@@ -369,7 +378,7 @@ public static class EnvelopeParser
                 return true;
             }
 
-            if (kind != JobKind.Model)
+            if (!RunsModel(kind))
             {
                 return Reject(FieldReader.Invalid("continue", "requires kind: model"));
             }
@@ -418,7 +427,7 @@ public static class EnvelopeParser
 
             if (kindText is not null && !EnvelopeWire.TryFromWire(kindText, out kind))
             {
-                return Reject(FieldReader.Invalid("kind", "must be model, fetch or command"));
+                return Reject(FieldReader.Invalid("kind", "must be model, fetch, command or problem"));
             }
 
             if (!Text("fetch_path", false, out fetchPath) || !Text("fetch_ref", false, out fetchRef))

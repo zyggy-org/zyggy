@@ -62,6 +62,16 @@ public sealed record NodeConfiguration(
     /// <summary>The default <c>recall.reach</c>: <c>business/</c> and <c>private/problems/</c>.</summary>
     public static IReadOnlyList<string> DefaultRecallReach { get; } = ["business/", "private/problems/"];
 
+    /// <summary>
+    /// Gets <c>problems.allowedTools</c> (deliverable 48, Central only): the <c>allowed_tools</c> of every problem job to a machine outside
+    /// <c>supervision.workMachines</c>; <see cref="DefaultProblemsAllowedTools"/> when absent. The node still removes push-capable rules.
+    /// </summary>
+    public IReadOnlyList<string> ProblemsAllowedTools { get; init; } = DefaultProblemsAllowedTools;
+
+    /// <summary>The default <c>problems.allowedTools</c>: file tools, read-only git, build and test, and <c>zyggy recall</c>.</summary>
+    public static IReadOnlyList<string> DefaultProblemsAllowedTools { get; } =
+        ["Read", "Grep", "Glob", "Edit", "Write", "Bash(git status)", "Bash(git diff *)", "Bash(git log *)", "Bash(dotnet build *)", "Bash(dotnet test *)", "Bash(zyggy recall *)"];
+
     /// <summary>Gets the <c>agentCore</c> section (spec 15); the default checkout of <c>zyggy setup</c> when absent.</summary>
     public AgentCoreSettings AgentCore { get; init; } = new();
 

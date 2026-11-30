@@ -413,6 +413,10 @@ public static class ServiceCollectionExtensions
                 log,
                 OriginBranchCheckOf(sp));
         });
+        // Deliverable 48: Central's problem intake and register. Resolving without the secret patterns throws (the verb registers them first — fail closed).
+        services.TryAddSingleton(sp => new Problems.ProblemIntake(sp.GetRequiredService<NodeConfiguration>(), sp.GetRequiredService<SecretPatterns>()));
+        services.TryAddSingleton(sp => new Problems.ProblemRegister(sp.GetRequiredService<NodeConfiguration>(), sp.GetRequiredService<TimeProvider>()));
+
         // Deliverable 41: the item sender. Resolving without a KeyId, the secret patterns or ItemSubmitterOptions throws (the verb registers them first — fail closed).
         services.TryAddSingleton(sp =>
         {

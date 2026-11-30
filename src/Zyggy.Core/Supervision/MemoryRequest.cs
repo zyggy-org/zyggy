@@ -56,7 +56,7 @@ internal static partial class MemoryRequest
         }
 
         bool work = workMachines.Contains(asker);
-        if (registry.Projects.Count > 0 && (work ? registry.Projects.Any(p => p.Path is not null) : registry.Projects.All(p => p.Path is null)))
+        if (WorkSignalsDisagree(registry, work))
         {
             return Refused(SignalsDisagree);
         }
@@ -96,6 +96,15 @@ internal static partial class MemoryRequest
             ? Refused(LinkOutside)
             : new MemoryReach(folders, null);
     }
+
+    /// <summary>
+    /// Behavior §0, the one rule for both directions (a memory question and <c>zyggy problem submit</c>): a registry file with at least one
+    /// project whose shape and Central's <c>supervision.workMachines</c> disagree — names only outside the list, or a path inside it.
+    /// </summary>
+    /// <param name="registry">The machine's registry file.</param>
+    /// <param name="work">Whether the machine is in <c>supervision.workMachines</c>.</param>
+    public static bool WorkSignalsDisagree(RegistryDocument registry, bool work) =>
+        registry.Projects.Count > 0 && (work ? registry.Projects.Any(p => p.Path is not null) : registry.Projects.All(p => p.Path is null));
 
     /// <summary>Why <c>recall.reach</c> refuses the node start (AC-7): an entry that leaves the principal once links are resolved; else <see langword="null"/>.</summary>
     /// <param name="recallReach">The entries, already checked by the reader.</param>

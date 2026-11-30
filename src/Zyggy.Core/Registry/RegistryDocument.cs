@@ -53,6 +53,12 @@ public sealed record RegistryDocument(
     /// </summary>
     public const string MemoryCapability = "memory";
 
+    /// <summary>
+    /// The capability a node publishes once its version runs <c>kind: problem</c> jobs under every rule of deliverable 48; Central submits a
+    /// problem job only to such a machine. Not published yet: the node's rules come in later slices.
+    /// </summary>
+    public const string ProblemsCapability = "problems";
+
     private const string TimestampFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'";
 
     /// <summary>

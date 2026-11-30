@@ -238,6 +238,7 @@ public static partial class NodeConfigurationReader
             || !TrySweep(root, machine, out SweepSettings sweep, out failure)
             || !TrySupervision(root, machine, discovery, out SupervisionSettings supervision, out failure)
             || !TryRecall(root, machine, out IReadOnlyList<string> recallReach, out failure)
+            || !TryProblems(root, machine, out IReadOnlyList<string> problemsAllowedTools, out failure)
             || !TryAgentCore(root, out AgentCoreSettings agentCore, out failure)
             || !TryCommands(root, out IReadOnlyDictionary<string, Policy.NodeCommand> commands, out failure)
             || !TryJobs(root, out int fetchMaxBytes, out failure))
@@ -264,6 +265,7 @@ public static partial class NodeConfigurationReader
             Sweep = sweep,
             Supervision = supervision,
             RecallReach = recallReach,
+            ProblemsAllowedTools = problemsAllowedTools,
             AgentCore = agentCore,
             Commands = commands,
             FetchMaxBytes = fetchMaxBytes,
@@ -667,6 +669,35 @@ public static partial class NodeConfigurationReader
         reach = [.. entries.EnumerateArray().Select(e => e.GetString()!)];
         return true;
     }
+
+    /// <summary>
+    /// <c>problems.allowedTools</c> (deliverable 48): read only on Central — elsewhere the default is kept. A list of tool rules, each
+    /// 1–128 characters without a control character (the limits of an <c>allowed_tools</c> item, <see cref="Bus.JobRequest.MaxToolLength"/>).
+    /// </summary>
+    private static bool TryProblems(JsonElement root, MachineName machine, out IReadOnlyList<string> allowedTools, out NodeConfigurationResult failure)
+    {
+        allowedTools = NodeConfiguration.DefaultProblemsAllowedTools;
+        failure = null!;
+        if (machine != MachineName.Central
+            || !root.TryGetProperty("problems", out JsonElement section) || section.ValueKind == JsonValueKind.Null
+            || (section.ValueKind == JsonValueKind.Object && (!section.TryGetProperty("allowedTools", out JsonElement list) || list.ValueKind == JsonValueKind.Null)))
+        {
+            return true;
+        }
+
+        if (section.ValueKind != JsonValueKind.Object
+            || section.GetProperty("allowedTools") is not { ValueKind: JsonValueKind.Array } entries
+            || entries.EnumerateArray().Any(e => e.ValueKind != JsonValueKind.String || !IsToolRule(e.GetString()!)))
+        {
+            failure = Invalid("problems.allowedTools", "must be a list of tool rules (1-128 characters, no control character)");
+            return false;
+        }
+
+        allowedTools = [.. entries.EnumerateArray().Select(e => e.GetString()!)];
+        return true;
+    }
+
+    private static bool IsToolRule(string rule) => rule.Length is > 0 and <= Bus.JobRequest.MaxToolLength && !rule.Any(char.IsControl);
 
     private static bool IsReachEntry(string entry)
     {
