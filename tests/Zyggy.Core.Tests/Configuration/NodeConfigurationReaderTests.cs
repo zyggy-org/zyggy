@@ -887,6 +887,60 @@ public sealed class NodeConfigurationReaderTests : IDisposable
         result.Configuration!.Sweep.Should().Be(new SweepSettings(60));
     }
 
+    // Spec 46 AC-15: `reminders.enabled` and `reminders.dayNotifyAt`, read only on Central.
+    [Fact]
+    public void Read_CentralRemindersSet_Typed()
+    {
+        // Act
+        NodeConfigurationResult result = Read(AsCentral(WithTopLevel("\"reminders\": { \"enabled\": true, \"dayNotifyAt\": \"07:30\" },")));
+
+        // Assert
+        result.IsOk.Should().BeTrue(result.ToString());
+        result.Configuration!.Reminders.Should().Be(new ReminderSettings { Enabled = true, DayNotifyAt = new TimeOnly(7, 30) });
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("\"reminders\": null,")]
+    [InlineData("\"reminders\": { },")]
+    [InlineData("\"reminders\": { \"enabled\": null, \"dayNotifyAt\": null },")]
+    public void Read_CentralRemindersAbsent_OffAtEight(string insert)
+    {
+        // Act
+        NodeConfigurationResult result = Read(AsCentral(WithTopLevel(insert)));
+
+        // Assert
+        result.IsOk.Should().BeTrue(result.ToString());
+        result.Configuration!.Reminders.Should().Be(new ReminderSettings { Enabled = false, DayNotifyAt = new TimeOnly(8, 0) });
+    }
+
+    [Theory]
+    [InlineData("5", "reminders", "reminders: must be an object")]
+    [InlineData("{ \"enabled\": \"true\" }", "reminders.enabled", "reminders.enabled: must be true or false")]
+    [InlineData("{ \"dayNotifyAt\": \"8:00\" }", "reminders.dayNotifyAt", "reminders.dayNotifyAt: must be a local time HH:MM")]
+    [InlineData("{ \"dayNotifyAt\": \"24:00\" }", "reminders.dayNotifyAt", "reminders.dayNotifyAt: must be a local time HH:MM")]
+    [InlineData("{ \"dayNotifyAt\": 8 }", "reminders.dayNotifyAt", "reminders.dayNotifyAt: must be a local time HH:MM")]
+    public void Read_CentralRemindersInvalid_FieldNamed(string section, string field, string message)
+    {
+        // Act
+        NodeConfigurationResult result = Read(AsCentral(WithTopLevel("\"reminders\": " + section + ",")));
+
+        // Assert
+        new { result.Error, result.Field, Text = result.ToString() }
+            .Should().BeEquivalentTo(new { Error = (NodeConfigurationError?)NodeConfigurationError.InvalidField, Field = field, Text = message });
+    }
+
+    [Fact]
+    public void Read_LaptopReminders_IgnoredWithDefaults()
+    {
+        // Act
+        NodeConfigurationResult result = Read(WithTopLevel("\"reminders\": { \"enabled\": true, \"dayNotifyAt\": 5 },"));
+
+        // Assert
+        result.IsOk.Should().BeTrue(result.ToString());
+        result.Configuration!.Reminders.Should().Be(new ReminderSettings());
+    }
+
     // Spec 15 AC-12: `agentCore.path`, the zyggy-core checkout whose commit /health reports.
     [Theory]
     [InlineData("")]

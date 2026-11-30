@@ -16,7 +16,9 @@ using Zyggy.Core.Memory;
 using Zyggy.Core.Models;
 using Zyggy.Core.Processes;
 using Zyggy.Core.Registry;
+using Zyggy.Core.Reminders;
 using Zyggy.Core.Setup;
+using Zyggy.Core.Supervision;
 using Zyggy.Core.Tenancy;
 
 namespace Zyggy.Node;
@@ -195,6 +197,26 @@ public static class NodeHost
             if (configuration.Supervision.Enabled)
             {
                 builder.Services.AddSupervisorWake();
+            }
+
+            // Spec 46 slice 6: Central's due check tells the owner of a due reminder through the owner mail of deliverable 18 (INotifier,
+            // registered by AddBusPickup when Central has an M365 instance); reminders.enabled false means no check at all.
+            if (configuration.Reminders.Enabled)
+            {
+                IReadOnlyDictionary<string, string?> reminderEnvironment = environment;
+                TimeOnly dayNotifyAt = configuration.Reminders.DayNotifyAt;
+                builder.Services.AddSingleton<IHostedService>(sp => new ReminderNoticeTimer(
+                    sp.GetService<INotifier>() is { } notifier
+                        ? new ReminderDueNotices(
+                            notifier,
+                            sp.GetRequiredService<TimeProvider>(),
+                            reminderEnvironment,
+                            TimeZoneInfo.FindSystemTimeZoneById,
+                            dayNotifyAt,
+                            sp.GetRequiredService<ILogger<ReminderDueNotices>>())
+                        : null,
+                    sp.GetRequiredService<TimeProvider>(),
+                    sp.GetRequiredService<ILogger<ReminderNoticeTimer>>()));
             }
         }
         builder.Services.AddJobDispatcher();

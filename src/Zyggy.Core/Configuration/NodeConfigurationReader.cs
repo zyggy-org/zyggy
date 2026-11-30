@@ -236,6 +236,7 @@ public static partial class NodeConfigurationReader
         if (!TryArchive(root, out ArchiveSettings archive, out failure)
             || !TryDiscovery(root, out DiscoverySettings discovery, out failure)
             || !TrySweep(root, machine, out SweepSettings sweep, out failure)
+            || !TryReminders(root, machine, out ReminderSettings reminders, out failure)
             || !TrySupervision(root, machine, discovery, out SupervisionSettings supervision, out failure)
             || !TryAgentCore(root, out AgentCoreSettings agentCore, out failure)
             || !TryCommands(root, out IReadOnlyDictionary<string, Policy.NodeCommand> commands, out failure)
@@ -266,6 +267,7 @@ public static partial class NodeConfigurationReader
             Commands = commands,
             FetchMaxBytes = fetchMaxBytes,
             Outlook = OutlookSection(root),
+            Reminders = reminders,
         });
     }
 
@@ -662,6 +664,51 @@ public static partial class NodeConfigurationReader
         }
 
         sweep = new SweepSettings(interval);
+        return true;
+    }
+
+    /// <summary>
+    /// The <c>reminders</c> section (spec 46 Configuration): read only when <paramref name="machine"/> is Central — elsewhere it is ignored
+    /// and the default kept. Absent or <c>null</c> means the default; <c>enabled</c> true or false, <c>dayNotifyAt</c> a local time
+    /// <c>HH:MM</c>. Unknown keys inside the section are ignored.
+    /// </summary>
+    private static bool TryReminders(JsonElement root, MachineName machine, out ReminderSettings reminders, out NodeConfigurationResult failure)
+    {
+        reminders = new ReminderSettings();
+        failure = null!;
+        if (machine != MachineName.Central || !root.TryGetProperty("reminders", out JsonElement section) || section.ValueKind == JsonValueKind.Null)
+        {
+            return true;
+        }
+
+        if (section.ValueKind != JsonValueKind.Object)
+        {
+            failure = Invalid("reminders", "must be an object");
+            return false;
+        }
+
+        bool enabled = reminders.Enabled;
+        if (section.TryGetProperty("enabled", out JsonElement enabledElement) && enabledElement.ValueKind != JsonValueKind.Null)
+        {
+            if (enabledElement.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+            {
+                failure = Invalid("reminders.enabled", "must be true or false");
+                return false;
+            }
+
+            enabled = enabledElement.GetBoolean();
+        }
+
+        TimeOnly dayNotifyAt = reminders.DayNotifyAt;
+        if (section.TryGetProperty("dayNotifyAt", out JsonElement timeElement) && timeElement.ValueKind != JsonValueKind.Null
+            && (timeElement.ValueKind != JsonValueKind.String
+                || !TimeOnly.TryParseExact(timeElement.GetString(), "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out dayNotifyAt)))
+        {
+            failure = Invalid("reminders.dayNotifyAt", "must be a local time HH:MM");
+            return false;
+        }
+
+        reminders = new ReminderSettings { Enabled = enabled, DayNotifyAt = dayNotifyAt };
         return true;
     }
 
