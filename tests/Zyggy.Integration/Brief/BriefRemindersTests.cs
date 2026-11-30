@@ -127,6 +127,26 @@ public sealed class BriefRemindersTests : IDisposable
         File.ReadAllText(store).Should().Be("{ not json");
     }
 
+    // Spec 46 Failure modes (slice 11): the follow-up store is read too; when both stores are unreadable the note names both files.
+    [Fact]
+    public async Task Brief_BothStoresUnreadable_SectionNamesBothFiles()
+    {
+        // Arrange
+        var directory = Path.Combine(_run.Fixture.StateDirectory, "reminders");
+        Directory.CreateDirectory(directory);
+        var reminders = Path.Combine(directory, "reminders.json");
+        var followUps = Path.Combine(directory, "followups.json");
+        File.WriteAllText(reminders, "{ not json");
+        File.WriteAllText(followUps, "{ not json");
+
+        // Act
+        var (exit, console) = await BriefAsync(_run.Model(_ => "brief-ideas-ok"), Saturday);
+
+        // Assert
+        exit.Should().Be(0, console.Stderr + console.Stdout);
+        Markdown("2026-10-10").Should().Contain("\n\n## Reminders and follow-ups\n- Reminders unavailable: store unreadable: " + reminders + ", " + followUps + "\n\n## For the long run\n");
+    }
+
     // AC-10: a day reminder for tomorrow is absent from today's brief and present in tomorrow's and in `zyggy brief show`; the
     // ideas run, the only model run of a weekend brief, never receives it.
     [Fact]

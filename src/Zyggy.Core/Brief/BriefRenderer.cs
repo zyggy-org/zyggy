@@ -147,13 +147,16 @@ internal static class BriefRenderer
         return lines;
     }
 
-    // Spec 46 AC-9: open reminders due on the brief's day or before it, oldest first, at most ReminderLines of them and then a count
-    // line; or why the store could not be read; nothing at all when there is neither. Fixed lines: the page cap never drops them.
+    // Spec 46 AC-9: open reminders due on the brief's day or before it, oldest first, then the follow-ups told since the previous brief;
+    // at most ReminderLines of them together and then a count line; or why the store could not be read; nothing at all when there is
+    // none of these. Fixed lines: the page cap never drops them.
     private static void Reminders(BriefDocument d, List<RenderedLine> lines)
     {
         var shown = d.Reminders
             .Where(r => !r.IsClosed && r.LocalDay <= d.Date)
             .OrderBy(r => r.DueUtc)
+            .Select(r => $"- {r.Id} {(r.LocalDay < d.Date ? "overdue" : "today")}, due {r.DueDisplay} ({ReminderWire.ToWire(r.Kind)}): {r.Text}{(r.Ref is { } text ? $" (ref: {text})" : string.Empty)}")
+            .Concat(d.FollowUps.Select(FollowUpText))
             .ToList();
         if (d.RemindersNote is null && shown.Count == 0)
         {
@@ -166,11 +169,9 @@ internal static class BriefRenderer
             lines.Add(new RenderedLine($"- Reminders unavailable: {note}", LineKind.Fixed));
         }
 
-        foreach (var r in shown.Take(ReminderLines))
+        foreach (var text in shown.Take(ReminderLines))
         {
-            var when = r.LocalDay < d.Date ? "overdue" : "today";
-            var reference = r.Ref is { } text ? $" (ref: {text})" : string.Empty;
-            lines.Add(new RenderedLine($"- {r.Id} {when}, due {r.DueDisplay} ({ReminderWire.ToWire(r.Kind)}): {r.Text}{reference}", LineKind.Fixed));
+            lines.Add(new RenderedLine(text, LineKind.Fixed));
         }
 
         if (shown.Count > ReminderLines)
@@ -179,6 +180,18 @@ internal static class BriefRenderer
         }
 
         lines.Add(new RenderedLine(string.Empty, LineKind.Fixed));
+    }
+
+    // "- F3 not delivered: carol@example.org "Invoice 2026-41", sent Mon 5 Oct 2026 10:02" (spec 46 AC-9).
+    private static string FollowUpText(FollowUpLine f)
+    {
+        var outcome = f.State switch
+        {
+            FollowUpState.Bounced => "not delivered",
+            FollowUpState.NoReply => $"no reply in {f.ReplyDays.GetValueOrDefault().ToString(CultureInfo.InvariantCulture)} days",
+            _ => "cannot be followed (not found in Sent Items)",
+        };
+        return $"- {f.Id} {outcome}: {f.Recipient} \"{f.Subject}\", sent {f.SentLocal.ToString("ddd d MMM yyyy HH:mm", CultureInfo.InvariantCulture)}";
     }
 
     // AC-35: "<n>. <text> — <why now> — <area> → I can prepare: <what> | you   (basis: <file>, "<line>")"; AC-37: the note when the run failed.
