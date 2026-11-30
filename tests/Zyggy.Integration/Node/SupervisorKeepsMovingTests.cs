@@ -255,18 +255,38 @@ public sealed class SupervisorKeepsMovingTests : IAsyncLifetime
 
     private Task<IReadOnlyList<Model>> JobsAsync(CancellationToken ct) => OnMainAsync(BusPaths.Jobs(Acme, HomeLaptop), ct);
 
+    // The folder as one commit of main holds it: main is resolved once, so a push of the node between the listing and the reads
+    // cannot make a read miss (the verify report's `invalid object name 'main'` while the node pushed).
     private async Task<IReadOnlyList<Model>> OnMainAsync(string folder, CancellationToken ct)
     {
-        string listing = await _harness.Bus.RunGitAsync(_harness.Bus.BareDir, ["ls-tree", "-r", "--name-only", "main", "--", folder], ct);
+        string commit = await MainCommitAsync(ct);
+        string listing = await _harness.Bus.RunGitAsync(_harness.Bus.BareDir, ["ls-tree", "-r", "--name-only", commit, "--", folder], ct);
         var envelopes = new List<Model>();
         foreach (string path in listing.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Where(p => p.EndsWith(".md", StringComparison.Ordinal) && string.Equals(p[..p.LastIndexOf('/')], folder, StringComparison.Ordinal)))
         {
-            EnvelopeResult parsed = await new EnvelopeSigner(_harness.Store).ParseAndVerifyAsync(await _harness.Bus.ShowBytesAsync(path, ct), Acme, ct);
+            byte[] bytes = await _harness.Bus.RunGitBytesAsync(_harness.Bus.BareDir, ["cat-file", "blob", commit + ":" + path], ct);
+            EnvelopeResult parsed = await new EnvelopeSigner(_harness.Store).ParseAndVerifyAsync(bytes, Acme, ct);
             parsed.IsAccepted.Should().BeTrue(parsed.Rejection?.ToString());
             envelopes.Add(parsed.Envelope!);
         }
 
         return envelopes;
+    }
+
+    // While the node's push updates the ref, main can be briefly unreadable on the bare repository: asked again, never failed on.
+    private async Task<string> MainCommitAsync(CancellationToken ct)
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return await _harness.Bus.RunGitAsync(_harness.Bus.BareDir, ["rev-parse", "--verify", "main^{commit}"], ct);
+            }
+            catch (InvalidOperationException) when (attempt < 50)
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(100), ct);
+            }
+        }
     }
 }
