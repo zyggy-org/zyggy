@@ -142,8 +142,9 @@ public sealed class MandateGrantCommandTests : IAsyncLifetime
 
         // Assert
         exit.Should().Be(0, after.Stderr);
-        before.Stdout.Should().Be(id + "  home-laptop  calizr  active  jobs 0/3  3d 0h left  Build the booking pool\n");
-        after.Stdout.Should().Be(id + "  home-laptop  calizr  active  jobs 1/3  2d 23h left  Build the booking pool\n");
+        // Spec 63 AC-8: each mandate's branches follow on a second line.
+        before.Stdout.Should().Be(id + "  home-laptop  calizr  active  jobs 0/3  3d 0h left  Build the booking pool\n  branches: " + Branch + "\n");
+        after.Stdout.Should().Be(id + "  home-laptop  calizr  active  jobs 1/3  2d 23h left  Build the booking pool\n  branches: " + Branch + "\n");
     }
 
     [Fact]

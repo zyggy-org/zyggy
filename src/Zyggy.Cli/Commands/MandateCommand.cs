@@ -55,7 +55,7 @@ internal static class MandateCommand
         return sb.ToString();
     }
 
-    /// <summary>The list as <c>zyggy mandate show</c> prints it: one line per mandate with its state, jobs used and time left.</summary>
+    /// <summary>The list as <c>zyggy mandate show</c> prints it: one line per mandate with its state, jobs used and time left, then its branches.</summary>
     internal static string RenderShow(IReadOnlyList<MandateLedger> ledgers, DateTimeOffset now)
     {
         if (ledgers.Count == 0)
@@ -78,9 +78,19 @@ internal static class MandateCommand
                 .Append("  jobs ").Append(ledger.Counted.Count.ToString(CultureInfo.InvariantCulture)).Append('/').Append(f.MaxJobs.ToString(CultureInfo.InvariantCulture))
                 .Append("  ").Append(state is MandateState.Revoked or MandateState.Expired ? "no time left" : TimeLeft(f.Expires - now) + " left")
                 .Append("  ").Append(f.Goal).Append('\n');
+
+            // Spec 63 (AC-8): the mandate's branches, so a supervisor run knows which --base the next step takes.
+            sb.Append(BranchesLine(f.Branches));
         }
 
         return sb.ToString();
+    }
+
+    /// <summary>The second line of a mandate in <c>zyggy mandate show</c>: its branches in the mandate's order, or <c>(none)</c>.</summary>
+    internal static string BranchesLine(IReadOnlyList<string> branches)
+    {
+        string names = branches.Count == 0 ? "(none)" : string.Join(", ", branches);
+        return "  branches: " + names + "\n";
     }
 
     /// <summary>Reads <c>--expires</c>: a UTC timestamp, or a duration from now in days (<c>3d</c>) or hours (<c>36h</c>).</summary>
