@@ -27,4 +27,7 @@ internal static class ExitCodes
 
     /// <summary>Spec 59 CLI table: <c>zyggy report --wait</c> saw no report inside its timeout; the same number as <see cref="Configuration"/>.</summary>
     public const int NoReportYet = 3;
+
+    /// <summary>Spec 48 CLI table: Central answered <c>zyggy recall</c> with kind <c>refuse</c>; the same number as <see cref="Locked"/>.</summary>
+    public const int MemoryRefused = 4;
 }

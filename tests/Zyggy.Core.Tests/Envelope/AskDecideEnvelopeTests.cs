@@ -64,8 +64,54 @@ public sealed class AskDecideEnvelopeTests
         decision.Decision.Evidence.Should().Equal("01M7F2Q0DDDDDDDDDDDDDDDDDD", "9f2c1ab");
     }
 
+    // Spec 48 AC-1: a memory question reads its topic, with no options and the fixed default.
+    [Fact]
+    public void Parse_MemoryQuestionGolden_TopicMemory()
+    {
+        // Act
+        EnvelopeResult result = EnvelopeParser.Parse(Golden.Md("question-memory"), Acme);
+
+        // Assert
+        result.IsAccepted.Should().BeTrue(result.Rejection?.ToString());
+        new { result.Envelope!.Question!.Topic, result.Envelope.Question.IsMemory, result.Envelope.Question.Options, result.Envelope.Question.Default }
+            .Should().BeEquivalentTo(new { Topic = "memory", IsMemory = true, Options = Array.Empty<string>(), Default = "no answer from memory" });
+    }
+
+    // Spec 48 AC-1: the writer puts topic into the signed form, byte for byte as the golden file.
+    [Fact]
+    public async Task CreateQuestion_MemoryTopic_SignsToTheGolden()
+    {
+        // Arrange
+        var signer = new EnvelopeSigner(await TestKeys.StoreWithBothAsync(TestContext.Current.CancellationToken));
+        DateTimeOffset created = new(2026, 11, 29, 10, 0, 0, TimeSpan.Zero);
+        var header = new EnvelopeHeader(Acme, EnvelopeId.Parse("01M8KSE2A0MMMMMMMMMMMMMMMM"), MachineName.Parse("work-laptop"), MachineName.Central, created);
+        var fields = new QuestionFields("calizr", QuestionFields.MemoryDefault, [], Job: EnvelopeId.Parse("01M8KSE1J0JJJJJJJJJJJJJJJJ"), Topic: QuestionFields.MemoryTopic);
+
+        // Act
+        EnvelopeResult signed = await signer.SignAsync(Model.CreateQuestion(header, fields, "Which branch naming rule does the calizr project use?\n"u8.ToArray()), TestKeys.Acme1, TestContext.Current.CancellationToken);
+
+        // Assert
+        Encoding.UTF8.GetString(EnvelopeWriter.Serialize(signed.Envelope!)).Should().Be(Encoding.UTF8.GetString(Golden.Md("question-memory")));
+    }
+
+    // Spec 48 AC-1: another topic value, and a memory question with options or another default, are invalid_field naming the field.
+    [Theory]
+    [InlineData("topic", "memories", "topic")]
+    [InlineData("options", "[keep it, change it]", "options")]
+    [InlineData("default", "keep going", "default")]
+    public void Parse_MemoryQuestionBrokenField_InvalidFieldNamingIt(string key, string value, string field)
+    {
+        // Act
+        EnvelopeText text = EnvelopeText.From(Golden.Md("question-memory"));
+        EnvelopeResult result = EnvelopeParser.Parse((key == "options" ? text.WithKey(key, value) : text.WithValue(key, value)).ToBytes(), Acme);
+
+        // Assert
+        new { result.Rejection?.Reason, result.Rejection?.Field }.Should().BeEquivalentTo(new { Reason = (EnvelopeRejectionReason?)EnvelopeRejectionReason.InvalidField, Field = field });
+    }
+
     [Theory]
     [InlineData("question")]
+    [InlineData("question-memory")]
     [InlineData("decision")]
     public async Task Goldens_CanonicalBytesAndSignatureEqualTheFiles_AndVerify(string name)
     {

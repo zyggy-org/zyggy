@@ -159,6 +159,47 @@ public sealed class JobSubmitterFetchTests : IAsyncLifetime
         error!.Field.Should().Be("command");
     }
 
+    // Spec 48 AC-12: a problem job goes only to a machine publishing problems; every other capability is not enough.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SubmitAsync_ProblemToMachineWithoutProblemsCapability_RefusedUpgradeFirstNothingWritten(bool registryPresent)
+    {
+        // Arrange
+        if (registryPresent)
+        {
+            WriteRegistry([RegistryDocument.CommandCapability, RegistryDocument.FetchCapability, RegistryDocument.ModelCapability, "supervision"]);
+        }
+
+        // Act
+        SubmitResult result = await Submitter().SubmitAsync(ProblemRequest(), TestContext.Current.CancellationToken);
+
+        // Assert
+        SubmitRefused refused = result.Should().BeOfType<SubmitRefused>().Subject;
+        new { refused.Field, refused.Detail, Jobs = _checkout.FilesUnder(BusPaths.Jobs(Acme, HomeLaptop)).Count, Calls = _processes.Calls.Count }
+            .Should().BeEquivalentTo(new { Field = "capability", Detail = "upgrade home-laptop first", Jobs = 0, Calls = 0 });
+    }
+
+    // Spec 48 AC-12: a machine publishing problems gets the job.
+    [Fact]
+    public async Task SubmitAsync_ProblemToMachinePublishingProblems_Submitted()
+    {
+        // Arrange
+        WriteRegistry([RegistryDocument.ProblemsCapability]);
+
+        // Act
+        SubmitResult result = await Submitter().SubmitAsync(ProblemRequest(), TestContext.Current.CancellationToken);
+
+        // Assert
+        result.Should().BeOfType<Submitted>();
+    }
+
+    private static JobRequest ProblemRequest()
+    {
+        JobRequest.TryCreate("home-laptop", "shop", null, null, null, null, "The total is wrong.\n", out JobRequest? request).Should().BeNull();
+        return request! with { Kind = JobKind.Problem, Worktree = true };
+    }
+
     private static JobRequest CommandRequest()
     {
         JobRequest.TryCreate("home-laptop", "shop", null, null, null, null, "command run-tests\n", out JobRequest? request).Should().BeNull();

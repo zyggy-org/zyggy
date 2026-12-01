@@ -130,6 +130,14 @@ internal static class DecideCommand
             return ExitCodes.Usage;
         }
 
+        // Deliverable 48: a memory run decides its own question once, and nothing else.
+        if (environment.Variables.TryGetValue(DecisionWriter.MemoryRunVariable, out string? own) && !string.IsNullOrEmpty(own)
+            && (parseResult.Tokens.Count(t => t.Value.StartsWith("--reply-to", StringComparison.Ordinal)) != 1 || !string.Equals(replyTo.Value, own, StringComparison.Ordinal)))
+        {
+            await io.Error.WriteLineAsync("zyggy: decide: a memory run decides only its own question, once");
+            return ExitCodes.Usage;
+        }
+
         (NodeConfiguration? configuration, int exitCode) = BusHost.LoadConfiguration(parseResult, environment, io);
         if (configuration is null)
         {
@@ -187,6 +195,9 @@ internal static class DecideCommand
                     return ExitCodes.PushDeferred;
                 case AskDecideRefused { Field: "machine" } machine:
                     await io.Error.WriteLineAsync("zyggy: refused: " + machine.Detail);
+                    return ExitCodes.Configuration;
+                case AskDecideRefused { Field: DecisionWriter.MemoryTopicField } memory:
+                    await io.Error.WriteLineAsync("zyggy: refused: " + memory.Detail);
                     return ExitCodes.Configuration;
                 case AskDecideRefused refused:
                     await io.Error.WriteLineAsync("zyggy: refused: " + refused.Field + ": " + refused.Detail);

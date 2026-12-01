@@ -154,6 +154,14 @@ public sealed partial class JobSubmitter
             return new SubmitRefused("kind", $"kind command: machine {request.To.Value} does not advertise the command capability in its registry file");
         }
 
+        // Deliverable 48 (AC-12): an older node would run a problem job as a model job, without the problem rules; send it only to a
+        // machine whose registry publishes the capability problems.
+        if (request.Kind == JobKind.Problem && !await AdvertisesAsync(request.To, Registry.RegistryDocument.ProblemsCapability, ct).ConfigureAwait(false))
+        {
+            LogRefusing("capability");
+            return new SubmitRefused("capability", $"upgrade {request.To.Value} first");
+        }
+
         // Spec 50 (AC-7): an older node treats `model` as an unknown field and would run its default model; send a job with a model
         // only to a machine whose registry publishes the capability model. Never a silent fallback.
         if (request.Model is not null && !await AdvertisesAsync(request.To, Registry.RegistryDocument.ModelCapability, ct).ConfigureAwait(false))

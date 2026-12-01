@@ -11,4 +11,10 @@ public enum JobKind
 
     /// <summary><c>command</c>: the node runs the argv its own <c>node.json</c> <c>commands</c> lists under the job's <c>command</c> name; no model, no shell.</summary>
     Command,
+
+    /// <summary>
+    /// <c>problem</c> (deliverable 48): the node runs the model on a problem the owner pasted on Central, in a worktree only, with tools
+    /// that cannot push or switch branches; the run ends with a handover report.
+    /// </summary>
+    Problem,
 }
