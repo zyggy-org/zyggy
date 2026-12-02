@@ -154,10 +154,12 @@ public sealed class ProjectAddRefusalTests : IAsyncLifetime
         return await _harness.ReportAsync((await _harness.ReportsOnMainAsync(ct)).Single(), ct);
     }
 
-    // The processes a refusal must never start: a clone, or the model.
+    // The processes a refusal must never start: a clone, or the model. The node's startup auth probe
+    // (claude auth status) runs before any job is read and is not a process the refusal starts.
     private string[] Started() =>
         [.. _harness.Hooks.Calls.ToArray()
             .Where(c => HookedProcessRunner.SubCommand(c) == "clone" || c.FileName == FakeClaude.ExecutablePath)
+            .Where(c => !(c.FileName == FakeClaude.ExecutablePath && c.Arguments.SequenceEqual(["auth", "status"])))
             .Select(c => c.FileName + " " + string.Join(' ', c.Arguments))];
 
     // A canonical-style file's signing input is the file minus its opening line and its sig line (golden README); HMAC under acme/1.
