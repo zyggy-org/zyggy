@@ -124,6 +124,12 @@ public static class NodeHost
             {
                 throw new NodeStartupException(NodeExitCodes.Configuration, "pickup: " + detail);
             }
+
+            // Deliverable 48 (AC-7): a recall.reach entry that leaves the principal through a link refuses the start.
+            if (Core.Supervision.MemoryRequest.ReachStartError(configuration.RecallReach, pickup.Paths!.PrincipalDirectory) is { } reachError)
+            {
+                throw new NodeStartupException(NodeExitCodes.Configuration, reachError);
+            }
         }
 
         string logDirectory = LogDirectory(configuration.EffectiveNodeDir);
@@ -194,7 +200,7 @@ public static class NodeHost
             // Deliverable 18: Central's node wakes its supervisor after every pickup pass; supervision.enabled false means no wake.
             if (configuration.Supervision.Enabled)
             {
-                builder.Services.AddSupervisorWake();
+                builder.Services.AddSupervisorWake(pickup.Paths);
             }
         }
         builder.Services.AddJobDispatcher();

@@ -237,6 +237,8 @@ public static partial class NodeConfigurationReader
             || !TryDiscovery(root, out DiscoverySettings discovery, out failure)
             || !TrySweep(root, machine, out SweepSettings sweep, out failure)
             || !TrySupervision(root, machine, discovery, out SupervisionSettings supervision, out failure)
+            || !TryRecall(root, machine, out IReadOnlyList<string> recallReach, out failure)
+            || !TryProblems(root, machine, out IReadOnlyList<string> problemsAllowedTools, out failure)
             || !TryAgentCore(root, out AgentCoreSettings agentCore, out failure)
             || !TryCommands(root, out IReadOnlyDictionary<string, Policy.NodeCommand> commands, out failure)
             || !TryJobs(root, out int fetchMaxBytes, out int attachMaxBytes, out failure)
@@ -263,6 +265,8 @@ public static partial class NodeConfigurationReader
             Discovery = discovery,
             Sweep = sweep,
             Supervision = supervision,
+            RecallReach = recallReach,
+            ProblemsAllowedTools = problemsAllowedTools,
             AgentCore = agentCore,
             Commands = commands,
             FetchMaxBytes = fetchMaxBytes,
@@ -684,6 +688,76 @@ public static partial class NodeConfigurationReader
 
         return true;
     }
+
+    /// <summary>
+    /// <c>recall.reach</c> (deliverable 48): read only on Central — elsewhere the default is kept. Each entry a folder relative to the memory
+    /// principal, with no <c>..</c> segment, that is not the principal itself and does not lie in <c>inbox/</c>, <c>auto/</c>, <c>.dream/</c>
+    /// or <c>archive/</c>. A folder that does not exist yet is accepted; links are judged at start against the principal.
+    /// </summary>
+    private static bool TryRecall(JsonElement root, MachineName machine, out IReadOnlyList<string> reach, out NodeConfigurationResult failure)
+    {
+        reach = NodeConfiguration.DefaultRecallReach;
+        failure = null!;
+        if (machine != MachineName.Central
+            || !root.TryGetProperty("recall", out JsonElement section) || section.ValueKind == JsonValueKind.Null
+            || (section.ValueKind == JsonValueKind.Object && (!section.TryGetProperty("reach", out JsonElement list) || list.ValueKind == JsonValueKind.Null)))
+        {
+            return true;
+        }
+
+        const string Rule = "must be a list of folders relative to the principal, never inbox/, auto/, .dream/ or archive/";
+        if (section.ValueKind != JsonValueKind.Object
+            || section.GetProperty("reach") is not { ValueKind: JsonValueKind.Array } entries
+            || entries.EnumerateArray().Any(e => e.ValueKind != JsonValueKind.String || !IsReachEntry(e.GetString()!)))
+        {
+            failure = Invalid("recall.reach", Rule);
+            return false;
+        }
+
+        reach = [.. entries.EnumerateArray().Select(e => e.GetString()!)];
+        return true;
+    }
+
+    /// <summary>
+    /// <c>problems.allowedTools</c> (deliverable 48): read only on Central — elsewhere the default is kept. A list of tool rules, each
+    /// 1–128 characters without a control character (the limits of an <c>allowed_tools</c> item, <see cref="Bus.JobRequest.MaxToolLength"/>).
+    /// </summary>
+    private static bool TryProblems(JsonElement root, MachineName machine, out IReadOnlyList<string> allowedTools, out NodeConfigurationResult failure)
+    {
+        allowedTools = NodeConfiguration.DefaultProblemsAllowedTools;
+        failure = null!;
+        if (machine != MachineName.Central
+            || !root.TryGetProperty("problems", out JsonElement section) || section.ValueKind == JsonValueKind.Null
+            || (section.ValueKind == JsonValueKind.Object && (!section.TryGetProperty("allowedTools", out JsonElement list) || list.ValueKind == JsonValueKind.Null)))
+        {
+            return true;
+        }
+
+        if (section.ValueKind != JsonValueKind.Object
+            || section.GetProperty("allowedTools") is not { ValueKind: JsonValueKind.Array } entries
+            || entries.EnumerateArray().Any(e => e.ValueKind != JsonValueKind.String || !IsToolRule(e.GetString()!)))
+        {
+            failure = Invalid("problems.allowedTools", "must be a list of tool rules (1-128 characters, no control character)");
+            return false;
+        }
+
+        allowedTools = [.. entries.EnumerateArray().Select(e => e.GetString()!)];
+        return true;
+    }
+
+    private static bool IsToolRule(string rule) => rule.Length is > 0 and <= Bus.JobRequest.MaxToolLength && !rule.Any(char.IsControl);
+
+    private static bool IsReachEntry(string entry)
+    {
+        string[] segments = [.. entry.Split('/', '\\', StringSplitOptions.RemoveEmptyEntries).Where(s => s != ".")];
+        return !Path.IsPathRooted(entry)
+            && !(entry.Length > 1 && entry[1] == ':')
+            && segments.Length > 0
+            && !segments.Contains("..", StringComparer.Ordinal)
+            && !NeverInReach.Contains(segments[0], StringComparer.Ordinal);
+    }
+
+    private static readonly string[] NeverInReach = ["inbox", "auto", ".dream", "archive"];
 
     /// <summary>
     /// The <c>sweep</c> section (spec 17): read only when <paramref name="machine"/> is Central — elsewhere it is ignored and the default

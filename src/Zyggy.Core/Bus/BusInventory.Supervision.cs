@@ -16,6 +16,7 @@ public sealed partial class BusInventory
     internal async Task<IReadOnlyList<SupervisorEvent>> SupervisorEventsAsync(DateTimeOffset now, CancellationToken ct)
     {
         var found = new List<(EnvelopeId Id, SupervisorEventKind Kind, MachineName Machine, EnvelopeId? Mandate)>();
+        var memory = new HashSet<string>(StringComparer.Ordinal);
         var handled = new HashSet<string>(StringComparer.Ordinal);
         using (await LockAsync(ct).ConfigureAwait(false))
         {
@@ -24,9 +25,13 @@ public sealed partial class BusInventory
             {
                 foreach ((string path, EnvelopeId id) in Envelopes(BusPaths.Questions(_me.Tenant, machine)))
                 {
-                    if (await VerifiedForCentralAsync(path, id, machine, ct).ConfigureAwait(false) is { Question: not null })
+                    if (await VerifiedForCentralAsync(path, id, machine, ct).ConfigureAwait(false) is { Question: { } question })
                     {
                         found.Add((id, SupervisorEventKind.Question, machine, null));
+                        if (question.IsMemory)
+                        {
+                            memory.Add(id.Value);
+                        }
                     }
                 }
 
@@ -66,7 +71,7 @@ public sealed partial class BusInventory
 
         return [.. found
             .OrderBy(f => f.Id.Value, StringComparer.Ordinal)
-            .Select(f => new SupervisorEvent(f.Id, f.Kind, f.Machine, f.Mandate, f.Mandate is null ? null : states[f.Mandate.Value], handled.Contains(f.Id.Value)))];
+            .Select(f => new SupervisorEvent(f.Id, f.Kind, f.Machine, f.Mandate, f.Mandate is null ? null : states[f.Mandate.Value], handled.Contains(f.Id.Value)) { Memory = memory.Contains(f.Id.Value) })];
     }
 
     /// <summary>
@@ -86,26 +91,45 @@ public sealed partial class BusInventory
         IReadOnlyList<DecisionRecord> decisions = await DecisionsAsync(null, null, ct).ConfigureAwait(false);
         IReadOnlyList<MandateLedger> ledgers = await MandatesAsync(ct).ConfigureAwait(false);
         var reports = new HashSet<EnvelopeId>();
+        var memory = new HashSet<EnvelopeId>();
         using (await LockAsync(ct).ConfigureAwait(false))
         {
             foreach (MachineName machine in Machines())
             {
                 reports.UnionWith(Envelopes(BusPaths.Reports(_me.Tenant, machine)).Select(f => f.Id));
+                foreach ((string path, EnvelopeId id) in Envelopes(BusPaths.Questions(_me.Tenant, machine)))
+                {
+                    await NoteMemoryQuestionAsync(path, id, memory, ct).ConfigureAwait(false);
+                }
             }
 
             foreach (string month in ArchiveMonths.Folders(_root, _me.Tenant))
             {
                 foreach ((string path, EnvelopeId id) in Envelopes(month))
                 {
-                    if (EnvelopeParser.PeekHeader(await File.ReadAllBytesAsync(BusPaths.Resolve(_root, path), ct).ConfigureAwait(false))?.Type == EnvelopeType.Report)
+                    EnvelopeType? type = EnvelopeParser.PeekHeader(await File.ReadAllBytesAsync(BusPaths.Resolve(_root, path), ct).ConfigureAwait(false))?.Type;
+                    if (type == EnvelopeType.Report)
                     {
                         reports.Add(id);
+                    }
+                    else if (type == EnvelopeType.Question)
+                    {
+                        await NoteMemoryQuestionAsync(path, id, memory, ct).ConfigureAwait(false);
                     }
                 }
             }
         }
 
-        return OwnerView.Items(decisions, ledgers, reports, workMachines.Contains);
+        // Deliverable 48: a memory question never waits for the owner, so it never reaches the owner mail.
+        return [.. OwnerView.Items(decisions, ledgers, reports, workMachines.Contains).Where(item => !memory.Contains(item.Id))];
+    }
+
+    private async Task NoteMemoryQuestionAsync(string path, EnvelopeId id, HashSet<EnvelopeId> memory, CancellationToken ct)
+    {
+        if (await VerifiedForCentralAsync(path, id, null, ct).ConfigureAwait(false) is { Question.IsMemory: true })
+        {
+            memory.Add(id);
+        }
     }
 
     /// <summary>

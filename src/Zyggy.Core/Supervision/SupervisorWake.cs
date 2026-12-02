@@ -36,7 +36,14 @@ internal sealed record SupervisorWakeOptions(
     string NodeDir,
     string HookExecutable,
     IReadOnlyDictionary<string, string> ModelEnvironment,
-    TimeSpan? TimeoutOverride);
+    TimeSpan? TimeoutOverride)
+{
+    /// <summary>Gets <c>recall.reach</c> (deliverable 48): the reach of a memory question from a machine that is not a work machine.</summary>
+    public IReadOnlyList<string> RecallReach { get; init; } = NodeConfiguration.DefaultRecallReach;
+
+    /// <summary>Gets the memory principal's directory; <see langword="null"/>: no memory question is answered.</summary>
+    public string? PrincipalDirectory { get; init; }
+}
 
 /// <summary>
 /// Central's supervisor wake (deliverable 18, "The supervisor run"), run by the listener after every pickup pass. One pass first
@@ -280,18 +287,27 @@ internal sealed partial class SupervisorWake : IDisposable
 
         IReadOnlyList<SupervisorEvent> events = [.. all.Where(e => !e.Handled && (!IsWorkMachine(e, keys) || keys.OutboundPaths.Count > 0))];
 
-        // An event two runs left without a decision: the node escalates it itself, and no third run starts on it.
+        // An event two runs left without a decision: the node escalates it itself, and no third run starts on it. A memory question is
+        // refused instead (deliverable 48): it never waits for the owner.
         foreach (SupervisorEvent undecided in events.Where(e => Attempts(e) >= MaxAttempts))
         {
-            string text = string.Create(
-                CultureInfo.InvariantCulture,
-                $"supervisor could not decide: {MaxAttempts} runs ended without a decision (blocked calls: {_blocked.GetValueOrDefault(undecided.Id.Value)})");
-            await WriteAsync(
-                new DecisionRequest(undecided.Id, undecided.Machine, DecisionKind.Escalate, DecisionBasis.Reported, text, "nothing to undo", undecided.Mandate),
-                ct).ConfigureAwait(false);
+            int blocked = _blocked.GetValueOrDefault(undecided.Id.Value);
+            DecisionRequest request = undecided.Memory
+                ? new DecisionRequest(undecided.Id, undecided.Machine, DecisionKind.Refuse, DecisionBasis.Reported, MemoryRequest.NotAnswered(blocked), "nothing to undo")
+                : new DecisionRequest(
+                    undecided.Id,
+                    undecided.Machine,
+                    DecisionKind.Escalate,
+                    DecisionBasis.Reported,
+                    string.Create(CultureInfo.InvariantCulture, $"supervisor could not decide: {MaxAttempts} runs ended without a decision (blocked calls: {blocked})"),
+                    "nothing to undo",
+                    undecided.Mandate);
+            await WriteAsync(request, ct).ConfigureAwait(false);
         }
 
-        if (SupervisorStep.Next([.. events.Where(e => Attempts(e) < MaxAttempts)]) is not { } next || ProjectDirectory(keys.Project) is not { } directory)
+        Dictionary<string, MemoryReach> reaches = await MemoryReachesAsync([.. events.Where(e => e.Memory && Attempts(e) < MaxAttempts)], keys, ct).ConfigureAwait(false);
+        if (SupervisorStep.Next([.. events.Where(e => Attempts(e) < MaxAttempts && (!e.Memory || reaches.ContainsKey(e.Id.Value)))]) is not { } next
+            || ProjectDirectory(keys.Project) is not { } directory)
         {
             return;
         }
@@ -330,7 +346,42 @@ internal sealed partial class SupervisorWake : IDisposable
         _models[next.Id.Value] = model.Model;
         _running = true;
         CancellationToken stop = _stop.Token;
-        _run = Task.Run(() => StepAsync(next, directory, attempt, keys, model.Model, stop), CancellationToken.None);
+        MemoryReach? reach = reaches.GetValueOrDefault(next.Id.Value);
+        _run = Task.Run(() => StepAsync(next, directory, attempt, keys, model.Model, reach, stop), CancellationToken.None);
+    }
+
+    // Deliverable 48 ("Reach", "Context"): the reach of each open memory question, chosen by the binary from Central's own keys, the
+    // tenant's registry and the asker; a question the reach or the user-level Claude folder refuses gets the node's refuse, no run.
+    private async Task<Dictionary<string, MemoryReach>> MemoryReachesAsync(IReadOnlyList<SupervisorEvent> questions, SupervisorKeys keys, CancellationToken ct)
+    {
+        var reaches = new Dictionary<string, MemoryReach>(StringComparer.Ordinal);
+        if (questions.Count == 0 || _options.PrincipalDirectory is not { } principal)
+        {
+            return reaches;
+        }
+
+        IReadOnlyList<RegistryDocument> registry = await _inventory.RegistryAsync(ct).ConfigureAwait(false);
+        bool isolated = MemoryRunContext.IsIsolated(MemoryRunContext.UserClaudeDirectory(_options.ModelEnvironment));
+        foreach (SupervisorEvent question in questions)
+        {
+            MemoryReach reach = MemoryRequest.Reach(
+                question.Machine,
+                registry.FirstOrDefault(d => d.Machine == question.Machine),
+                keys.WorkMachines,
+                keys.OutboundPaths,
+                _options.RecallReach,
+                principal);
+            if ((reach.Refusal ?? (isolated ? null : MemoryRunContext.NotIsolated)) is { } refusal)
+            {
+                await WriteAsync(new DecisionRequest(question.Id, question.Machine, DecisionKind.Refuse, DecisionBasis.Reported, refusal, "nothing to undo"), ct).ConfigureAwait(false);
+            }
+            else
+            {
+                reaches[question.Id.Value] = reach;
+            }
+        }
+
+        return reaches;
     }
 
     // Deliverable 18 ("Stop"): while the owner's marker is in the node folder no run starts; the node-written decisions and the mail go on.
@@ -354,12 +405,15 @@ internal sealed partial class SupervisorWake : IDisposable
     }
 
     // Deliverable 18 ("The owner's view"): one mail per change of the waiting list, and the decisions handed to the morning brief.
+    // Spec 48 Q4: a work machine's item is never mailed (no m365 action started by what a work machine sent); it stays in
+    // `zyggy work --waiting` and the brief.
     private async Task OwnerPassAsync(CancellationToken ct)
     {
         SupervisorKeys keys = Keys();
         if (_owner is not null)
         {
-            await _owner.RunAsync(await _inventory.WaitingAsync(keys.WorkMachines, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+            IReadOnlyList<OwnerItem> waiting = await _inventory.WaitingAsync(keys.WorkMachines, ct).ConfigureAwait(false);
+            await _owner.RunAsync([.. waiting.Where(i => !keys.WorkMachines.Contains(i.Machine))], ct).ConfigureAwait(false);
         }
 
         if (_decidedFile is not null)
@@ -514,14 +568,14 @@ internal sealed partial class SupervisorWake : IDisposable
     }
 
     // One bounded run on one event; whatever happens it ends in the run line and the next pass.
-    private async Task StepAsync(SupervisorEvent supervisorEvent, string directory, int attempt, SupervisorKeys keys, string? model, CancellationToken ct)
+    private async Task StepAsync(SupervisorEvent supervisorEvent, string directory, int attempt, SupervisorKeys keys, string? model, MemoryReach? reach, CancellationToken ct)
     {
         string id = supervisorEvent.Id.Value;
         var blocked = 0;
         string outcome;
         try
         {
-            outcome = await RunModelAsync(supervisorEvent, directory, attempt, keys, model, count => blocked = count, ct).ConfigureAwait(false);
+            outcome = await RunModelAsync(supervisorEvent, directory, attempt, keys, model, reach, count => blocked = count, ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -552,7 +606,7 @@ internal sealed partial class SupervisorWake : IDisposable
         }
     }
 
-    private async Task<string> RunModelAsync(SupervisorEvent supervisorEvent, string directory, int attempt, SupervisorKeys keys, string? model, Action<int> blocked, CancellationToken ct)
+    private async Task<string> RunModelAsync(SupervisorEvent supervisorEvent, string directory, int attempt, SupervisorKeys keys, string? model, MemoryReach? reach, Action<int> blocked, CancellationToken ct)
     {
         string hook = _options.HookExecutable;
         if (!File.Exists(hook) || !await JobRunner.HookRefusesAnEmptyCallAsync(_processes, hook, ct).ConfigureAwait(false))
@@ -565,6 +619,30 @@ internal sealed partial class SupervisorWake : IDisposable
         string blockedFile = TranscriptPaths.BlockedFor(_options.NodeDir, _me.Tenant, supervisorEvent.Id);
         Directory.CreateDirectory(Path.GetDirectoryName(blockedFile)!);
         File.Delete(blockedFile);
+
+        // Deliverable 48: a memory run starts in an empty folder of its own, never in Central's project, and the folder goes after it.
+        string? folder = reach is not null ? MemoryRunContext.PrepareFolder(_options.NodeDir, _me.Tenant, supervisorEvent.Id) : null;
+        try
+        {
+            ModelRunRequest request = folder is not null
+                ? MemoryRun(supervisorEvent, folder, reach!, hook, blockedFile, policy)
+                : SupervisorRun(supervisorEvent, directory, keys, hook, blockedFile, policy);
+            LogStarted(supervisorEvent.Id.Value, supervisorEvent.Kind == SupervisorEventKind.Report ? "report" : "question", attempt);
+            ModelRunResult result = await _model.RunAsync(request with { Model = model, RequireModel = model is not null }, ct).ConfigureAwait(false);
+            blocked(BlockedCalls(blockedFile));
+            return result.Outcome == ModelRunOutcome.Succeeded ? "done" : "failed " + (result.FailureDetail ?? "unknown");
+        }
+        finally
+        {
+            if (folder is not null)
+            {
+                MemoryRunContext.RemoveFolder(folder);
+            }
+        }
+    }
+
+    private ModelRunRequest SupervisorRun(SupervisorEvent supervisorEvent, string directory, SupervisorKeys keys, string hook, string blockedFile, NodePolicy policy)
+    {
         List<string> hookArgs = ["hook", "pre-tool-use", "--root", directory, "--blocked-file", blockedFile];
         bool workMachine = IsWorkMachine(supervisorEvent, keys);
         IReadOnlyList<string> tools = workMachine ? [.. Tools.Where(t => t != HubTool)] : Tools;
@@ -581,7 +659,8 @@ internal sealed partial class SupervisorWake : IDisposable
             }
         }
 
-        var request = new ModelRunRequest(SupervisorStep.Prompt(supervisorEvent, QuestionFile(supervisorEvent)), directory, _options.TimeoutOverride ?? TimeSpan.FromMinutes(policy.DefaultTimeoutMinutes))
+        // Spec 50 (AC-11): the caller sets the table's supervisor model, held to it as a job's (a mismatch or a refusal fails the run).
+        return new ModelRunRequest(SupervisorStep.Prompt(supervisorEvent, QuestionFile(supervisorEvent)), directory, _options.TimeoutOverride ?? TimeSpan.FromMinutes(policy.DefaultTimeoutMinutes))
         {
             MaxTurns = policy.MaxTurns,
             AllowedTools = tools,
@@ -593,15 +672,40 @@ internal sealed partial class SupervisorWake : IDisposable
             // Unattended, like a job run: the session hooks do nothing, and `zyggy submit` without --mandate is refused.
             Environment = new Dictionary<string, string>(_options.ModelEnvironment, StringComparer.Ordinal) { ["ZYGGY_HOOKS"] = "off" },
             TranscriptPath = TranscriptPaths.For(_options.NodeDir, _me.Tenant, supervisorEvent.Id),
-
-            // Spec 50 (AC-11): the table's supervisor model, held to it as a job's (a mismatch or a refusal fails the run); null: today's run.
-            Model = model,
-            RequireModel = model is not null,
         };
-        LogStarted(supervisorEvent.Id.Value, supervisorEvent.Kind == SupervisorEventKind.Report ? "report" : "question", attempt);
-        ModelRunResult result = await _model.RunAsync(request, ct).ConfigureAwait(false);
-        blocked(BlockedCalls(blockedFile));
-        return result.Outcome == ModelRunOutcome.Succeeded ? "done" : "failed " + (result.FailureDetail ?? "unknown");
+    }
+
+    // Deliverable 48 ("The run"): read tools and decide on its own question only, the read root always set — the reach plus the question
+    // file —, no MCP server, auto-memory or slash command, the guard as its only hook, and its question's id in its environment.
+    private ModelRunRequest MemoryRun(SupervisorEvent supervisorEvent, string folder, MemoryReach reach, string hook, string blockedFile, NodePolicy policy)
+    {
+        string question = QuestionFile(supervisorEvent)!;
+        IReadOnlyList<string> tools = MemoryRequest.Tools(supervisorEvent.Id);
+        List<string> hookArgs = ["hook", "pre-tool-use", "--root", folder, "--blocked-file", blockedFile];
+        foreach (string rule in tools)
+        {
+            hookArgs.AddRange(["--allow", rule]);
+        }
+
+        foreach (string root in reach.Folders.Append(question))
+        {
+            hookArgs.AddRange(["--read-root", root]);
+        }
+
+        return new ModelRunRequest(MemoryRequest.Prompt(supervisorEvent, question), folder, _options.TimeoutOverride ?? TimeSpan.FromMinutes(policy.DefaultTimeoutMinutes))
+        {
+            MaxTurns = policy.MaxTurns,
+            AllowedTools = tools,
+            MaxBudgetUsd = policy.MaxBudgetUsd,
+            Isolation = ModelSessionIsolation.NoMcp | ModelSessionIsolation.NoAutoMemory | ModelSessionIsolation.NoSlashCommands,
+            PreToolUseHook = new ModelHookCommand(hook, hookArgs),
+            Environment = new Dictionary<string, string>(_options.ModelEnvironment, StringComparer.Ordinal)
+            {
+                ["ZYGGY_HOOKS"] = "off",
+                [DecisionWriter.MemoryRunVariable] = supervisorEvent.Id.Value,
+            },
+            TranscriptPath = TranscriptPaths.For(_options.NodeDir, _me.Tenant, supervisorEvent.Id),
+        };
     }
 
     private void NoteFailed(string stage, string detail)

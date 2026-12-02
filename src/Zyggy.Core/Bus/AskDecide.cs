@@ -18,7 +18,8 @@ namespace Zyggy.Core.Bus;
 /// <param name="Options">The options the agent sees, 0–5 lines.</param>
 /// <param name="Session">The asking session's 8-character id, from a session.</param>
 /// <param name="Job">The asking job's id, from a job run.</param>
-public sealed record QuestionRequest(string Project, string Text, string Default, IReadOnlyList<string> Options, string? Session = null, EnvelopeId? Job = null);
+/// <param name="Topic">The question's <c>topic</c>: <see cref="QuestionFields.MemoryTopic"/> for a memory question (deliverable 48), else <see langword="null"/>.</param>
+public sealed record QuestionRequest(string Project, string Text, string Default, IReadOnlyList<string> Options, string? Session = null, EnvelopeId? Job = null, string? Topic = null);
 
 /// <summary>What Central decides (deliverable 18, "Questions and decisions").</summary>
 /// <param name="InReplyTo">The question, report, job or mandate the decision settles.</param>
@@ -128,7 +129,7 @@ public sealed partial class QuestionAsker
             _signer,
             _signWith,
             me.Tenant,
-            () => Model.CreateQuestion(header, new QuestionFields(request.Project, request.Default, request.Options, request.Session, request.Job), AskDecideSupport.Body(request.Text)),
+            () => Model.CreateQuestion(header, new QuestionFields(request.Project, request.Default, request.Options, request.Session, request.Job, request.Topic), AskDecideSupport.Body(request.Text)),
             ct).ConfigureAwait(false);
         if (signed is null)
         {
@@ -150,6 +151,15 @@ public sealed partial class QuestionAsker
 /// </summary>
 public sealed partial class DecisionWriter
 {
+    /// <summary>The <see cref="AskDecideRefused.Field"/> of a kind other than <c>answer</c> or <c>refuse</c> against a memory question (deliverable 48).</summary>
+    public const string MemoryTopicField = "topic";
+
+    /// <summary>
+    /// The variable Central's wake sets in a memory run (deliverable 48) to the id of the one question that run answers; <c>zyggy decide</c>
+    /// refuses any other id, and a second <c>--reply-to</c>, while it is set.
+    /// </summary>
+    public const string MemoryRunVariable = "ZYGGY_MEMORY_QUESTION";
+
     private readonly BusRepository _bus;
     private readonly EnvelopeSigner _signer;
     private readonly KeyId _signWith;
@@ -187,10 +197,22 @@ public sealed partial class DecisionWriter
             return new AskDecideRefused("in_reply_to", "is not the question given");
         }
 
+        // Deliverable 48: a memory question is answered with answer or refuse only, and never with a contact detail (§8).
+        bool memory = answeredQuestion?.Question?.IsMemory == true;
+        if (memory && request.Kind is not (DecisionKind.Answer or DecisionKind.Refuse))
+        {
+            return new AskDecideRefused(MemoryTopicField, "a memory question is answered only with answer or refuse");
+        }
+
         if (AskDecideSupport.FirstSecret(_patterns, [("body", request.Text), ("undo", request.Undo)]) is { } secret)
         {
             LogRefusingPattern(secret.Field, secret.Name);
             return new AskDecideRefused(secret.Field, "matches secret pattern " + secret.Name);
+        }
+
+        if (memory && ContactDetailPatterns.Contains(request.Text))
+        {
+            return new AskDecideRefused("body", "matches a contact-detail pattern");
         }
 
         DateTimeOffset now = _clock.GetUtcNow();

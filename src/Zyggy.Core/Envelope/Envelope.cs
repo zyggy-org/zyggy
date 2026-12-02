@@ -321,6 +321,7 @@ public sealed class Envelope
 
         AddOptional(entries, "session", question.Session);
         AddOptional(entries, "job", question.Job?.Value);
+        AddOptional(entries, "topic", question.Topic);
         return Create(entries, header, body);
     }
 

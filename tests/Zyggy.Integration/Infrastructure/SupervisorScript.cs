@@ -13,7 +13,11 @@ namespace Zyggy.Integration.Infrastructure;
 internal sealed record SupervisorStepScript(IReadOnlyList<string> ToolCalls, int? DelayMs = null, string Scenario = "done", int? Exit = null, bool Throws = false);
 
 /// <summary>One supervisor run as the scripted runner saw it.</summary>
-internal sealed record SupervisorRunRecord(string Event, DateTimeOffset Started, DateTimeOffset Ended, ModelRunRequest Request);
+internal sealed record SupervisorRunRecord(string Event, DateTimeOffset Started, DateTimeOffset Ended, ModelRunRequest Request)
+{
+    /// <summary>Gets what the run's working folder held when the run started (spec 48 AC-25: a memory run starts in an empty folder).</summary>
+    public IReadOnlyList<string> EntriesAtStart { get; init; } = [];
+}
 
 /// <summary>
 /// The production model runner of a node host with a per-run script for <c>tools/fake-claude</c> (spec 18 slices 10 and 11): every
@@ -98,6 +102,7 @@ internal sealed partial class SupervisorScript(NodeHostHarness harness) : IModel
         }
 
         DateTimeOffset started = DateTimeOffset.UtcNow;
+        string[] entries = Directory.Exists(request.WorkingDirectory) ? Directory.GetFileSystemEntries(request.WorkingDirectory) : [];
         try
         {
             return await _inner.RunAsync(request with { Environment = environment }, cancellationToken);
@@ -106,7 +111,7 @@ internal sealed partial class SupervisorScript(NodeHostHarness harness) : IModel
         {
             lock (_runs)
             {
-                _runs.Add(new SupervisorRunRecord(id, started, DateTimeOffset.UtcNow, request));
+                _runs.Add(new SupervisorRunRecord(id, started, DateTimeOffset.UtcNow, request) { EntriesAtStart = entries });
             }
         }
     }

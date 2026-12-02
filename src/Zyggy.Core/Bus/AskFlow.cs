@@ -29,7 +29,22 @@ public sealed record AskRequest(
     string? JobProject = null,
     string? JobEnds = null);
 
-/// <summary>How a <c>zyggy ask</c> ended.</summary>
+/// <summary>What <c>zyggy recall</c> was given (deliverable 48, "Memory on request"): an <see cref="AskRequest"/> without options or default.</summary>
+/// <param name="Folder">The folder the agent works in; its last segment names the project of a session.</param>
+/// <param name="Text">The question.</param>
+/// <param name="WaitMinutes">How long to wait for the decision, 1–60; <see langword="null"/> for the default (5 in a job, 10 in a session).</param>
+/// <param name="Job">The job run's id (<c>ZYGGY_JOB</c>), when a job asks.</param>
+/// <param name="JobProject">The job's project (<c>ZYGGY_JOB_PROJECT</c>).</param>
+/// <param name="JobEnds">When the job run times out (<c>ZYGGY_JOB_ENDS</c>, UTC); the wait never goes beyond it.</param>
+public sealed record RecallRequest(
+    string Folder,
+    string Text,
+    int? WaitMinutes = null,
+    string? Job = null,
+    string? JobProject = null,
+    string? JobEnds = null);
+
+/// <summary>How a <c>zyggy ask</c> or <c>zyggy recall</c> ended.</summary>
 public abstract record AskOutcome
 {
     private protected AskOutcome()
@@ -56,6 +71,10 @@ public sealed record AskRefused(string Detail, bool Usage) : AskOutcome;
 /// <summary>Signing or the bus write failed; nothing is on the bus.</summary>
 /// <param name="Detail">The failure text.</param>
 public sealed record AskFailed(string Detail) : AskOutcome;
+
+/// <summary>Central's registry file does not list the capability <c>memory</c> (deliverable 48); nothing was written.</summary>
+/// <param name="Detail">What to do, in one line.</param>
+public sealed record AskUnsupported(string Detail) : AskOutcome;
 
 /// <summary>
 /// The asking side of "Questions and decisions" (deliverable 18): names the asker (the job run, or the live session of the project
@@ -101,9 +120,36 @@ public sealed partial class AskFlow
     /// <param name="ct">Cancellation token.</param>
     /// <returns><see cref="AskAnswered"/>, <see cref="AskUnanswered"/>, <see cref="AskRefused"/> or <see cref="AskFailed"/>.</returns>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="request"/> is null.</exception>
-    public async Task<AskOutcome> AskAsync(AskRequest request, CancellationToken ct)
+    public Task<AskOutcome> AskAsync(AskRequest request, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
+        return AskCoreAsync(request, memory: false, ct);
+    }
+
+    /// <summary>
+    /// Asks Central what memory knows (deliverable 48, "Memory on request"): a question with <c>topic: memory</c>, no options and the fixed
+    /// default, written only on a laptop and only when Central's registry file lists the capability <c>memory</c>. Unlike
+    /// <see cref="AskAsync"/> it keeps nothing under the node directory: the answer exists on this machine only in the returned outcome
+    /// and in the bus checkout.
+    /// </summary>
+    /// <param name="request">The question and who asks.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns><see cref="AskAnswered"/>, <see cref="AskUnanswered"/>, <see cref="AskRefused"/>, <see cref="AskUnsupported"/> or <see cref="AskFailed"/>.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="request"/> is null.</exception>
+    public Task<AskOutcome> RecallAsync(RecallRequest request, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (_bus.Me.Machine == MachineName.Central)
+        {
+            return Task.FromResult<AskOutcome>(new AskRefused("recall runs on a laptop; Central's own sessions read memory directly", Usage: true));
+        }
+
+        var ask = new AskRequest(request.Folder, request.Text, QuestionFields.MemoryDefault, [], request.WaitMinutes, request.Job, request.JobProject, request.JobEnds);
+        return AskCoreAsync(ask, memory: true, ct);
+    }
+
+    private async Task<AskOutcome> AskCoreAsync(AskRequest request, bool memory, CancellationToken ct)
+    {
         if (request.WaitMinutes is < 1 or > MaxWaitMinutes)
         {
             return new AskRefused("--wait must be 1 to 60 minutes", Usage: true);
@@ -139,7 +185,13 @@ public sealed partial class AskFlow
         AskDecideResult asked;
         try
         {
-            asked = await _asker().AskAsync(new QuestionRequest(project, request.Text, request.Default, request.Options, session, job), ct).ConfigureAwait(false);
+            // Deliverable 48: an older Central would read topic as an unknown field and answer it as an ordinary question.
+            if (memory && !await CentralAnswersMemoryAsync(ct).ConfigureAwait(false))
+            {
+                return new AskUnsupported("upgrade central first");
+            }
+
+            asked = await _asker().AskAsync(new QuestionRequest(project, request.Text, request.Default, request.Options, session, job, memory ? QuestionFields.MemoryTopic : null), ct).ConfigureAwait(false);
         }
         catch (InvalidOperationException ex)
         {
@@ -153,7 +205,11 @@ public sealed partial class AskFlow
             case AskDecideSkipped skipped:
                 return new AskUnanswered(null, request.Default, skipped.Why);
             case AskDecidePublished published:
-                Remember(published.Id, project);
+                if (!memory)
+                {
+                    Remember(published.Id, project);
+                }
+
                 DateTimeOffset now = _clock.GetUtcNow();
                 DateTimeOffset until = now + TimeSpan.FromMinutes(request.WaitMinutes ?? (job is null ? SessionWaitMinutes : JobWaitMinutes));
                 if (job is not null && TryTimestamp(request.JobEnds, out DateTimeOffset ends) && ends < until)
@@ -161,7 +217,7 @@ public sealed partial class AskFlow
                     until = ends;
                 }
 
-                return await WaitAsync(published, request.Default, until, ct).ConfigureAwait(false);
+                return await WaitAsync(published, request.Default, until, memory, ct).ConfigureAwait(false);
             case AskDecideFailed failed:
                 return new AskFailed(failed.Stage + ": " + failed.Detail);
             default:
@@ -211,7 +267,22 @@ public sealed partial class AskFlow
             && DateTimeOffset.TryParseExact(text, TimestampFormat, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out value);
     }
 
-    private async Task<AskOutcome> WaitAsync(AskDecidePublished published, string @default, DateTimeOffset until, CancellationToken ct)
+    /// <summary>Whether Central's registry file in the freshly pulled checkout lists the capability <c>memory</c>.</summary>
+    private async Task<bool> CentralAnswersMemoryAsync(CancellationToken ct)
+    {
+        await _bus.PullAsync(ct).ConfigureAwait(false);
+        string path = BusPaths.Resolve(_bus.CheckoutRoot, BusPaths.Registry(_bus.Me.Tenant, MachineName.Central));
+        if (!File.Exists(path))
+        {
+            return false;
+        }
+
+        RegistryParse parsed = RegistryDocument.Parse(await File.ReadAllBytesAsync(path, ct).ConfigureAwait(false));
+        return parsed.Document is { } document && document.Machine == MachineName.Central && document.Tenant == _bus.Me.Tenant
+            && document.Capabilities.Contains(RegistryDocument.MemoryCapability, StringComparer.Ordinal);
+    }
+
+    private async Task<AskOutcome> WaitAsync(AskDecidePublished published, string @default, DateTimeOffset until, bool memory, CancellationToken ct)
     {
         while (true)
         {
@@ -220,7 +291,11 @@ public sealed partial class AskFlow
             {
                 if (await _inventory.DecisionForAsync(published.Id, ct).ConfigureAwait(false) is { } decision)
                 {
-                    Forget(published.Id);
+                    if (!memory)
+                    {
+                        Forget(published.Id);
+                    }
+
                     return new AskAnswered(published.Id, decision);
                 }
             }
