@@ -9,7 +9,21 @@ namespace Zyggy.Core.Envelope;
 /// <param name="Options">The <c>options</c> the agent sees: 0–5 lines of 1–200 characters each.</param>
 /// <param name="Session">The asking <c>session</c>: 8 characters of <c>[a-z0-9]</c>.</param>
 /// <param name="Job">The asking <c>job</c>: the id of the job run.</param>
-public sealed record QuestionFields(string Project, string Default, IReadOnlyList<string> Options, string? Session = null, EnvelopeId? Job = null);
+/// <param name="Topic">
+/// The optional <c>topic</c> (deliverable 48): absent for an ordinary question; <see cref="MemoryTopic"/> asks Central what memory knows,
+/// with no <c>options</c> and the <c>default</c> <see cref="MemoryDefault"/>.
+/// </param>
+public sealed record QuestionFields(string Project, string Default, IReadOnlyList<string> Options, string? Session = null, EnvelopeId? Job = null, string? Topic = null)
+{
+    /// <summary>The one <c>topic</c> value (deliverable 48): a memory question, answered only with <c>answer</c> or <c>refuse</c>.</summary>
+    public const string MemoryTopic = "memory";
+
+    /// <summary>The fixed <c>default</c> of a memory question (deliverable 48).</summary>
+    public const string MemoryDefault = "no answer from memory";
+
+    /// <summary>Gets a value indicating whether this is a memory question (<c>topic: memory</c>).</summary>
+    public bool IsMemory => string.Equals(Topic, MemoryTopic, StringComparison.Ordinal);
+}
 
 /// <summary>What a <c>decision</c> does (deliverable 18, the decision classes); wire strings via <see cref="EnvelopeWire"/>.</summary>
 public enum DecisionKind

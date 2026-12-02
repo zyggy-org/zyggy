@@ -27,7 +27,11 @@ internal enum SupervisorEventKind
 /// <param name="Mandate">The mandate a report carries; <see langword="null"/> for a question.</param>
 /// <param name="MandateState">That mandate's state when the events were read; <see langword="null"/> for a question.</param>
 /// <param name="Handled"><see langword="true"/> once a decision of Central has it as <c>in_reply_to</c>.</param>
-internal sealed record SupervisorEvent(EnvelopeId Id, SupervisorEventKind Kind, MachineName Machine, EnvelopeId? Mandate, MandateState? MandateState, bool Handled);
+internal sealed record SupervisorEvent(EnvelopeId Id, SupervisorEventKind Kind, MachineName Machine, EnvelopeId? Mandate, MandateState? MandateState, bool Handled)
+{
+    /// <summary>Gets a value indicating whether the event is a question with <c>topic: memory</c> (deliverable 48): answered by a memory run.</summary>
+    public bool Memory { get; init; }
+}
 
 /// <summary>
 /// The pure part of one supervisor step (deliverable 18, slice 9): which event is next, and the fixed prompt that names it. The

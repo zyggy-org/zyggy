@@ -20,7 +20,10 @@ namespace Zyggy.Core.Envelope;
 /// <param name="Step">The <c>step</c> the job belongs to: 1–60 characters of <c>[a-z0-9 -]</c>.</param>
 /// <param name="Base">The <c>base</c> branch a worktree job starts from and pushes back to.</param>
 /// <param name="Deliver">The <c>deliver</c> mode; <see cref="JobDelivery.Run"/> when absent, and then never written.</param>
-/// <param name="Kind">The <c>kind</c> (spec 59); <see cref="JobKind.Model"/> when absent, and then never written.</param>
+/// <param name="Kind">
+/// The <c>kind</c> (spec 59); <see cref="JobKind.Model"/> when absent, and then never written. <see cref="JobKind.Problem"/> (deliverable 48)
+/// only with <c>worktree: true</c>, and like a model job it may carry <c>model</c>, <c>max_turns</c> and <c>continue</c>.
+/// </param>
 /// <param name="FetchPath">
 /// The <c>fetch_path</c> of a <see cref="JobKind.Fetch"/> job: a repository-relative path with <c>/</c> separators (mandatory there,
 /// refused on any other kind). Its safety (no <c>..</c>, not absolute) is the node's check, answered with <c>schema_unsupported</c>.

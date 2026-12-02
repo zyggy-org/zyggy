@@ -47,6 +47,18 @@ public sealed record RegistryDocument(
     /// </summary>
     public const string ModelCapability = "model";
 
+    /// <summary>
+    /// The capability Central publishes once its version answers <c>topic: memory</c> questions (deliverable 48); a laptop asks memory
+    /// only of a Central that publishes it, since an older Central would answer such a question as an ordinary one.
+    /// </summary>
+    public const string MemoryCapability = "memory";
+
+    /// <summary>
+    /// The capability a node publishes once its version runs <c>kind: problem</c> jobs under every rule of deliverable 48; Central submits a
+    /// problem job only to such a machine. Not published yet: the node's rules come in later slices.
+    /// </summary>
+    public const string ProblemsCapability = "problems";
+
     private const string TimestampFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'";
 
     /// <summary>
@@ -148,9 +160,12 @@ public sealed record RegistryDocument(
             // Deliverable 18: this version checks mandates at intake; with supervision off it accepts none, so it does not offer them.
             // Spec 59: every node of this version runs fetch and command jobs; spec 50: and a job on the model it names. Ordinal order,
             // the order the file is written and parsed back in, so an unchanged scan compares equal to the published file.
-            Capabilities = configuration.Supervision.Enabled
-                ? [CommandCapability, FetchCapability, ModelCapability, SupervisionCapability]
-                : [CommandCapability, FetchCapability, ModelCapability],
+            // Deliverable 48: Central answers memory questions in its wake, which runs only with supervision on.
+            Capabilities = !configuration.Supervision.Enabled
+                ? [CommandCapability, FetchCapability, ModelCapability]
+                : configuration.Machine == MachineName.Central
+                    ? [CommandCapability, FetchCapability, MemoryCapability, ModelCapability, SupervisionCapability]
+                    : [CommandCapability, FetchCapability, ModelCapability, SupervisionCapability],
             Version = version,
         };
     }
