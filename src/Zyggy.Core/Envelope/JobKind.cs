@@ -13,6 +13,12 @@ public enum JobKind
     Command,
 
     /// <summary>
+    /// <c>project_add</c> (spec 62 §8): the node clones the job's <c>clone_url</c> into a <c>devRoots</c> entry as the new project named by
+    /// the job's <c>project</c>; no model. Sent only to a machine whose registry advertises <c>project_add</c>.
+    /// </summary>
+    ProjectAdd,
+
+    /// <summary>
     /// <c>problem</c> (deliverable 48): the node runs the model on a problem the owner pasted on Central, in a worktree only, with tools
     /// that cannot push or switch branches; the run ends with a handover report.
     /// </summary>

@@ -227,7 +227,7 @@ public sealed class JobRunnerHookTests : IDisposable
     }
 
     [Fact]
-    public async Task RunAsync_HookRefusedTwo_DoneWithOneBlockedLineNamingTheFirst()
+    public async Task RunAsync_HookRefusedTwo_DoneWithOneBlockedLineCountingEach()
     {
         // Arrange
         var job = await JobRunnerHarness.JobAsync(new JobFields(_project.Root));
@@ -240,8 +240,60 @@ public sealed class JobRunnerHookTests : IDisposable
         new { reply.Status, Body = BodyOf(reply) }.Should().BeEquivalentTo(new
         {
             Status = ReportStatus.Done,
-            Body = "done\n\nblocked: 2 tool call(s) outside this job's rules (first: Bash: network program)\n",
+            Body = "done\n\nblocked: 2 tool call(s) outside this job's rules (Bash: network program ×1, Write: write outside the project ×1)\n",
         });
+    }
+
+    // Spec 62 AC-14: per tool and rule, most first (a tie keeps the first seen first), at most five, never a call's detail.
+    [Fact]
+    public async Task RunAsync_HookRefusedSevenKinds_BlockedLineCountsTheFiveMostFirstWithoutDetail()
+    {
+        // Arrange
+        var job = await JobRunnerHarness.JobAsync(new JobFields(_project.Root));
+        ModelRefuses(
+            job,
+            JobRunnerHarness.Succeeded("done"),
+            "Skill: not in allowed_tools (Skill)",
+            "Bash: not in allowed_tools (ls secret-dir)",
+            "Bash: network program (curl https://x)",
+            "Bash: not in allowed_tools (dir)",
+            "WebSearch: not in allowed_tools (WebSearch)",
+            "Read: read outside the read root (/etc/passwd)",
+            "Bash: not in allowed_tools (cat x)",
+            "Skill: not in allowed_tools (Skill)",
+            "Bash: outlook action in a job (zyggy outlook send)",
+            "Monitor: not in allowed_tools (Monitor)",
+            "garbled line");
+
+        // Act
+        var reply = await _h.Build().RunAsync(job, CancellationToken.None);
+
+        // Assert
+        BodyOf(reply).Should().Be(
+            "done\n\nblocked: 11 tool call(s) outside this job's rules (Bash: not in allowed_tools ×3, Skill: not in allowed_tools ×2, "
+            + "Bash: network program ×1, WebSearch: not in allowed_tools ×1, Read: read outside the read root ×1)\n");
+    }
+
+    // Spec 62 AC-14: a line naming no known rule is counted as unknown, never quoted; the outlook rules are named.
+    [Fact]
+    public async Task RunAsync_HookRefusedUnknownAndOutlook_CountedUnderTheirNamesWithoutDetail()
+    {
+        // Arrange
+        var job = await JobRunnerHarness.JobAsync(new JobFields(_project.Root));
+        ModelRefuses(
+            job,
+            JobRunnerHarness.Succeeded("done"),
+            "garbled line with a secret path",
+            "Bash: outlook outside a mail job (zyggy outlook mail list)",
+            "Bash: outlook action in a job (zyggy outlook send)",
+            "Bash: outlook outside a mail job (zyggy outlook mail read)");
+
+        // Act
+        var reply = await _h.Build().RunAsync(job, CancellationToken.None);
+
+        // Assert
+        BodyOf(reply).Should().Be(
+            "done\n\nblocked: 4 tool call(s) outside this job's rules (Bash: outlook outside a mail job ×2, unknown ×1, Bash: outlook action in a job ×1)\n");
     }
 
     [Fact]
@@ -259,7 +311,7 @@ public sealed class JobRunnerHookTests : IDisposable
         {
             Status = ReportStatus.Failed,
             Reason = "claude_error",
-            Body = "claude_error: exit_1\n\n(no output)\n\nblocked: 1 tool call(s) outside this job's rules (first: mcp__x__y: not in allowed_tools)\n",
+            Body = "claude_error: exit_1\n\n(no output)\n\nblocked: 1 tool call(s) outside this job's rules (mcp__x__y: not in allowed_tools ×1)\n",
         });
     }
 
@@ -276,7 +328,7 @@ public sealed class JobRunnerHookTests : IDisposable
 
         // Assert
         BodyOf(reply).Should().Be(
-            $"done\nbranch zyggy/{job.Header.Id.Value} pushed at {WorktreeGit.TipSha}\nblocked: 1 tool call(s) outside this job's rules (first: Edit: hook error)\n");
+            $"done\nbranch zyggy/{job.Header.Id.Value} pushed at {WorktreeGit.TipSha}\nblocked: 1 tool call(s) outside this job's rules (Edit: hook error ×1)\n");
     }
 
     [Fact]

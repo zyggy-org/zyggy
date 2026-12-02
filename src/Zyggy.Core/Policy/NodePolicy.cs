@@ -47,6 +47,12 @@ public sealed record NodePolicy(
     /// <see langword="null"/> when absent, which allows every id that passed the job field's shape rule.
     /// </summary>
     public IReadOnlyList<string>? Models { get; init; }
+
+    /// <summary>
+    /// Gets the URL prefixes a <c>project_add</c> job may clone from (<c>node.json</c> <c>projects.cloneFrom</c>, spec 62 §8, Q3), compared
+    /// ordinally as prefixes of the job's <c>clone_url</c>; empty when absent, which refuses every <c>project_add</c>.
+    /// </summary>
+    public IReadOnlyList<string> CloneFrom { get; init; } = [];
 }
 
 /// <summary>One entry of <c>node.json</c> <c>commands</c> (spec 59 slice 2).</summary>

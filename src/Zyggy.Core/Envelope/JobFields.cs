@@ -49,6 +49,22 @@ namespace Zyggy.Core.Envelope;
 /// The <c>job_type</c> label (spec 50): the row of Central's model table the model came from; informational, never interpreted by the
 /// node, copied into the report.
 /// </param>
+/// <param name="FileName">
+/// The <c>file_name</c> of the file attached to the job as <c>jobs/&lt;id&gt;.att</c> (spec 62 §7; a model job only): one path segment of at
+/// most 200 characters; present exactly when <paramref name="FileSha256"/> is.
+/// </param>
+/// <param name="FileSha256">
+/// The <c>file_sha256</c> of the attached file, 64 lowercase hexadecimal characters; signed with the job, so the signature covers the file.
+/// </param>
+/// <param name="CloneUrl">
+/// The <c>clone_url</c> of a <see cref="JobKind.ProjectAdd"/> job (spec 62 §8; mandatory there, refused on any other kind): the repository
+/// the node clones, one line without spaces, never starting with <c>-</c>; whether this node may clone from it is its own
+/// <c>projects.cloneFrom</c> check.
+/// </param>
+/// <param name="DevRoot">
+/// The optional <c>dev_root</c> of a <see cref="JobKind.ProjectAdd"/> job: the <c>devRoots</c> entry the project is created under;
+/// <see langword="null"/> uses the node's first entry.
+/// </param>
 public sealed record JobFields(
     string Project,
     string? Agent = null,
@@ -71,4 +87,8 @@ public sealed record JobFields(
     int? MaxTurns = null,
     EnvelopeId? Continue = null,
     string? Model = null,
-    string? JobType = null);
+    string? JobType = null,
+    string? FileName = null,
+    string? FileSha256 = null,
+    string? CloneUrl = null,
+    string? DevRoot = null);

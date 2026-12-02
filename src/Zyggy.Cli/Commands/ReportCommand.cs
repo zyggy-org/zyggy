@@ -121,9 +121,18 @@ internal static class ReportCommand
             return await WriteAttachmentAsync(io, configuration, trace, fields, file, ct);
         }
 
-        await io.Out.WriteAsync(Render(report, fields, trace.JobEnvelope?.Job?.Model));
+        await io.Out.WriteAsync(Render(report, fields, trace.JobEnvelope?.Job?.Model, AttachedLine(trace)));
         return ExitCodes.Ok;
     }
+
+    /// <summary>
+    /// Spec 62 §2 (AC-6): <c>attached: &lt;file_name&gt; (&lt;bytes&gt; bytes) — zyggy report &lt;id&gt; --file</c> when the newest verified
+    /// report has an attached file in the bus checkout; <see langword="null"/> otherwise. <c>zyggy status --id</c> prints the same line.
+    /// </summary>
+    internal static string? AttachedLine(EnvelopeTrace trace) =>
+        trace.NewestReport?.Report?.FileName is { } name && trace.AttachedBytes is { } bytes
+            ? string.Create(CultureInfo.InvariantCulture, $"attached: {name} ({bytes} bytes) — zyggy report {trace.Id.Value} --file")
+            : null;
 
     // Spec 59 (Q2, AC-3): the attached file beside the newest verified report, written only when its SHA-256 equals the signed file_sha256.
     private static async Task<int> WriteAttachmentAsync(VerbIo io, NodeConfiguration configuration, EnvelopeTrace trace, ReportFields fields, FileWanted file, CancellationToken ct)
@@ -205,9 +214,9 @@ internal static class ReportCommand
     /// <summary>
     /// The field lines in the spec's order (<c>reason</c> only when set, <c>-</c> for an absent value), then <c>body:</c> and the body
     /// verbatim. <paramref name="askedModel"/> is the job's <c>model</c> when the job is still on the bus (spec 50): a report naming
-    /// another model gets <c>(asked &lt;id&gt;)</c> on its <c>model:</c> line.
+    /// another model gets <c>(asked &lt;id&gt;)</c> on its <c>model:</c> line. <paramref name="attachedLine"/> (spec 62 §2) follows <c>finished:</c>.
     /// </summary>
-    internal static string Render(Envelope report, ReportFields fields, string? askedModel = null)
+    internal static string Render(Envelope report, ReportFields fields, string? askedModel = null, string? attachedLine = null)
     {
         var sb = new StringBuilder();
         sb.Append("status: ").Append(EnvelopeWire.ToWire(fields.Status)).Append('\n');
@@ -225,6 +234,11 @@ internal static class ReportCommand
         sb.Append("job type: ").Append(fields.JobType ?? None).Append('\n');
         sb.Append("from: ").Append(report.Header.From.Value).Append('\n');
         sb.Append("finished: ").Append(fields.Finished is { } finished ? finished.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture) : None).Append('\n');
+        if (attachedLine is not null)
+        {
+            sb.Append(attachedLine).Append('\n');
+        }
+
         sb.Append("body:\n").Append(report.BodyText);
         return sb.ToString();
     }

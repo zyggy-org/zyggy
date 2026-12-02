@@ -241,7 +241,8 @@ public static partial class NodeConfigurationReader
             || !TryProblems(root, machine, out IReadOnlyList<string> problemsAllowedTools, out failure)
             || !TryAgentCore(root, out AgentCoreSettings agentCore, out failure)
             || !TryCommands(root, out IReadOnlyDictionary<string, Policy.NodeCommand> commands, out failure)
-            || !TryJobs(root, out int fetchMaxBytes, out failure))
+            || !TryJobs(root, out int fetchMaxBytes, out int attachMaxBytes, out failure)
+            || !TryProjects(root, out IReadOnlyList<string> cloneFrom, out failure))
         {
             return failure;
         }
@@ -269,8 +270,45 @@ public static partial class NodeConfigurationReader
             AgentCore = agentCore,
             Commands = commands,
             FetchMaxBytes = fetchMaxBytes,
+            AttachMaxBytes = attachMaxBytes,
+            CloneFrom = cloneFrom,
             Outlook = OutlookSection(root),
         });
+    }
+
+    /// <summary>
+    /// The <c>projects</c> section (spec 62 §8): absent or <c>null</c> means no clone source; <c>cloneFrom</c> a list of non-blank URL
+    /// prefixes, absent or <c>null</c> meaning none. Unknown keys inside the section are ignored.
+    /// </summary>
+    private static bool TryProjects(JsonElement root, out IReadOnlyList<string> cloneFrom, out NodeConfigurationResult failure)
+    {
+        cloneFrom = [];
+        failure = null!;
+        if (!root.TryGetProperty("projects", out JsonElement section) || section.ValueKind == JsonValueKind.Null)
+        {
+            return true;
+        }
+
+        if (section.ValueKind != JsonValueKind.Object)
+        {
+            failure = Invalid("projects", "must be an object");
+            return false;
+        }
+
+        if (!section.TryGetProperty("cloneFrom", out JsonElement list) || list.ValueKind == JsonValueKind.Null)
+        {
+            return true;
+        }
+
+        if (list.ValueKind != JsonValueKind.Array
+            || list.EnumerateArray().Any(item => item.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(item.GetString())))
+        {
+            failure = Invalid("projects.cloneFrom", "must be a list of URL prefixes");
+            return false;
+        }
+
+        cloneFrom = [.. list.EnumerateArray().Select(item => item.GetString()!)];
+        return true;
     }
 
     /// <summary>
@@ -282,11 +320,13 @@ public static partial class NodeConfigurationReader
 
     /// <summary>
     /// The <c>jobs</c> section (spec 59): absent or <c>null</c> means the defaults; <c>fetchMaxBytes</c> a positive integer, absent or
-    /// <c>null</c> meaning 1,048,576. Unknown keys inside the section are ignored.
+    /// <c>null</c> meaning 1,048,576; <c>attachMaxBytes</c> (spec 62 §7) an integer from 1 to 26,214,400, absent or <c>null</c> meaning
+    /// 1,048,576. Unknown keys inside the section are ignored.
     /// </summary>
-    private static bool TryJobs(JsonElement root, out int fetchMaxBytes, out NodeConfigurationResult failure)
+    private static bool TryJobs(JsonElement root, out int fetchMaxBytes, out int attachMaxBytes, out NodeConfigurationResult failure)
     {
         fetchMaxBytes = Policy.NodePolicy.DefaultFetchMaxBytes;
+        attachMaxBytes = NodeConfiguration.DefaultAttachMaxBytes;
         failure = null!;
         if (!root.TryGetProperty("jobs", out JsonElement section) || section.ValueKind == JsonValueKind.Null)
         {
@@ -299,18 +339,26 @@ public static partial class NodeConfigurationReader
             return false;
         }
 
-        if (!section.TryGetProperty("fetchMaxBytes", out JsonElement value) || value.ValueKind == JsonValueKind.Null)
+        return TryBytes(section, "fetchMaxBytes", int.MaxValue, "must be a positive integer", ref fetchMaxBytes, out failure)
+            && TryBytes(section, "attachMaxBytes", NodeConfiguration.MaxAttachMaxBytes, "must be an integer from 1 to 26214400", ref attachMaxBytes, out failure);
+    }
+
+    // One byte cap of the jobs section: absent or null keeps the default; otherwise an integer from 1 to maximum.
+    private static bool TryBytes(JsonElement section, string key, int maximum, string rule, ref int bytes, out NodeConfigurationResult failure)
+    {
+        failure = null!;
+        if (!section.TryGetProperty(key, out JsonElement value) || value.ValueKind == JsonValueKind.Null)
         {
             return true;
         }
 
-        if (value.ValueKind != JsonValueKind.Number || !value.TryGetInt32(out int bytes) || bytes < 1)
+        if (value.ValueKind != JsonValueKind.Number || !value.TryGetInt32(out int read) || read < 1 || read > maximum)
         {
-            failure = Invalid("jobs.fetchMaxBytes", "must be a positive integer");
+            failure = Invalid("jobs." + key, rule);
             return false;
         }
 
-        fetchMaxBytes = bytes;
+        bytes = read;
         return true;
     }
 

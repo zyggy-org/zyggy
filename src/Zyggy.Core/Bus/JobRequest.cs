@@ -11,6 +11,11 @@ namespace Zyggy.Core.Bus;
 /// <param name="Detail">The reason.</param>
 public sealed record JobRequestError(string Field, string Detail);
 
+/// <summary>The file a job carries to its machine (spec 62 §7): its base name and its bytes.</summary>
+/// <param name="Name">The <c>file_name</c>: one path segment of at most 200 characters.</param>
+/// <param name="Bytes">The file's bytes, written as <c>jobs/&lt;id&gt;.att</c>.</param>
+public sealed record JobAttachment(string Name, ReadOnlyMemory<byte> Bytes);
+
 /// <summary>
 /// A validated request for <c>zyggy submit</c> (spec 08 AC-1): every option checked by shape, in field order, before anything is signed,
 /// so no option value can reach the front matter in a form the parser would read differently (the signing path's human entry point).
@@ -84,6 +89,109 @@ public sealed partial record JobRequest(
 
     /// <summary>Gets the informational job type (spec 50, job field <c>job_type</c>): the row of Central's model table the model came from.</summary>
     public string? JobType { get; init; }
+
+    /// <summary>
+    /// Gets the file sent with the job (spec 62 §7, <c>zyggy submit --attach</c>): written as <c>jobs/&lt;id&gt;.att</c> in the job's commit
+    /// and named and hashed in its signed <c>file_name</c> and <c>file_sha256</c>; <see langword="null"/> sends none. Set by <see cref="TryWithAttachment"/>.
+    /// </summary>
+    public JobAttachment? Attachment { get; init; }
+
+    /// <summary>Gets the repository a <see cref="JobKind.ProjectAdd"/> job clones (spec 62 §8, job field <c>clone_url</c>). Set by <see cref="TryCreateProjectAdd"/>.</summary>
+    public string? CloneUrl { get; init; }
+
+    /// <summary>Gets the <c>devRoots</c> entry a <see cref="JobKind.ProjectAdd"/> job clones under (job field <c>dev_root</c>); <see langword="null"/> for the node's first.</summary>
+    public string? DevRoot { get; init; }
+
+    /// <summary>
+    /// Builds the request of <c>zyggy project add &lt;clone-url&gt; --to &lt;machine&gt; [--root &lt;devRoot&gt;] [--name &lt;folder&gt;]</c> (spec 62 §8): a
+    /// <see cref="JobKind.ProjectAdd"/> job whose <c>project</c> is the registry name the new project will have — <paramref name="name"/>,
+    /// else the URL's last path segment without <c>.git</c> — folded by the registry-name rule, so it routes by <c>to</c> like any job.
+    /// The URL has the parser's <c>clone_url</c> shape; whether the node may clone from it, and whether the root is one of its
+    /// <c>devRoots</c>, are the node's checks. Whether the target can run it is the submitter's capability check.
+    /// </summary>
+    /// <param name="to">The <c>--to</c> value.</param>
+    /// <param name="cloneUrl">The repository to clone, sent as <c>clone_url</c>.</param>
+    /// <param name="devRoot">The <c>--root</c> value, sent as <c>dev_root</c>; <see langword="null"/> for the node's first <c>devRoots</c> entry.</param>
+    /// <param name="name">The <c>--name</c> value; <see langword="null"/> derives the name from the URL.</param>
+    /// <param name="request">The request, when every value passes.</param>
+    /// <returns>The first refusal (field <c>clone_url</c>, <c>name</c>, <c>dev_root</c> or <c>to</c>), or <see langword="null"/>.</returns>
+    public static JobRequestError? TryCreateProjectAdd(string? to, string cloneUrl, string? devRoot, string? name, out JobRequest? request)
+    {
+        request = null;
+        if (!CloneUrls.IsValid(cloneUrl))
+        {
+            return new JobRequestError("clone_url", "clone_url " + CloneUrls.Rule);
+        }
+
+        string folded = Registry.ProjectName.Derive(name ?? LastSegment(cloneUrl));
+        if (!Registry.ProjectName.IsLabel(folded))
+        {
+            return new JobRequestError("name", "the project's name folds to no registry name ([a-z0-9-]); give --name");
+        }
+
+        if (devRoot is not null && (devRoot.Length == 0 || devRoot.Any(char.IsControl)))
+        {
+            return new JobRequestError("dev_root", "dev_root must be a path on one line");
+        }
+
+        JobRequestError? error = TryCreate(to, folded, null, null, null, null, $"Add the project {folded} from {cloneUrl}.\n", out JobRequest? created);
+        if (error is not null)
+        {
+            return error;
+        }
+
+        request = created! with { Kind = JobKind.ProjectAdd, CloneUrl = cloneUrl, DevRoot = devRoot };
+        return null;
+    }
+
+    // The URL's last path segment (after / or :), without a trailing / and without .git.
+    private static string LastSegment(string url)
+    {
+        string trimmed = url.TrimEnd('/');
+        string segment = trimmed[(trimmed.LastIndexOfAny(['/', ':']) + 1)..];
+        return segment.EndsWith(".git", StringComparison.OrdinalIgnoreCase) ? segment[..^4] : segment;
+    }
+
+    /// <summary>
+    /// Makes this request carry <paramref name="bytes"/> as its attached file (spec 62 §7): <paramref name="fileName"/> is one path
+    /// segment of at most 200 characters, the job is a model job run by the node (not <c>fetch</c>, <c>command</c> or a session delivery;
+    /// call after <see cref="TryWithFetch"/> and <see cref="TryWithCommand"/>), and the file is at most <paramref name="maxBytes"/> (the
+    /// sender's <c>jobs.attachMaxBytes</c>). Whether the target can take it is the submitter's capability check.
+    /// </summary>
+    /// <param name="fileName">The file's base name, sent as <c>file_name</c>.</param>
+    /// <param name="bytes">The file's bytes.</param>
+    /// <param name="maxBytes">The sender's <c>jobs.attachMaxBytes</c>.</param>
+    /// <param name="withFile">This request with the file, when every check passes.</param>
+    /// <returns>The first refusal (field <c>file_name</c> or <c>--attach</c>), or <see langword="null"/>.</returns>
+    public JobRequestError? TryWithAttachment(string fileName, ReadOnlyMemory<byte> bytes, int maxBytes, out JobRequest? withFile)
+    {
+        withFile = null;
+        if (!FetchPaths.IsFileName(fileName))
+        {
+            return new JobRequestError("file_name", "file_name must be one path segment of at most 200 characters");
+        }
+
+        if (Kind != JobKind.Model || Deliver != JobDelivery.Run)
+        {
+            return new JobRequestError("--attach", "a file travels with a model job only: not with a fetch, a command or a session delivery");
+        }
+
+        if (bytes.Length > maxBytes)
+        {
+            return AttachmentTooLarge(fileName, bytes.Length, maxBytes);
+        }
+
+        withFile = this with { Attachment = new JobAttachment(fileName, bytes) };
+        return null;
+    }
+
+    /// <summary>The refusal of a file above the sender's cap (spec 62 §7), for a caller that knows the size before reading the file.</summary>
+    /// <param name="fileName">The file's base name.</param>
+    /// <param name="size">The file's size in bytes.</param>
+    /// <param name="maxBytes">The sender's <c>jobs.attachMaxBytes</c>.</param>
+    /// <returns>The refusal, field <c>--attach</c>.</returns>
+    public static JobRequestError AttachmentTooLarge(string fileName, long size, int maxBytes) =>
+        new("--attach", string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{fileName} is {size} bytes, above jobs.attachMaxBytes ({maxBytes})"));
 
     /// <summary>The body cap in UTF-8 bytes (a sanity check against a pasted document, not a protocol rule).</summary>
     public const int MaxBodyBytes = 65_536;

@@ -317,8 +317,15 @@ internal sealed class GitClient(IProcessRunner processes, GitClientOptions optio
     public Task<GitResult> ReadBlobToFileAsync(string repository, string revision, string path, string destination, CancellationToken cancellationToken) =>
         RunOnceAsync(repository, ["cat-file", "blob", revision + ":" + path], null, null, cancellationToken, destination);
 
+    /// <summary>
+    /// Clones <paramref name="url"/> into <paramref name="folder"/> below <paramref name="parent"/> (spec 62 §8 <c>project_add</c>): the URL
+    /// after <c>--</c>, so it is never read as an option; the machine's own credentials, no prompt; killed after <paramref name="timeout"/>.
+    /// </summary>
+    public Task<GitResult> CloneAsync(string parent, string url, string folder, TimeSpan timeout, CancellationToken cancellationToken) =>
+        RunOnceAsync(parent, ["clone", "--", url, folder], null, null, cancellationToken, timeout: timeout);
+
     private async Task<GitResult> RunOnceAsync(
-        string repository, IReadOnlyList<string> arguments, string? standardInput, IReadOnlyDictionary<string, string?>? extra, CancellationToken cancellationToken, string? standardOutputPath = null)
+        string repository, IReadOnlyList<string> arguments, string? standardInput, IReadOnlyDictionary<string, string?>? extra, CancellationToken cancellationToken, string? standardOutputPath = null, TimeSpan? timeout = null)
     {
         var environment = new Dictionary<string, string?>(options.Environment);
         foreach (var entry in extra ?? ReadOnlyDictionary<string, string?>.Empty)
@@ -331,7 +338,7 @@ internal sealed class GitClient(IProcessRunner processes, GitClientOptions optio
         {
             Environment = environment,
             StandardInput = standardInput,
-            Timeout = options.Timeout,
+            Timeout = timeout ?? options.Timeout,
             StandardOutputPath = standardOutputPath,
         };
         var result = await processes.RunAsync(spec, cancellationToken).ConfigureAwait(false);

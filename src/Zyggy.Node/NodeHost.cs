@@ -253,7 +253,8 @@ public static class NodeHost
             sp.GetRequiredService<NodeStatus>(),
             sp.GetRequiredService<HealthServer>(),
             sp.GetRequiredService<PollOptions>(),
-            sp.GetRequiredService<TimeProvider>()));
+            sp.GetRequiredService<TimeProvider>(),
+            sp.GetRequiredService<JobRunner>()));
         configure?.Invoke(builder.Services);
         return builder.Build();
     }

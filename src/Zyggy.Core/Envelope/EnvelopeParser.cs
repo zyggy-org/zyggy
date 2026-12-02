@@ -280,6 +280,14 @@ public static class EnvelopeParser
                 return false;
             }
 
+            // Spec 62 §8: a clone carries no worktree, agent, tools, branch, base, continuation or file; checked before those fields' own
+            // rules, so the refusal names the field that makes no sense for the kind.
+            if (!Text("kind", false, out string? kindWire)
+                || (kindWire == EnvelopeWire.ToWire(JobKind.ProjectAdd) && !ProjectAddShape(project!, worktree, agent, allowedTools, branch, baseBranch)))
+            {
+                return false;
+            }
+
             // Spec 53: `branch` only with `worktree: true` and of the §4 shape; `description` one line. An empty value is absent (§4 null rule).
             if (branch is not null && (worktree != true || !JobBranchRules.IsValidBranch(branch)))
             {
@@ -320,13 +328,73 @@ public static class EnvelopeParser
 
             if (!ReadContinue(kind, worktree == true, out int? maxTurns, out EnvelopeId? continueFrom)
                 || !ReadModel(kind, out string? model)
-                || !JobType(out string? jobType))
+                || !JobType(out string? jobType)
+                || !AttachedFile(out string? fileName, out string? fileSha256)
+                || !ReadProjectAdd(kind, out string? cloneUrl, out string? devRoot))
             {
                 return false;
             }
 
-            job = new JobFields(project!, agent, worktree ?? false, allowedTools, reportBack, timeout, deadline, attempt ?? 1, branch, description, mandate, step, baseBranch, deliver, kind, fetchPath, fetchRef, command, maxTurns, continueFrom, model, jobType);
+            // Spec 62 §7: a file travels with a model job only.
+            if (fileName is not null && kind != JobKind.Model)
+            {
+                return Reject(FieldReader.Invalid("file_name", "requires kind: model"));
+            }
+
+            job = new JobFields(project!, agent, worktree ?? false, allowedTools, reportBack, timeout, deadline, attempt ?? 1, branch, description, mandate, step, baseBranch, deliver, kind, fetchPath, fetchRef, command, maxTurns, continueFrom, model, jobType, fileName, fileSha256, cloneUrl, devRoot);
             return true;
+        }
+
+        // Spec 62 §8: the fields a project_add job may not carry are schema_unsupported, naming the first; its project is the registry
+        // name the new project will have, never a path.
+        private bool ProjectAddShape(string project, bool? worktree, string? agent, IReadOnlyList<string>? allowedTools, string? branch, string? baseBranch)
+        {
+            string? forbidden = worktree == true ? "worktree"
+                : agent is not null ? "agent"
+                : allowedTools is not null ? "allowed_tools"
+                : branch is not null ? "branch"
+                : baseBranch is not null ? "base"
+                : null;
+            foreach (string key in (string[])["continue", "file_name", "file_sha256"])
+            {
+                if (!Text(key, false, out string? value))
+                {
+                    return false;
+                }
+
+                forbidden ??= value is null ? null : key;
+            }
+
+            if (forbidden is not null)
+            {
+                return Reject(new EnvelopeRejection(EnvelopeRejectionReason.SchemaUnsupported, forbidden, forbidden + " is not allowed with kind: project_add"));
+            }
+
+            return Registry.ProjectName.IsLabel(project) || Reject(FieldReader.Invalid("project", "must be a registry name ([a-z0-9-]) with kind: project_add"));
+        }
+
+        // Spec 62 §8: `clone_url` is mandatory on a project_add job and refused on any other kind, as is `dev_root`; whether this node may
+        // clone from the URL, and whether the root is one of its devRoots, are the node's checks, so those refusals are reported.
+        private bool ReadProjectAdd(JobKind kind, out string? cloneUrl, out string? devRoot)
+        {
+            devRoot = null;
+            if (!Text("clone_url", false, out cloneUrl) || !Text("dev_root", false, out devRoot))
+            {
+                return false;
+            }
+
+            if (kind != JobKind.ProjectAdd)
+            {
+                return cloneUrl is not null ? Reject(FieldReader.Invalid("clone_url", "requires kind: project_add"))
+                    : devRoot is null || Reject(FieldReader.Invalid("dev_root", "requires kind: project_add"));
+            }
+
+            if (cloneUrl is null)
+            {
+                return Reject(new EnvelopeRejection(EnvelopeRejectionReason.MissingField, "clone_url", "clone_url is missing"));
+            }
+
+            return CloneUrls.IsValid(cloneUrl) || Reject(FieldReader.Invalid("clone_url", CloneUrls.Rule));
         }
 
         // Spec 50: `model` is a full Claude Code id (never an alias) on a model job only; whether this node allows it is the node's check.
@@ -427,7 +495,7 @@ public static class EnvelopeParser
 
             if (kindText is not null && !EnvelopeWire.TryFromWire(kindText, out kind))
             {
-                return Reject(FieldReader.Invalid("kind", "must be model, fetch, command or problem"));
+                return Reject(FieldReader.Invalid("kind", "must be model, fetch, command, project_add or problem"));
             }
 
             if (!Text("fetch_path", false, out fetchPath) || !Text("fetch_ref", false, out fetchRef))
@@ -647,7 +715,20 @@ public static class EnvelopeParser
             }
 
             // Spec 59 (Q2): the attached file's name and hash come together.
-            if (!Text("file_name", false, out string? fileName) || !Text("file_sha256", false, out string? fileSha256))
+            if (!AttachedFile(out string? fileName, out string? fileSha256) || !JobType(out string? jobType))
+            {
+                return false;
+            }
+
+            report = new ReportFields(status, reason, started, finished, duration, cost, inputTokens, outputTokens, numTurns, model, filesChanged, diffRef, mandate, step, fileName, fileSha256, maxTurns, cacheWriteTokens, cacheReadTokens, jobType);
+            return true;
+        }
+
+        // Spec 59 (Q2) on a report, spec 62 §7 on a job: an attached file's name (one path segment) and hash come together.
+        private bool AttachedFile(out string? fileName, out string? fileSha256)
+        {
+            fileSha256 = null;
+            if (!Text("file_name", false, out fileName) || !Text("file_sha256", false, out fileSha256))
             {
                 return false;
             }
@@ -662,18 +743,8 @@ public static class EnvelopeParser
                 return Reject(FieldReader.Invalid("file_sha256", "must be 64 lowercase hexadecimal characters"));
             }
 
-            if (fileName is null != fileSha256 is null)
-            {
-                return Reject(FieldReader.Invalid(fileName is null ? "file_name" : "file_sha256", "file_name and file_sha256 come together"));
-            }
-
-            if (!JobType(out string? jobType))
-            {
-                return false;
-            }
-
-            report = new ReportFields(status, reason, started, finished, duration, cost, inputTokens, outputTokens, numTurns, model, filesChanged, diffRef, mandate, step, fileName, fileSha256, maxTurns, cacheWriteTokens, cacheReadTokens, jobType);
-            return true;
+            return fileName is null == fileSha256 is null
+                || Reject(FieldReader.Invalid(fileName is null ? "file_name" : "file_sha256", "file_name and file_sha256 come together"));
         }
 
         private bool ReadContext(out ContextFields? context)
