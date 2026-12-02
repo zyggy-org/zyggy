@@ -436,18 +436,20 @@ public sealed class SupervisorWakeTests : IAsyncLifetime
         await SeedReportAsync(mandate, ct);
         Script((_, id) => new Step([Decide(id, mandate, "accept")]));
 
-        // Act
-        int exit = await _harness.RunUntilAsync(() => QuietForAsync(TimeSpan.FromSeconds(6)), Limit, ct, Services);
+        // Act: the quiet window starts at the first refusal line, so on a busy machine the passes after it are still watched
+        int exit = await _harness.RunUntilAsync(() => NotAllowedLines() > 0 ? QuietForAsync(TimeSpan.FromSeconds(6)) : Task.FromResult(false), Limit, ct, Services);
 
         // Assert
         exit.Should().Be(0, Log());
         new
         {
             Runs = _model.Calls,
-            Logged = _harness.LogLines.Count(l => l.Contains("supervisor model claude-fable-5-2 not allowed", StringComparison.Ordinal)),
+            Logged = NotAllowedLines(),
             Decisions = (await DecisionsAsync(ct)).Count,
         }.Should().BeEquivalentTo(new { Runs = 0, Logged = 1, Decisions = 0 }, Log());
     }
+
+    private int NotAllowedLines() => _harness.LogLines.Count(l => l.Contains("supervisor model claude-fable-5-2 not allowed", StringComparison.Ordinal));
 
     private void WriteModelTable(string json)
     {

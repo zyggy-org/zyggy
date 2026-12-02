@@ -207,6 +207,13 @@ internal static class WorkCommand
             }
 
             WorkBoard board = await inventory.WorkAsync(configuration.Supervision.WorkMachines, ct);
+
+            // Spec 63 (AC-5): on Central, the supervisor's readiness first; the board view only.
+            if (await SupervisionLine.ReadAsync(configuration, services, environment, ct) is { } readiness)
+            {
+                await io.Out.WriteLineAsync(SupervisionLine.Render(readiness));
+            }
+
             await io.Out.WriteAsync(Render(board));
             return ExitCodes.Ok;
         }
