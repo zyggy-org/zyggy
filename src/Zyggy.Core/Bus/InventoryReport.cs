@@ -86,6 +86,12 @@ public sealed record EnvelopeTrace(EnvelopeId Id, TraceState State, MachineName?
     public Envelope.Envelope? NewestReport { get; init; }
 
     /// <summary>
+    /// Gets the size in bytes of the file attached to <see cref="NewestReport"/> (spec 62 §2: <c>zyggy report</c> and <c>zyggy status --id</c>
+    /// print it with the report's <c>file_name</c>); <see langword="null"/> when no attached file lies beside that report in the bus checkout.
+    /// </summary>
+    public long? AttachedBytes { get; init; }
+
+    /// <summary>
     /// Gets the job file's envelope when it is still on the bus and verified (spec 50: <c>zyggy report</c> compares the model it asked for
     /// with the model the report names); <see langword="null"/> otherwise.
     /// </summary>

@@ -54,8 +54,8 @@ public sealed class MandateIntakeTests : IAsyncLifetime, IDisposable
         EnvelopeWire.ToWire(EnvelopeRejectionReason.MandateInvalid).Should().Be("mandate_invalid");
 
     [Theory]
-    [InlineData(true, new[] { "command", "fetch", "model", "supervision" })] // spec 59: every node advertises command and fetch (sorted); spec 50: and model; supervision only when enabled
-    [InlineData(false, new[] { "command", "fetch", "model" })]
+    [InlineData(true, new[] { "attach", "command", "fetch", "model", "supervision" })] // spec 59: every node advertises command and fetch (sorted); spec 50: and model; spec 62 slice 9: and attach; supervision only when enabled
+    [InlineData(false, new[] { "attach", "command", "fetch", "model" })]
     public void FromScan_SupervisionSetting_CapabilityPublishedOnlyWhenEnabled(bool enabled, string[] expected)
     {
         // Arrange
@@ -75,8 +75,8 @@ public sealed class MandateIntakeTests : IAsyncLifetime, IDisposable
 
     // Spec 48 AC-21: Central publishes memory, in ordinal order, only when its wake runs (supervision on); a laptop never (row above).
     [Theory]
-    [InlineData(true, new[] { "command", "fetch", "memory", "model", "supervision" })]
-    [InlineData(false, new[] { "command", "fetch", "model" })]
+    [InlineData(true, new[] { "attach", "command", "fetch", "memory", "model", "supervision" })] // spec 62 slice 9: every node also advertises attach
+    [InlineData(false, new[] { "attach", "command", "fetch", "model" })]
     public void FromScan_Central_MemoryPublishedOnlyWithSupervision(bool enabled, string[] expected)
     {
         // Arrange

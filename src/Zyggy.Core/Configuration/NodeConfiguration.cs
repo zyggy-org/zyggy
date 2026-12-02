@@ -88,6 +88,24 @@ public sealed record NodeConfiguration(
     public int FetchMaxBytes { get; init; } = Policy.NodePolicy.DefaultFetchMaxBytes;
 
     /// <summary>
+    /// Gets <c>jobs.attachMaxBytes</c> (spec 62 §7): on the sender, the largest file <c>zyggy submit --attach</c> sends with a job
+    /// (1 – <see cref="MaxAttachMaxBytes"/>); <see cref="DefaultAttachMaxBytes"/> when absent.
+    /// </summary>
+    public int AttachMaxBytes { get; init; } = DefaultAttachMaxBytes;
+
+    /// <summary>
+    /// Gets <c>projects.cloneFrom</c> (spec 62 §8, Q3): on the target, the URL prefixes a <c>project_add</c> job may clone from; empty when
+    /// absent, which refuses every <c>project_add</c>.
+    /// </summary>
+    public IReadOnlyList<string> CloneFrom { get; init; } = [];
+
+    /// <summary>The default of <c>jobs.attachMaxBytes</c>: 1 MB.</summary>
+    public const int DefaultAttachMaxBytes = 1_048_576;
+
+    /// <summary>The highest <c>jobs.attachMaxBytes</c> a <c>node.json</c> may set: 25 MB (spec 62 Q7).</summary>
+    public const int MaxAttachMaxBytes = 26_214_400;
+
+    /// <summary>
     /// Gets the <c>outlook</c> object of <c>node.json</c> (spec 58 Configuration), kept as JSON for the outlook tools of the work laptop
     /// (<c>Outlook.OutlookSettings</c>, <c>Outlook.OutlookActionSettings</c>); <see langword="null"/> when absent or not an object. The node
     /// service does not read it.

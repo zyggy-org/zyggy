@@ -284,6 +284,38 @@ public sealed class LeftoverWorktreeTests : IAsyncLifetime
         }.Should().BeEquivalentTo(new { Folder = true, Mine = "mine", Id = Refused.Value, Path = WorktreeFor(Refused), Push = true }, kept.Why);
     }
 
+    // Spec 62 §1.4 (AC-2's rule in the clean-up): git cannot commit the leftover's uncommitted file (an index.lock another process holds,
+    // never deleted) even on the second try — the folder is kept and listed with git's line, and the commit the branch already has is
+    // pushed to origin/zyggy/<id>.
+    [Fact]
+    public async Task StartUp_LeftoverCommitFailsTwice_CommittedWorkPushedFolderKeptLockUntouched()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await LeftoverAsync(Unpushed, ct);
+        await CommitInAsync(Unpushed, "first.txt", "first\n", ct);
+        await File.WriteAllTextAsync(Path.Combine(WorktreeFor(Unpushed), "second.txt"), "second\n", ct);
+        string gitDir = (await _bus.RunGitAsync(WorktreeFor(Unpushed), ["rev-parse", "--path-format=absolute", "--git-dir"], ct)).Trim();
+        string indexLock = Path.Combine(gitDir, "index.lock");
+        await File.WriteAllTextAsync(indexLock, string.Empty, ct);
+        await using var services = Build(edits: null);
+
+        // Act
+        await StartAsync(services, ct);
+
+        // Assert
+        var kept = LeftoverWorktrees.ReadKept(_project.NodeDir, Acme).Should().ContainSingle().Subject;
+        new
+        {
+            Folder = Directory.Exists(WorktreeFor(Unpushed)),
+            Lock = File.Exists(indexLock),
+            First = await _project.OriginGitAsync(["show", "refs/heads/" + Branch(Unpushed) + ":first.txt"], ct),
+            Second = await File.ReadAllTextAsync(Path.Combine(WorktreeFor(Unpushed), "second.txt"), ct),
+            Step = kept.Why.StartsWith("commit: fatal: ", StringComparison.Ordinal),
+            Pushed = kept.Why.Contains("; branch " + Branch(Unpushed) + " pushed at ", StringComparison.Ordinal),
+        }.Should().BeEquivalentTo(new { Folder = true, Lock = true, First = "first", Second = "second\n", Step = true, Pushed = true }, kept.Why);
+    }
+
     // AC-29 guard: a folder whose id has a claim or a live run is never touched
     [Fact]
     public async Task Clean_FolderOfABusyId_Untouched()

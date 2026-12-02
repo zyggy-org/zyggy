@@ -322,6 +322,12 @@ internal static partial class StatusCommand
             sb.Append('\n');
         }
 
+        // Spec 62 §2: the newest report's attached file, as zyggy report prints it.
+        if (ReportCommand.AttachedLine(trace) is { } attached)
+        {
+            sb.Append(attached).Append('\n');
+        }
+
         if (trace.ReportBody is { } body)
         {
             sb.Append("body:\n").Append(body);

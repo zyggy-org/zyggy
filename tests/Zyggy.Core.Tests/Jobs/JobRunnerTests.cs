@@ -101,6 +101,80 @@ public sealed class JobRunnerTests : IDisposable
         await _h.Model.DidNotReceiveWithAnyArgs().RunAsync(default!, TestContext.Current.CancellationToken);
     }
 
+    // AC-11 (spec 62): a name the snapshot lacks is looked up again after the node's rescan, asked for since the run's start; found, it runs.
+    [Fact]
+    public async Task RunAsync_NameFoundOnlyAfterRescan_RunsInResolvedPath()
+    {
+        // Arrange
+        var asked = new List<DateTimeOffset>();
+        _h.RescanOnMiss = (since, _) =>
+        {
+            asked.Add(since);
+            _h.Registry.Replace(RegistryDocumentTests.Central() with
+            {
+                Projects = [new RegistryProject("billing", _project.Root.Replace('\\', '/'), "main", [], [], null)],
+            });
+            return Task.CompletedTask;
+        };
+        var job = await JobRunnerHarness.JobAsync(new JobFields("billing"));
+
+        // Act
+        var reply = await _h.Build().RunAsync(job, CancellationToken.None);
+
+        // Assert
+        var folders = _h.Model.ReceivedCalls().Select(c => ((ModelRunRequest)c.GetArguments()[0]!).WorkingDirectory).ToArray();
+        new { reply.Status, Folders = folders, Asked = asked }
+            .Should().BeEquivalentTo(new { Status = ReportStatus.Done, Folders = new[] { _project.Root }, Asked = new[] { JobRunnerHarness.T } });
+    }
+
+    // AC-11 (spec 62): a name still unknown after the rescan is rejected as before, after exactly one rescan.
+    [Fact]
+    public async Task RunAsync_NameUnknownAfterRescan_RejectedUnknownNameOneRescan()
+    {
+        // Arrange
+        var rescans = 0;
+        _h.RescanOnMiss = (_, _) =>
+        {
+            rescans++;
+            return Task.CompletedTask;
+        };
+        var job = await JobRunnerHarness.JobAsync(new JobFields("no-such-project"));
+
+        // Act
+        var reply = await _h.Build().RunAsync(job, CancellationToken.None);
+
+        // Assert
+        new { reply.Status, Body = Encoding.UTF8.GetString(reply.Body.Span), Rescans = rescans }
+            .Should().BeEquivalentTo(new { Status = ReportStatus.Rejected, Body = "unknown_project: unknown name\n", Rescans = 1 });
+    }
+
+    // AC-11 (spec 62): only a name miss rescans; a path outside devRoots or a resolved folder without .claude never does.
+    [Theory]
+    [InlineData("outside")]
+    [InlineData("no-claude")]
+    public async Task RunAsync_RefusedForAnotherCheck_NoRescan(string kind)
+    {
+        // Arrange
+        using var noClaude = ScratchProject.WithoutClaude();
+        var rescans = 0;
+        _h.RescanOnMiss = (_, _) =>
+        {
+            rescans++;
+            return Task.CompletedTask;
+        };
+        _h.Registry.Replace(RegistryDocumentTests.Central() with
+        {
+            Projects = [new RegistryProject("calizr", noClaude.Root.Replace('\\', '/'), "main", [], [], null)],
+        });
+        var job = await JobRunnerHarness.JobAsync(new JobFields(kind == "outside" ? Path.Combine(Path.GetTempPath(), "zyggy-unit-elsewhere", "x") : "calizr"));
+
+        // Act
+        var reply = await _h.Build().RunAsync(job, CancellationToken.None);
+
+        // Assert
+        (reply.Status, rescans).Should().Be((ReportStatus.Rejected, 0));
+    }
+
     [Theory]
     [MemberData(nameof(BadProjects))]
     public async Task RunAsync_BadProject_RejectedUnknownProjectWithoutModelCall(string kind, string check)
@@ -626,6 +700,24 @@ public sealed class JobRunnerTests : IDisposable
             .Which.Should().Be("transcripts: removed 1 older than 30 d");
     }
 
+    // Spec 62 §7: a job's inbox folder (its placed attachment) is removed with its transcript, after 30 days; this tenant's only.
+    [Fact]
+    public async Task RunAsync_OldInboxFoldersOfOwnTenant_DeletedRecentAndOtherTenantKept()
+    {
+        // Arrange
+        var old = InboxFolder("acme", "01M3HJXWQ0OLD0000000000000", TimeSpan.FromDays(31));
+        var recent = InboxFolder("acme", "01M3HJXWQ0NEW0000000000000", TimeSpan.FromDays(1));
+        var foreign = InboxFolder("globex", "01M3HJXWQ0FOREIGN000000000", TimeSpan.FromDays(40));
+        var job = await JobRunnerHarness.JobAsync(new JobFields(_project.Root));
+
+        // Act
+        await _h.Build().RunAsync(job, CancellationToken.None);
+
+        // Assert
+        new { Old = Directory.Exists(old), Recent = Directory.Exists(recent), Foreign = Directory.Exists(foreign) }
+            .Should().BeEquivalentTo(new { Old = false, Recent = true, Foreign = true });
+    }
+
     [Fact]
     public async Task RunAsync_NoOldTranscripts_NoSweepLogLine()
     {
@@ -655,6 +747,15 @@ public sealed class JobRunnerTests : IDisposable
         Encoding.UTF8.GetString(reply.Body.Span).Should().Be("claude_error: runner_exception InvalidOperationException\n");
         ProjectLock.IsHeld(_project.Root).Should().BeFalse();
         await _h.Model.DidNotReceiveWithAnyArgs().RunAsync(default!, TestContext.Current.CancellationToken);
+    }
+
+    private string InboxFolder(string tenant, string id, TimeSpan age)
+    {
+        var folder = Path.Join(_h.Options.NodeDir, "inbox", tenant, id);
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Join(folder, "brief.txt"), "notes\n");
+        Directory.SetLastWriteTimeUtc(folder, (JobRunnerHarness.T - age).UtcDateTime);
+        return folder;
     }
 
     private string Transcript(string tenant, string name, TimeSpan age)

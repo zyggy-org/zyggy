@@ -10,7 +10,7 @@ namespace Zyggy.Core.Bus;
 /// <summary>
 /// The sender side of a job (founding spec §4 row 1; spec 08): builds the signed envelope from a <see cref="JobRequest"/>, proves by a
 /// round trip — serialise, re-parse, re-verify, compare every field and the body — that the bytes read back as the request, and only
-/// then hands them to <see cref="BusRepository.SubmitAsync"/>. The write rule and the signing code are untouched; this is a second caller.
+/// then hands them to <see cref="BusRepository.SubmitAsync(Model, ReadOnlyMemory{byte}?, CancellationToken)"/>. The write rule and the signing code are untouched; this is a second caller.
 /// </summary>
 public sealed partial class JobSubmitter
 {
@@ -30,6 +30,12 @@ public sealed partial class JobSubmitter
 
         // Spec 50: the model a job runs on and the job type it came from.
         "model", "job_type",
+
+        // Spec 62 §7: the file sent with the job.
+        "file_name", "file_sha256",
+
+        // Spec 62 §8: the repository a project_add job clones and the root it goes under.
+        "clone_url", "dev_root",
     ];
 
     private readonly BusRepository _bus;
@@ -94,7 +100,11 @@ public sealed partial class JobSubmitter
             request.MaxTurns,
             request.Continue,
             request.Model,
-            request.JobType);
+            request.JobType,
+            request.Attachment?.Name,
+            Sha256Of(request.Attachment),
+            request.CloneUrl,
+            request.DevRoot);
         Model job;
         try
         {
@@ -128,7 +138,8 @@ public sealed partial class JobSubmitter
     }
 
     /// <summary>
-    /// Builds, self-checks and writes the job through <see cref="BusRepository.SubmitAsync"/> (the §4 write rule, unchanged, with its
+    /// Builds, self-checks and writes the job, with its attached file when the request has one, through
+    /// <see cref="BusRepository.SubmitAsync(Model, ReadOnlyMemory{byte}?, CancellationToken)"/> (the §4 write rule, unchanged, with its
     /// submission branch). Never throws except for the caller's cancellation: a refused self-check is <see cref="SubmitRefused"/> with
     /// nothing written; an absent or unusable key is <see cref="SubmitFailed"/> at stage <c>sign</c> with nothing written.
     /// </summary>
@@ -154,6 +165,13 @@ public sealed partial class JobSubmitter
             return new SubmitRefused("kind", $"kind command: machine {request.To.Value} does not advertise the command capability in its registry file");
         }
 
+        // Spec 62 §8 (AC-22): an older node would run a project_add as a model job; send it only to a machine that advertises it.
+        if (request.Kind == JobKind.ProjectAdd && !await AdvertisesAsync(request.To, Registry.RegistryDocument.ProjectAddCapability, ct).ConfigureAwait(false))
+        {
+            LogRefusing("kind");
+            return new SubmitRefused("kind", $"kind project_add: machine {request.To.Value} does not advertise the project-add capability in its registry file");
+        }
+
         // Deliverable 48 (AC-12): an older node would run a problem job as a model job, without the problem rules; send it only to a
         // machine whose registry publishes the capability problems.
         if (request.Kind == JobKind.Problem && !await AdvertisesAsync(request.To, Registry.RegistryDocument.ProblemsCapability, ct).ConfigureAwait(false))
@@ -168,6 +186,13 @@ public sealed partial class JobSubmitter
         {
             LogRefusing("capability");
             return new SubmitRefused("capability", $"{request.To.Value} does not run jobs with a model yet (no capability model); upgrade it or submit without --model");
+        }
+
+        // Spec 62 §7 (AC-15): an older node would run the job without its file; send a file only to a machine that advertises attach.
+        if (request.Attachment is not null && !await AdvertisesAsync(request.To, Registry.RegistryDocument.AttachCapability, ct).ConfigureAwait(false))
+        {
+            LogRefusing("attach");
+            return new SubmitRefused("attach", $"--attach: machine {request.To.Value} does not advertise the attach capability in its registry file");
         }
 
         BuildResult built;
@@ -194,7 +219,7 @@ public sealed partial class JobSubmitter
         Model envelope = ((Built)built).Envelope;
         string id = envelope.Header.Id.Value;
         string path = BusPaths.EnvelopeFile(BusPaths.Jobs(_bus.Me.Tenant, request.To), envelope.Header.Id);
-        WriteOutcome outcome = await _bus.SubmitAsync(envelope, ct).ConfigureAwait(false);
+        WriteOutcome outcome = await _bus.SubmitAsync(envelope, request.Attachment?.Bytes, ct).ConfigureAwait(false);
         switch (outcome)
         {
             case Pushed pushed:
@@ -361,6 +386,26 @@ public sealed partial class JobSubmitter
             return "job_type";
         }
 
+        if (!string.Equals(j.FileName, request.Attachment?.Name, StringComparison.Ordinal))
+        {
+            return "file_name";
+        }
+
+        if (!string.Equals(j.FileSha256, Sha256Of(request.Attachment), StringComparison.Ordinal))
+        {
+            return "file_sha256";
+        }
+
+        if (!string.Equals(j.CloneUrl, request.CloneUrl, StringComparison.Ordinal))
+        {
+            return "clone_url";
+        }
+
+        if (!string.Equals(j.DevRoot, request.DevRoot, StringComparison.Ordinal))
+        {
+            return "dev_root";
+        }
+
         if (!parsed.Body.Span.SequenceEqual(request.Body.Span))
         {
             return "body";
@@ -381,6 +426,9 @@ public sealed partial class JobSubmitter
         return parsed.Document is { } document && document.Machine == machine && document.Tenant == _bus.Me.Tenant
             && document.Capabilities.Contains(capability, StringComparer.Ordinal);
     }
+
+    private static string? Sha256Of(JobAttachment? attachment) =>
+        attachment is null ? null : Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(attachment.Bytes.Span));
 
     private static bool SameList(IReadOnlyList<string>? left, IReadOnlyList<string>? right) =>
         left is null ? right is null : right is not null && left.SequenceEqual(right, StringComparer.Ordinal);

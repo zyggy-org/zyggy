@@ -55,6 +55,25 @@ internal static class SessionTaskRules
         return Encoding.UTF8.GetString(buffer.ToArray());
     }
 
+    /// <summary>Spec 62 §3: the UserPromptSubmit-hook answer that adds <paramref name="context"/> to the turn the owner just started.</summary>
+    /// <param name="context">The frame.</param>
+    /// <returns>One line of JSON.</returns>
+    public static string PromptJson(string context)
+    {
+        using var buffer = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartObject();
+            writer.WriteStartObject("hookSpecificOutput");
+            writer.WriteString("hookEventName", "UserPromptSubmit");
+            writer.WriteString("additionalContext", context);
+            writer.WriteEndObject();
+            writer.WriteEndObject();
+        }
+
+        return Encoding.UTF8.GetString(buffer.ToArray());
+    }
+
     /// <summary>
     /// Why a turn end in <paramref name="project"/> on <paramref name="me"/> may not take <paramref name="job"/>, or <see langword="null"/>
     /// when it may: a session job for this project under a mandate with <c>sessions: true</c> that passes the node's mandate check.
