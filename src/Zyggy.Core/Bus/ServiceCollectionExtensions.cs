@@ -206,7 +206,11 @@ public static class ServiceCollectionExtensions
         return (new MailNotifier(parts.Tokens, parts.Http, session.Configuration.Mailbox), null);
     }
 
-    private static (IGraphReader? Reader, string? Error) OpenGraphReader(
+    /// <summary>
+    /// The instance's read-only Graph reader (spec 41 A13; spec 46 slice 9 for the node's follow-up check), no throttling retries; a load
+    /// error is the reason it is absent.
+    /// </summary>
+    internal static (IGraphReader? Reader, string? Error) OpenGraphReader(
         IReadOnlyDictionary<string, string?> environment, TimeProvider clock, IProcessRunner processes, ItemDriveOptions options)
     {
         var context = new M365VerbContext(environment, clock, TimeZoneInfo.FindSystemTimeZoneById, processes, options.GraphHandlerFactory?.Invoke(), options.CheckKeyOwnership);

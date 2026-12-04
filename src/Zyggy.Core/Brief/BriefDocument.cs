@@ -1,3 +1,5 @@
+using Zyggy.Core.Reminders;
+
 namespace Zyggy.Core.Brief;
 
 /// <summary>One Mail line of the brief, as the validator settled it.</summary>
@@ -14,6 +16,13 @@ internal sealed record IdeaLine(int N, string Id, string Area, string Text, stri
 
 /// <summary>One "Decided for you" line (deliverable 18): a decision Central made since the previous brief, by kind, machine, project and id; never its text.</summary>
 internal sealed record DecidedLine(string Time, string Kind, string Machine, string? Project, string Id);
+
+/// <summary>
+/// One follow-up told to the owner (spec 46 AC-9): its id, its end state (<c>bounced</c>, <c>no_reply</c> or <c>unmatched</c>), the
+/// reply watch's days, the first recipient's display name (never an address; <see langword="null"/> when none is known), the subject and
+/// the local send time — the owner's own sent mail, as he approved it.
+/// </summary>
+internal sealed record FollowUpLine(string Id, FollowUpState State, int? ReplyDays, string? Recipient, string Subject, DateTime SentLocal);
 
 /// <summary>The brief's counts, printed in the header and kept in the sidecar.</summary>
 internal sealed record BriefCounts(int Urgent, int Important, int Other, int Files, int FilesOther)
@@ -49,6 +58,18 @@ internal sealed record BriefDocument(
 
     /// <summary>Gets the decisions Central made since the previous brief; the section "Decided for you" is rendered only when this is not empty.</summary>
     public IReadOnlyList<DecidedLine> Decided { get; init; } = [];
+
+    /// <summary>
+    /// Gets the reminder store's items (spec 46); the renderer keeps the open ones due today or overdue for the section
+    /// "Reminders and follow-ups".
+    /// </summary>
+    public IReadOnlyList<Reminder> Reminders { get; init; } = [];
+
+    /// <summary>Gets the follow-ups told to the owner since the previous brief (spec 46), in the section after the reminders.</summary>
+    public IReadOnlyList<FollowUpLine> FollowUps { get; init; } = [];
+
+    /// <summary>Gets why the reminder store could not be read (spec 46 Failure modes), or <see langword="null"/>.</summary>
+    public string? RemindersNote { get; init; }
 
     /// <summary>Gets a value indicating whether the ideas run is off (<c>ideas_cap</c> 0): the section is omitted.</summary>
     public bool IdeasOff { get; init; }

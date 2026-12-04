@@ -887,6 +887,115 @@ public sealed class NodeConfigurationReaderTests : IDisposable
         result.Configuration!.Sweep.Should().Be(new SweepSettings(60));
     }
 
+    // Spec 46 AC-15: `reminders.enabled` and `reminders.dayNotifyAt`, read only on Central.
+    [Fact]
+    public void Read_CentralRemindersSet_Typed()
+    {
+        // Act
+        NodeConfigurationResult result = Read(AsCentral(WithTopLevel("\"reminders\": { \"enabled\": true, \"dayNotifyAt\": \"07:30\" },")));
+
+        // Assert
+        result.IsOk.Should().BeTrue(result.ToString());
+        result.Configuration!.Reminders.Should().Be(new ReminderSettings { Enabled = true, DayNotifyAt = new TimeOnly(7, 30) });
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("\"reminders\": null,")]
+    [InlineData("\"reminders\": { },")]
+    [InlineData("\"reminders\": { \"enabled\": null, \"dayNotifyAt\": null },")]
+    public void Read_CentralRemindersAbsent_OffAtEight(string insert)
+    {
+        // Act
+        NodeConfigurationResult result = Read(AsCentral(WithTopLevel(insert)));
+
+        // Assert
+        result.IsOk.Should().BeTrue(result.ToString());
+        result.Configuration!.Reminders.Should().Be(new ReminderSettings { Enabled = false, DayNotifyAt = new TimeOnly(8, 0) });
+    }
+
+    [Theory]
+    [InlineData("5", "reminders", "reminders: must be an object")]
+    [InlineData("{ \"enabled\": \"true\" }", "reminders.enabled", "reminders.enabled: must be true or false")]
+    [InlineData("{ \"dayNotifyAt\": \"8:00\" }", "reminders.dayNotifyAt", "reminders.dayNotifyAt: must be a local time HH:MM")]
+    [InlineData("{ \"dayNotifyAt\": \"24:00\" }", "reminders.dayNotifyAt", "reminders.dayNotifyAt: must be a local time HH:MM")]
+    [InlineData("{ \"dayNotifyAt\": 8 }", "reminders.dayNotifyAt", "reminders.dayNotifyAt: must be a local time HH:MM")]
+    public void Read_CentralRemindersInvalid_FieldNamed(string section, string field, string message)
+    {
+        // Act
+        NodeConfigurationResult result = Read(AsCentral(WithTopLevel("\"reminders\": " + section + ",")));
+
+        // Assert
+        new { result.Error, result.Field, Text = result.ToString() }
+            .Should().BeEquivalentTo(new { Error = (NodeConfigurationError?)NodeConfigurationError.InvalidField, Field = field, Text = message });
+    }
+
+    [Fact]
+    public void Read_LaptopReminders_IgnoredWithDefaults()
+    {
+        // Act
+        NodeConfigurationResult result = Read(WithTopLevel("\"reminders\": { \"enabled\": true, \"dayNotifyAt\": 5 },"));
+
+        // Assert
+        result.IsOk.Should().BeTrue(result.ToString());
+        result.Configuration!.Reminders.Should().Be(new ReminderSettings());
+    }
+
+    // Spec 46 AC-16: the `followups` section, read only on Central.
+    [Fact]
+    public void Read_CentralFollowUpsSet_Typed()
+    {
+        // Act
+        NodeConfigurationResult result = Read(AsCentral(WithTopLevel(
+            "\"followups\": { \"enabled\": true, \"locateWindowMinutes\": 60, \"bounceWindowHours\": 1, \"maxReplyDays\": 365 },")));
+
+        // Assert
+        result.IsOk.Should().BeTrue(result.ToString());
+        result.Configuration!.FollowUps.Should().Be(new FollowUpSettings { Enabled = true, LocateWindowMinutes = 60, BounceWindowHours = 1, MaxReplyDays = 365 });
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("\"followups\": null,")]
+    [InlineData("\"followups\": { \"enabled\": null },")]
+    public void Read_CentralFollowUpsAbsent_OffWithDefaultWindows(string insert)
+    {
+        // Act
+        NodeConfigurationResult result = Read(AsCentral(WithTopLevel(insert)));
+
+        // Assert
+        result.IsOk.Should().BeTrue(result.ToString());
+        result.Configuration!.FollowUps.Should().Be(new FollowUpSettings { Enabled = false, LocateWindowMinutes = 10, BounceWindowHours = 48, MaxReplyDays = 60 });
+    }
+
+    [Theory]
+    [InlineData("[]", "followups", "followups: must be an object")]
+    [InlineData("{ \"enabled\": 1 }", "followups.enabled", "followups.enabled: must be true or false")]
+    [InlineData("{ \"locateWindowMinutes\": 0 }", "followups.locateWindowMinutes", "followups.locateWindowMinutes: must be an integer from 1 to 60")]
+    [InlineData("{ \"locateWindowMinutes\": 61 }", "followups.locateWindowMinutes", "followups.locateWindowMinutes: must be an integer from 1 to 60")]
+    [InlineData("{ \"bounceWindowHours\": 169 }", "followups.bounceWindowHours", "followups.bounceWindowHours: must be an integer from 1 to 168")]
+    [InlineData("{ \"maxReplyDays\": 366 }", "followups.maxReplyDays", "followups.maxReplyDays: must be an integer from 1 to 365")]
+    public void Read_CentralFollowUpsInvalid_FieldNamed(string section, string field, string message)
+    {
+        // Act
+        NodeConfigurationResult result = Read(AsCentral(WithTopLevel("\"followups\": " + section + ",")));
+
+        // Assert
+        new { result.Error, result.Field, Text = result.ToString() }
+            .Should().BeEquivalentTo(new { Error = (NodeConfigurationError?)NodeConfigurationError.InvalidField, Field = field, Text = message });
+    }
+
+    [Fact]
+    public void Read_LaptopFollowUps_IgnoredWithDefaults()
+    {
+        // Act
+        NodeConfigurationResult result = Read(WithTopLevel("\"followups\": { \"enabled\": true, \"locateWindowMinutes\": 0 },"));
+
+        // Assert
+        result.IsOk.Should().BeTrue(result.ToString());
+        result.Configuration!.FollowUps.Should().Be(new FollowUpSettings());
+    }
+
     // Spec 15 AC-12: `agentCore.path`, the zyggy-core checkout whose commit /health reports.
     [Theory]
     [InlineData("")]

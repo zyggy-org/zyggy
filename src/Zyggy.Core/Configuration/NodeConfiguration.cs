@@ -112,6 +112,12 @@ public sealed record NodeConfiguration(
     /// </summary>
     internal System.Text.Json.JsonElement? Outlook { get; init; }
 
+    /// <summary>Gets the <c>reminders</c> section (spec 46); off and 08:00 when absent, and always the default on a machine that is not Central.</summary>
+    internal ReminderSettings Reminders { get; init; } = new();
+
+    /// <summary>Gets the <c>followups</c> section (spec 46); off with the default windows when absent, and always on a machine that is not Central.</summary>
+    internal FollowUpSettings FollowUps { get; init; } = new();
+
     /// <summary>Gets <see cref="NodeDir"/> or, when it is <see langword="null"/>, the per-OS default (<c>%LOCALAPPDATA%\zyggy</c>, <c>~/.local/share/zyggy</c>) — the one place that rule lives (spec 07).</summary>
     public string EffectiveNodeDir => NodeDir ?? Jobs.TranscriptPaths.DefaultNodeDir();
 }

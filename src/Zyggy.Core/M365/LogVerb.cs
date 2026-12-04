@@ -1,4 +1,5 @@
 using Zyggy.Core.M365.Guard;
+using Zyggy.Core.Reminders;
 using Zyggy.Core.Verbs;
 
 namespace Zyggy.Core.M365;
@@ -11,6 +12,9 @@ namespace Zyggy.Core.M365;
 internal sealed class LogVerb(M365VerbContext context) : IM365Verb
 {
     private const string Prefix = "m365-log: ";
+
+    /// <summary>Gets how long the verb waits for the reminder store's lock (another writer holds it for one write; a test shortens it).</summary>
+    public TimeSpan FollowUpLockWait { get; init; } = TimeSpan.FromSeconds(10);
 
     public async Task<int> RunAsync(IReadOnlyList<string> args, VerbIo io, CancellationToken cancellationToken)
     {
@@ -28,7 +32,8 @@ internal sealed class LogVerb(M365VerbContext context) : IM365Verb
                 return await FailAsync(io, "hook input is not a PostToolUse object with tool_name").ConfigureAwait(false);
             }
 
-            if (ActionLog.BuildRow(hook.RootElement, context.Clock.GetUtcNow()) is not { } row)
+            var now = context.Clock.GetUtcNow();
+            if (ActionLog.BuildRow(hook.RootElement, now) is not { } row)
             {
                 return 0;
             }
@@ -41,6 +46,12 @@ internal sealed class LogVerb(M365VerbContext context) : IM365Verb
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 return await FailAsync(io, $"could not append to {log.FilePath}").ConfigureAwait(false);
+            }
+
+            // Spec 46: after the row, an ok send starts a bounce watch; a failure to record it is one stderr line, never another exit code.
+            if (await FollowUpCapture.AddAsync(hook.RootElement, row, now, context.Environment, FollowUpLockWait, cancellationToken).ConfigureAwait(false) is { } problem)
+            {
+                await io.Error.WriteAsync(Prefix + "follow-up not recorded: " + problem + "\n").ConfigureAwait(false);
             }
 
             return 0;

@@ -236,6 +236,8 @@ public static partial class NodeConfigurationReader
         if (!TryArchive(root, out ArchiveSettings archive, out failure)
             || !TryDiscovery(root, out DiscoverySettings discovery, out failure)
             || !TrySweep(root, machine, out SweepSettings sweep, out failure)
+            || !TryReminders(root, machine, out ReminderSettings reminders, out failure)
+            || !TryFollowUps(root, machine, out FollowUpSettings followUps, out failure)
             || !TrySupervision(root, machine, discovery, out SupervisionSettings supervision, out failure)
             || !TryRecall(root, machine, out IReadOnlyList<string> recallReach, out failure)
             || !TryProblems(root, machine, out IReadOnlyList<string> problemsAllowedTools, out failure)
@@ -273,6 +275,8 @@ public static partial class NodeConfigurationReader
             AttachMaxBytes = attachMaxBytes,
             CloneFrom = cloneFrom,
             Outlook = OutlookSection(root),
+            Reminders = reminders,
+            FollowUps = followUps,
         });
     }
 
@@ -784,6 +788,94 @@ public static partial class NodeConfigurationReader
         }
 
         sweep = new SweepSettings(interval);
+        return true;
+    }
+
+    /// <summary>
+    /// The <c>reminders</c> section (spec 46 Configuration): read only when <paramref name="machine"/> is Central — elsewhere it is ignored
+    /// and the default kept. Absent or <c>null</c> means the default; <c>enabled</c> true or false, <c>dayNotifyAt</c> a local time
+    /// <c>HH:MM</c>. Unknown keys inside the section are ignored.
+    /// </summary>
+    private static bool TryReminders(JsonElement root, MachineName machine, out ReminderSettings reminders, out NodeConfigurationResult failure)
+    {
+        reminders = new ReminderSettings();
+        failure = null!;
+        if (machine != MachineName.Central || !root.TryGetProperty("reminders", out JsonElement section) || section.ValueKind == JsonValueKind.Null)
+        {
+            return true;
+        }
+
+        if (section.ValueKind != JsonValueKind.Object)
+        {
+            failure = Invalid("reminders", "must be an object");
+            return false;
+        }
+
+        bool enabled = reminders.Enabled;
+        if (section.TryGetProperty("enabled", out JsonElement enabledElement) && enabledElement.ValueKind != JsonValueKind.Null)
+        {
+            if (enabledElement.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+            {
+                failure = Invalid("reminders.enabled", "must be true or false");
+                return false;
+            }
+
+            enabled = enabledElement.GetBoolean();
+        }
+
+        TimeOnly dayNotifyAt = reminders.DayNotifyAt;
+        if (section.TryGetProperty("dayNotifyAt", out JsonElement timeElement) && timeElement.ValueKind != JsonValueKind.Null
+            && (timeElement.ValueKind != JsonValueKind.String
+                || !TimeOnly.TryParseExact(timeElement.GetString(), "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out dayNotifyAt)))
+        {
+            failure = Invalid("reminders.dayNotifyAt", "must be a local time HH:MM");
+            return false;
+        }
+
+        reminders = new ReminderSettings { Enabled = enabled, DayNotifyAt = dayNotifyAt };
+        return true;
+    }
+
+    /// <summary>
+    /// The <c>followups</c> section (spec 46 Configuration): read only when <paramref name="machine"/> is Central — elsewhere it is ignored
+    /// and the default kept. Absent or <c>null</c> means the default; <c>enabled</c> true or false, <c>locateWindowMinutes</c> 1–60,
+    /// <c>bounceWindowHours</c> 1–168, <c>maxReplyDays</c> 1–365. Unknown keys inside the section are ignored.
+    /// </summary>
+    private static bool TryFollowUps(JsonElement root, MachineName machine, out FollowUpSettings followUps, out NodeConfigurationResult failure)
+    {
+        followUps = new FollowUpSettings();
+        failure = null!;
+        if (machine != MachineName.Central || !root.TryGetProperty("followups", out JsonElement section) || section.ValueKind == JsonValueKind.Null)
+        {
+            return true;
+        }
+
+        if (section.ValueKind != JsonValueKind.Object)
+        {
+            failure = Invalid("followups", "must be an object");
+            return false;
+        }
+
+        bool enabled = followUps.Enabled;
+        if (section.TryGetProperty("enabled", out JsonElement enabledElement) && enabledElement.ValueKind != JsonValueKind.Null)
+        {
+            if (enabledElement.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+            {
+                failure = Invalid("followups.enabled", "must be true or false");
+                return false;
+            }
+
+            enabled = enabledElement.GetBoolean();
+        }
+
+        if (!TryRangedInt(section, "followups", "locateWindowMinutes", 1, 60, followUps.LocateWindowMinutes, out int locate, out failure)
+            || !TryRangedInt(section, "followups", "bounceWindowHours", 1, 168, followUps.BounceWindowHours, out int bounce, out failure)
+            || !TryRangedInt(section, "followups", "maxReplyDays", 1, 365, followUps.MaxReplyDays, out int maxReply, out failure))
+        {
+            return false;
+        }
+
+        followUps = new FollowUpSettings { Enabled = enabled, LocateWindowMinutes = locate, BounceWindowHours = bounce, MaxReplyDays = maxReply };
         return true;
     }
 
