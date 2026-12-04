@@ -29,6 +29,12 @@ internal sealed record FollowUp(
     /// <summary>Gets the id, <c>F&lt;n&gt;</c>.</summary>
     public string Id => "F" + Number.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
+    /// <summary>
+    /// Gets the first recipient's display name as the send named it, for the brief (which shows a name, never an address);
+    /// <see langword="null"/> when the send named none.
+    /// </summary>
+    public string? RecipientName { get; init; }
+
     /// <summary>Gets the Sent Items copy's <c>conversationId</c>, once located.</summary>
     public string? ConversationId { get; init; }
 

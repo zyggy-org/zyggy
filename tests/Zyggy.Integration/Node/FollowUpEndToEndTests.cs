@@ -36,6 +36,9 @@ public sealed class FollowUpEndToEndTests : IAsyncLifetime
 
     private const string Unanswered = "Invoice 2026-41 question";
 
+    // The fixture's first recipient entry: its display name "N" is replaced by a real-looking one for the first send.
+    private const string FixtureCarol = "\"name\":\"N\",\"address\":\"carol@example.org\"";
+
     private static readonly TimeSpan Limit = TimeSpan.FromSeconds(90);
 
     private static readonly int[] AllZero = [0, 0, 0, 0, 0, 0, 0];
@@ -84,8 +87,8 @@ public sealed class FollowUpEndToEndTests : IAsyncLifetime
     {
         // Arrange
         var ct = TestContext.Current.CancellationToken;
-        ZyggyRun first = await CliAsync(["m365", "log"], Fixture(), ct);
-        ZyggyRun second = await CliAsync(["m365", "log"], Fixture().Replace(Bounced, Unanswered, StringComparison.Ordinal), ct);
+        ZyggyRun first = await CliAsync(["m365", "log"], Fixture().Replace(FixtureCarol, "\"name\":\"Carol Example\",\"address\":\"carol@example.org\"", StringComparison.Ordinal), ct);
+        ZyggyRun second = await CliAsync(["m365", "log"], Fixture().Replace(Bounced, Unanswered, StringComparison.Ordinal).Replace("\"name\":\"N\",", string.Empty, StringComparison.Ordinal), ct);
         ZyggyRun watch = await CliAsync(["followup", "reply", "F2", "--days", "5"], null, ct);
         DateTimeOffset sent1 = StoredSent(0);
         DateTimeOffset sent2 = StoredSent(1);
@@ -110,6 +113,7 @@ public sealed class FollowUpEndToEndTests : IAsyncLifetime
             States = new[] { Stored(0, "state"), Stored(1, "state") },
             Before = Section(BriefDate(previousBrief)),
             After = Section(BriefDate(nextBrief)),
+            AddressInBrief = Section(BriefDate(nextBrief))?.Contains('@', StringComparison.Ordinal),
         }.Should().BeEquivalentTo(new
         {
             Runs = AllZero,
@@ -122,8 +126,9 @@ public sealed class FollowUpEndToEndTests : IAsyncLifetime
             States = EndStates,
             Before = (string?)null,
             After = "## Reminders and follow-ups\n"
-                + $"- F1 not delivered: carol@example.org \"{Bounced}\", sent {Long(sent1)}\n"
-                + $"- F2 no reply in 5 days: carol@example.org \"{Unanswered}\", sent {Long(sent2)}\n",
+                + $"- F1 not delivered: Carol Example \"{Bounced}\", sent {Long(sent1)}\n"
+                + $"- F2 no reply in 5 days: \"{Unanswered}\", sent {Long(sent2)}\n",
+            AddressInBrief = false,
         }, string.Join('\n', [watch.Stderr, beforeConsole, afterConsole, .. _harness.LogLines]));
     }
 

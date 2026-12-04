@@ -84,6 +84,7 @@ public sealed class FollowUpBounceCaptureTests : IDisposable
                       "cc": [
                         "dave@example.org"
                       ],
+                      "recipient_name": "N",
                       "subject": "Zyggy D7 test",
                       "sent": "2026-11-29T10:00:00Z",
                       "state": "locating"
@@ -195,6 +196,95 @@ public sealed class FollowUpBounceCaptureTests : IDisposable
         var item = store.RootElement.GetProperty("items")[0];
         new { Session = item.GetProperty("session").GetString(), Subject = item.GetProperty("subject").GetString(), To = item.GetProperty("to")[0].GetString() }
             .Should().BeEquivalentTo(new { Session = string.Empty, Subject = string.Empty, To = "carol @example.org" });
+    }
+
+    // AC-9 (owner decision, slice 12): the first recipient's display name is kept for the brief, trimmed, control characters flattened,
+    // cut to 120 code points; the first recipient is the first to entry with an address, else the first cc entry.
+    [Fact]
+    public async Task Log_FirstRecipientNamed_NameTrimmedAndFlattened()
+    {
+        // Arrange
+        var hook = JsonNode.Parse(Hook("post-send-ok"))!;
+        hook["tool_input"]!["body"]!["Message"]!["toRecipients"]![0]!["emailAddress"]!["name"] = "  Carol\u0001Example ";
+
+        // Act
+        await LogAsync(hook.ToJsonString());
+
+        // Assert
+        using var store = JsonDocument.Parse(File.ReadAllText(FollowUpsFile));
+        store.RootElement.GetProperty("items")[0].GetProperty("recipient_name").GetString().Should().Be("Carol Example");
+    }
+
+    // AC-9 (owner decision, slice 12): a to entry without an address does not count; the first cc entry is the first recipient.
+    [Fact]
+    public async Task Log_NoToAddress_FirstCcNameKept()
+    {
+        // Arrange
+        var hook = JsonNode.Parse(Hook("post-send-ok"))!;
+        var message = hook["tool_input"]!["body"]!["Message"]!.AsObject();
+        message["toRecipients"] = new JsonArray(new JsonObject { ["emailAddress"] = new JsonObject { ["name"] = "Nobody" } });
+        message["ccRecipients"]![0]!["emailAddress"]!["name"] = "Dave Example";
+
+        // Act
+        await LogAsync(hook.ToJsonString());
+
+        // Assert
+        using var store = JsonDocument.Parse(File.ReadAllText(FollowUpsFile));
+        store.RootElement.GetProperty("items")[0].GetProperty("recipient_name").GetString().Should().Be("Dave Example");
+    }
+
+    // AC-16, AC-9 (owner decision, slice 12): a send that names no recipient address still starts its follow-up, with no name.
+    [Fact]
+    public async Task Log_NoRecipientAddress_FollowUpWithoutName()
+    {
+        // Arrange
+        var hook = JsonNode.Parse(Hook("post-send-ok"))!;
+        var message = hook["tool_input"]!["body"]!["Message"]!.AsObject();
+        message.Remove("toRecipients");
+        message.Remove("ccRecipients");
+
+        // Act
+        await LogAsync(hook.ToJsonString());
+
+        // Assert
+        using var store = JsonDocument.Parse(File.ReadAllText(FollowUpsFile));
+        var item = store.RootElement.GetProperty("items")[0];
+        new { Id = item.GetProperty("id").GetString(), Named = item.TryGetProperty("recipient_name", out _) }.Should().BeEquivalentTo(new { Id = "F1", Named = false });
+    }
+
+    // AC-9 (owner decision, slice 12): a name over 120 code points is cut.
+    [Fact]
+    public async Task Log_NameOver120_Cut()
+    {
+        // Arrange
+        var hook = JsonNode.Parse(Hook("post-send-ok"))!;
+        hook["tool_input"]!["body"]!["Message"]!["toRecipients"]![0]!["emailAddress"]!["name"] = new string('n', 130);
+
+        // Act
+        await LogAsync(hook.ToJsonString());
+
+        // Assert
+        using var store = JsonDocument.Parse(File.ReadAllText(FollowUpsFile));
+        store.RootElement.GetProperty("items")[0].GetProperty("recipient_name").GetString().Should().Be(new string('n', 120));
+    }
+
+    // AC-9 (owner decision, slice 12): a first recipient without a name, or with a blank one, keeps no name (another recipient's name
+    // is never taken for it).
+    [Theory]
+    [InlineData(null)]
+    [InlineData("   ")]
+    public async Task Log_FirstRecipientUnnamed_NoName(string? name)
+    {
+        // Arrange
+        var hook = JsonNode.Parse(Hook("post-send-ok"))!;
+        hook["tool_input"]!["body"]!["Message"]!["toRecipients"]![0]!["emailAddress"]!["name"] = name;
+
+        // Act
+        await LogAsync(hook.ToJsonString());
+
+        // Assert
+        using var store = JsonDocument.Parse(File.ReadAllText(FollowUpsFile));
+        store.RootElement.GetProperty("items")[0].TryGetProperty("recipient_name", out _).Should().BeFalse();
     }
 
     // AC-16: while another writer holds the store's lock past the wait, the row and exit 0 stay, with one stderr line.

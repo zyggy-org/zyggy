@@ -113,6 +113,7 @@ internal static class FollowUpStore
         }
 
         writer.WriteEndArray();
+        Optional(writer, "recipient_name", item.RecipientName);
         writer.WriteString("subject", item.Subject);
         writer.WriteString("sent", ReminderWire.Instant(item.Sent));
         writer.WriteString("state", FollowUpWire.ToWire(item.State));
@@ -174,6 +175,7 @@ internal static class FollowUpStore
 
         return new FollowUp(number, session, to, cc, subject, sent, state)
         {
+            RecipientName = Text("recipient_name"),
             ConversationId = Text("conversation_id"),
             InternetMessageId = Text("internet_message_id"),
             ReplyDays = replyDays,

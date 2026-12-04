@@ -1581,6 +1581,32 @@ public sealed partial class SourceHygieneTests
         missing.Should().BeEmpty();
     }
 
+    // AC-27 (spec 46, slice 12, follow-up rows): the Cli README documents the `followup` verbs with their exits, the four `followups.*`
+    // node.json keys, the bounce watch `m365 log` adds, and one troubleshooting row per follow-up failure mode of the spec (check failing,
+    // unmatched, notice refused, not recorded by `m365 log`, the check off).
+    [Fact]
+    public void Readmes_FollowUpVerbsAndKeysDocumented()
+    {
+        // Arrange
+        var cli = File.ReadAllText(Path.Combine(RepoRoot(), "src/Zyggy.Cli/README.md"));
+        string[] needles =
+        [
+            "| `followup list [--all] [--json]`", "| `followup reply <F-id\\|last> --days <n>`", "| `followup cancel <F-id>`",
+            "`F<n> reply watch until <weekday> <d> <Mon> <yyyy>`", "CLAUDE_SESSION_ID", "the newest follow-up sent in the last 30 minutes",
+            "`followup: --days must be 1 to <max> (followups.maxReplyDays)`", "`F<n> is <state> and takes no reply watch`",
+            "| `followups.enabled`", "| `followups.locateWindowMinutes`", "| `followups.bounceWindowHours`", "| `followups.maxReplyDays`",
+            "`recipient_name`", "never an address",
+            "## Troubleshooting — Mail follow-ups", "| Follow-up check failing", "| Mail follow-up unmatched", "| Follow-up notice not sent",
+            "| Follow-up not recorded", "| Follow-up check off",
+        ];
+
+        // Act
+        var missing = needles.Where(n => !cli.Contains(n, StringComparison.Ordinal)).ToList();
+
+        // Assert
+        missing.Should().BeEmpty();
+    }
+
     // AC-17 (spec 55, slice 6): the Node and Core READMEs document the changed `discovery.exclude` rule (an excluded folder is not published)
     // and the five keys a running node applies; the Cli README's "Supervisor does not start" row needs no restart any more.
     [Fact]

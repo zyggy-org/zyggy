@@ -5,7 +5,7 @@ namespace Zyggy.Core.Tests.Brief;
 
 /// <summary>
 /// Spec 46 AC-9 (follow-up part, slice 11): the "Reminders and follow-ups" section also lists the follow-ups told since the previous
-/// brief — not delivered, no reply, cannot be followed — each with its id, first recipient, subject and local send time, after the
+/// brief — not delivered, no reply, cannot be followed — each with its id, first recipient's display name (never an address; none when only an address is known), subject and local send time, after the
 /// reminders; the section shows for follow-ups alone; the page cap never drops them; at most 10 lines over both kinds, then a count line.
 /// </summary>
 public sealed class BriefRendererFollowUpTests
@@ -14,9 +14,9 @@ public sealed class BriefRendererFollowUpTests
 
     private static readonly FollowUpLine[] Told =
     [
-        new("F3", FollowUpState.Bounced, null, "carol@example.org", "Invoice 2026-41", new(2026, 10, 5, 10, 2, 0)),
-        new("F7", FollowUpState.NoReply, 5, "bob@example.org", "Renewal of the acme contract", new(2026, 9, 30, 16, 40, 0)),
-        new("F9", FollowUpState.Unmatched, null, "dana@example.org", "Q3 report comments", new(2026, 10, 5, 17, 15, 0)),
+        new("F3", FollowUpState.Bounced, null, "Carol Example", "Invoice 2026-41", new(2026, 10, 5, 10, 2, 0)),
+        new("F7", FollowUpState.NoReply, 5, null, "Renewal of the acme contract", new(2026, 9, 30, 16, 40, 0)),
+        new("F9", FollowUpState.Unmatched, null, "Dana Example", "Q3 report comments", new(2026, 10, 5, 17, 15, 0)),
     ];
 
     private static (string Markdown, bool Exceeded) Render(BriefDocument d) => BriefRenderer.RenderMarkdown(d, 40, 3500);
@@ -33,7 +33,7 @@ public sealed class BriefRendererFollowUpTests
     ];
 
     private static FollowUpLine[] Bounces(int count) =>
-        [.. Enumerable.Range(1, count).Select(n => new FollowUpLine($"F{n}", FollowUpState.Bounced, null, "carol@example.org", $"mail {n}", new(2026, 10, 5, 10, 0, 0)))];
+        [.. Enumerable.Range(1, count).Select(n => new FollowUpLine($"F{n}", FollowUpState.Bounced, null, "Carol Example", $"mail {n}", new(2026, 10, 5, 10, 0, 0)))];
 
     // AC-9: due reminders first, then the told follow-ups, one line each by kind, before "Mail".
     [Fact]
@@ -60,14 +60,14 @@ public sealed class BriefRendererFollowUpTests
         var (markdown, _) = Render(document);
 
         // Assert
-        markdown.Should().Contain("\n\n## Reminders and follow-ups\n- F3 not delivered: carol@example.org \"Invoice 2026-41\", sent Mon 5 Oct 2026 10:02\n\n## Mail\n");
+        markdown.Should().Contain("\n\n## Reminders and follow-ups\n- F3 not delivered: Carol Example \"Invoice 2026-41\", sent Mon 5 Oct 2026 10:02\n\n## Mail\n");
     }
 
     // AC-9: at most 10 lines over reminders and follow-ups together, then the count line.
     [Theory]
-    [InlineData(6, "- F6 not delivered: carol@example.org \"mail 6\", sent Mon 5 Oct 2026 10:00\n\n## Mail\n")]
-    [InlineData(7, "- F6 not delivered: carol@example.org \"mail 6\", sent Mon 5 Oct 2026 10:00\n… and 1 more — say \"list reminders\"\n\n## Mail\n")]
-    [InlineData(9, "- F6 not delivered: carol@example.org \"mail 6\", sent Mon 5 Oct 2026 10:00\n… and 3 more — say \"list reminders\"\n\n## Mail\n")]
+    [InlineData(6, "- F6 not delivered: Carol Example \"mail 6\", sent Mon 5 Oct 2026 10:00\n\n## Mail\n")]
+    [InlineData(7, "- F6 not delivered: Carol Example \"mail 6\", sent Mon 5 Oct 2026 10:00\n… and 1 more — say \"list reminders\"\n\n## Mail\n")]
+    [InlineData(9, "- F6 not delivered: Carol Example \"mail 6\", sent Mon 5 Oct 2026 10:00\n… and 3 more — say \"list reminders\"\n\n## Mail\n")]
     public void Render_FourRemindersAndManyFollowUps_TenLinesThenCountLine(int followUps, string sectionEnd)
     {
         // Arrange
@@ -92,6 +92,6 @@ public sealed class BriefRendererFollowUpTests
 
         // Assert
         BriefPayload.Page(markdown).Should().Contain(
-            "## Reminders and follow-ups\n- F3 not delivered: carol@example.org \"Invoice 2026-41\", sent Mon 5 Oct 2026 10:02\n- F7 no reply in 5 days: bob@example.org \"Renewal of the acme contract\", sent Wed 30 Sep 2026 16:40\n- F9 cannot be followed (not found in Sent Items): dana@example.org \"Q3 report comments\", sent Mon 5 Oct 2026 17:15\n");
+            "## Reminders and follow-ups\n- F3 not delivered: Carol Example \"Invoice 2026-41\", sent Mon 5 Oct 2026 10:02\n- F7 no reply in 5 days: \"Renewal of the acme contract\", sent Wed 30 Sep 2026 16:40\n- F9 cannot be followed (not found in Sent Items): Dana Example \"Q3 report comments\", sent Mon 5 Oct 2026 17:15\n");
     }
 }

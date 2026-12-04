@@ -19,9 +19,10 @@ internal sealed record DecidedLine(string Time, string Kind, string Machine, str
 
 /// <summary>
 /// One follow-up told to the owner (spec 46 AC-9): its id, its end state (<c>bounced</c>, <c>no_reply</c> or <c>unmatched</c>), the
-/// reply watch's days, the first recipient, the subject and the local send time — the owner's own sent mail, as he approved it.
+/// reply watch's days, the first recipient's display name (never an address; <see langword="null"/> when none is known), the subject and
+/// the local send time — the owner's own sent mail, as he approved it.
 /// </summary>
-internal sealed record FollowUpLine(string Id, FollowUpState State, int? ReplyDays, string Recipient, string Subject, DateTime SentLocal);
+internal sealed record FollowUpLine(string Id, FollowUpState State, int? ReplyDays, string? Recipient, string Subject, DateTime SentLocal);
 
 /// <summary>The brief's counts, printed in the header and kept in the sidecar.</summary>
 internal sealed record BriefCounts(int Urgent, int Important, int Other, int Files, int FilesOther)

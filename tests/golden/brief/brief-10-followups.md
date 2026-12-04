@@ -5,9 +5,9 @@ Zyggy — morning brief 2026-10-06 (11 new mails since 2026-10-05T04:30:00Z: 1 u
 - R5 overdue, due Mon 5 Oct 2026 16:30 (time): send the signed lease back
 - R2 today, due Tue 6 Oct 2026 (day): renew the acme domain
 - R4 today, due Tue 6 Oct 2026 14:00 (time): call the bank
-- F3 not delivered: carol@example.org "Invoice 2026-41", sent Mon 5 Oct 2026 10:02
-- F7 no reply in 5 days: bob@example.org "Renewal of the acme contract", sent Wed 30 Sep 2026 16:40
-- F9 cannot be followed (not found in Sent Items): dana@example.org "Q3 report comments", sent Mon 5 Oct 2026 17:15
+- F3 not delivered: Carol Example "Invoice 2026-41", sent Mon 5 Oct 2026 10:02
+- F7 no reply in 5 days: "Renewal of the acme contract", sent Wed 30 Sep 2026 16:40
+- F9 cannot be followed (not found in Sent Items): Dana Example "Q3 report comments", sent Mon 5 Oct 2026 17:15
 
 ## Mail
 - ! 07:12 Carol Example — Invoice 2026-41 — Invoice 2026-41 for the September work; amount due 1250.00 EUR by 2026-10-10 → you

@@ -18,6 +18,8 @@ internal static partial class FollowUpCapture
 
     private const int SubjectCodePoints = 255;
 
+    private const int NameCodePoints = 120;
+
     /// <summary>Adds the follow-up; the problem when it could not be recorded, else <see langword="null"/> (also when none is due).</summary>
     public static async Task<string?> AddAsync(
         JsonElement hook, string row, DateTimeOffset now, IReadOnlyDictionary<string, string?> environment, TimeSpan lockWait, CancellationToken cancellationToken)
@@ -80,10 +82,27 @@ internal static partial class FollowUpCapture
             session,
             Addresses(message?.CiGet("torecipients")),
             Addresses(message?.CiGet("ccrecipients")),
-            string.Concat(flat.EnumerateRunes().Take(SubjectCodePoints).Select(r => r.ToString())),
+            Cut(flat, SubjectCodePoints),
             now,
-            FollowUpState.Locating);
+            FollowUpState.Locating)
+        {
+            RecipientName = FirstName(message?.CiGet("torecipients"), message?.CiGet("ccrecipients")),
+        };
     }
+
+    private static string Cut(string text, int codePoints) => string.Concat(text.EnumerateRunes().Take(codePoints).Select(r => r.ToString()));
+
+    // The display name of the first recipient (the first to entry with an address, else the first such cc entry), trimmed, control
+    // characters flattened, ≤ 120 code points; null when that recipient has no name. Another recipient's name is never taken for it.
+    private static string? FirstName(JsonElement? to, JsonElement? cc)
+    {
+        var first = Entries(to).Concat(Entries(cc)).FirstOrDefault(e => e?.Get("address") is { ValueKind: JsonValueKind.String });
+        var name = first?.Get("name") is { ValueKind: JsonValueKind.String } text ? Controls().Replace(text.GetString()!, " ").Trim() : string.Empty;
+        return name.Length == 0 ? null : Cut(name, NameCodePoints);
+    }
+
+    private static IEnumerable<JsonView?> Entries(JsonElement? recipients) =>
+        recipients is { ValueKind: JsonValueKind.Array } list ? list.EnumerateArray().Select(r => JsonView.Of(JsonView.Of(r)?.Get("emailAddress"))) : [];
 
     private static List<string> Addresses(JsonElement? recipients) =>
         recipients is { ValueKind: JsonValueKind.Array } list
