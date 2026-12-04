@@ -34,6 +34,37 @@ public sealed class RemindVerbRepairTests : IDisposable
         (exit, console.Stderr, _harness.StoreExists).Should().Be((3, $"remind: nothing to repair: {_harness.StoreFile} is missing\n", false));
     }
 
+    // AC-7: a readable store has nothing to repair and is left as it is.
+    [Fact]
+    public async Task Repair_ReadableStore_ExitThreeUntouched()
+    {
+        // Arrange
+        const string readable = """{"schema":1,"next":1,"items":[]}""";
+        _harness.WriteStore(readable);
+
+        // Act
+        var (exit, console) = await _harness.RunAsync("repair");
+
+        // Assert
+        (exit, console.Stderr, _harness.StoreText()).Should().Be((3, $"remind: nothing to repair: {_harness.StoreFile} is readable\n", readable));
+    }
+
+    // AC-7: a repair that cannot get the writers' lock changes nothing.
+    [Fact]
+    public async Task Repair_LockHeldThroughTheWait_ExitThreeBusyUntouched()
+    {
+        // Arrange
+        _harness.WriteStore("{ not json");
+        _harness.LockWait = TimeSpan.FromMilliseconds(100);
+        using var other = _harness.HoldLock();
+
+        // Act
+        var (exit, console) = await _harness.RunAsync("repair");
+
+        // Assert
+        (exit, console.Stderr, _harness.StoreText()).Should().Be((3, $"remind: store busy: {_harness.LockFile}\n", "{ not json"));
+    }
+
     // AC-7: repair needs no time zone (the store, not a due time, is broken).
     [Fact]
     public async Task Repair_NoTimeZone_StillRepairs()

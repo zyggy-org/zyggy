@@ -143,6 +143,20 @@ public sealed class RemindVerbRefusalTests : IDisposable
         (exit, console.Stderr, _harness.StoreExists).Should().Be((3, "remind: configuration error: ZYGGY_TIMEZONE is not set\n", false));
     }
 
+    // Configuration: an empty ZYGGY_TIMEZONE counts as not set, never as a zone id to look up
+    [Fact]
+    public async Task Add_TimeZoneEmpty_ExitsThreeNotSet()
+    {
+        // Arrange
+        _harness.Environment["ZYGGY_TIMEZONE"] = string.Empty;
+
+        // Act
+        var (exit, console) = await _harness.RunAsync("add", "--due", "2026-12-14", "--text", "pay");
+
+        // Assert
+        (exit, console.Stderr, _harness.StoreExists).Should().Be((3, "remind: configuration error: ZYGGY_TIMEZONE is not set\n", false));
+    }
+
     // Configuration
     [Fact]
     public async Task List_UnknownTimeZone_ExitsThree()
@@ -204,18 +218,15 @@ public sealed class RemindVerbRefusalTests : IDisposable
         // Arrange
         _harness.LockWait = TimeSpan.FromSeconds(20);
         var other = _harness.HoldLock();
-        var release = Task.Run(async () =>
-        {
-            await Task.Delay(TimeSpan.FromMilliseconds(200), TestContext.Current.CancellationToken);
-            await other.DisposeAsync();
-        }, TestContext.Current.CancellationToken);
 
-        // Act
-        var (exit, _) = await _harness.RunAsync("add", "--due", "2026-12-14", "--text", "pay");
-        await release;
+        // Act: the verb reaches the lock synchronously, finds it held and waits; only then is the lock released.
+        var run = _harness.RunAsync("add", "--due", "2026-12-14", "--text", "pay");
+        var waitingWhileHeld = !run.IsCompleted && !_harness.StoreExists;
+        await other.DisposeAsync();
+        var (exit, _) = await run;
 
         // Assert
-        (exit, _harness.Items().Count).Should().Be((0, 1));
+        (waitingWhileHeld, exit, _harness.Items().Count).Should().Be((true, 0, 1));
     }
 
     // AC-7 (the verb's half; slice 2 proves it through the binary): an unreadable store is never overwritten

@@ -14,9 +14,7 @@ namespace Zyggy.Core.Reminders;
 /// (Q12 b). Exit 0 · 3 configuration, store unreadable or busy · 4 usage · 5 an unattended run (<c>ZYGGY_HOOKS=off</c>), which may only
 /// list · 6 unknown id, no follow-up for <c>last</c>, or a state that takes no watch (named). Builds no host.
 /// </summary>
-/// <param name="environment">The process environment.</param>
-/// <param name="clock">The clock.</param>
-public sealed class FollowUpVerb(IReadOnlyDictionary<string, string?> environment, TimeProvider clock)
+public sealed class FollowUpVerb
 {
     private const int Configuration = 3;
 
@@ -37,6 +35,22 @@ public sealed class FollowUpVerb(IReadOnlyDictionary<string, string?> environmen
     private readonly Func<string, TimeZoneInfo> _findTimeZone = TimeZoneInfo.FindSystemTimeZoneById;
 
     private readonly TimeSpan _lockWait = TimeSpan.FromSeconds(10);
+
+    private readonly IReadOnlyDictionary<string, string?> _environment;
+
+    private readonly TimeProvider _clock;
+
+    /// <summary>Creates the verb.</summary>
+    /// <param name="environment">The process environment.</param>
+    /// <param name="clock">The clock.</param>
+    /// <exception cref="ArgumentNullException">Thrown when an argument is null.</exception>
+    public FollowUpVerb(IReadOnlyDictionary<string, string?> environment, TimeProvider clock)
+    {
+        ArgumentNullException.ThrowIfNull(environment);
+        ArgumentNullException.ThrowIfNull(clock);
+        _environment = environment;
+        _clock = clock;
+    }
 
     // Tests: IANA ids need ICU off Linux, and the build is invariant-globalization; a short lock wait.
     internal FollowUpVerb(IReadOnlyDictionary<string, string?> environment, TimeProvider clock, Func<string, TimeZoneInfo> findTimeZone, TimeSpan? lockWait = null)
@@ -60,7 +74,7 @@ public sealed class FollowUpVerb(IReadOnlyDictionary<string, string?> environmen
         var verb = args.Count > 0 ? args[0] : string.Empty;
 
         // Spec 46 Unattended and job runs: only the owner's own words set a reply watch or cancel; a run without him may list (AC-5's line).
-        if (verb != "list" && environment.TryGetValue("ZYGGY_HOOKS", out var hooks) && hooks == "off")
+        if (verb != "list" && _environment.TryGetValue("ZYGGY_HOOKS", out var hooks) && hooks == "off")
         {
             await io.Error.WriteAsync("remind: refused in an unattended run\n").ConfigureAwait(false);
             return Refused;
@@ -82,8 +96,8 @@ public sealed class FollowUpVerb(IReadOnlyDictionary<string, string?> environmen
             return await FailAsync(io, Configuration, "configuration error: ZYGGY_TIMEZONE is not set or not a known time zone").ConfigureAwait(false);
         }
 
-        var paths = new ReminderPaths(environment);
-        var now = clock.GetUtcNow();
+        var paths = new ReminderPaths(_environment);
+        var now = _clock.GetUtcNow();
         if (verb == "list")
         {
             return await ListAsync(io, paths, request, zone, now).ConfigureAwait(false);
@@ -154,7 +168,7 @@ public sealed class FollowUpVerb(IReadOnlyDictionary<string, string?> environmen
             return index < 0 ? (-1, $"unknown follow-up F{number.ToString(CultureInfo.InvariantCulture)}") : (index, null);
         }
 
-        var session = environment.TryGetValue("CLAUDE_SESSION_ID", out var value) && !string.IsNullOrEmpty(value) ? value : null;
+        var session = _environment.TryGetValue("CLAUDE_SESSION_ID", out var value) && !string.IsNullOrEmpty(value) ? value : null;
         var candidates = session is not null
             ? items.Where(i => i.Session == session)
             : items.Where(i => i.Sent >= now - LastWindow);
@@ -226,13 +240,13 @@ public sealed class FollowUpVerb(IReadOnlyDictionary<string, string?> environmen
     // Central's node.json followups.maxReplyDays; its default when the file is absent, refused, or not Central's.
     private int MaxReplyDays()
     {
-        var read = NodeConfigurationReader.Read(NodeConfigurationReader.ResolvePath(null, environment));
+        var read = NodeConfigurationReader.Read(NodeConfigurationReader.ResolvePath(null, _environment));
         return read.IsOk ? read.Configuration!.FollowUps.MaxReplyDays : new FollowUpSettings().MaxReplyDays;
     }
 
     private TimeZoneInfo? Zone()
     {
-        var id = environment.TryGetValue("ZYGGY_TIMEZONE", out var value) && !string.IsNullOrEmpty(value) ? value : null;
+        var id = _environment.TryGetValue("ZYGGY_TIMEZONE", out var value) && !string.IsNullOrEmpty(value) ? value : null;
         if (id is null)
         {
             return null;

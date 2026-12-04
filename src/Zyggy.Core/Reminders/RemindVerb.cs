@@ -9,9 +9,7 @@ namespace Zyggy.Core.Reminders;
 /// unreadable or busy · 4 usage · 5 refused (an unattended run, <c>ZYGGY_HOOKS=off</c>, may only list; a secret pattern) · 6 unknown
 /// id or a closed reminder. Writers hold the store's lock for one read-modify-write. Builds no host.
 /// </summary>
-/// <param name="environment">The process environment.</param>
-/// <param name="clock">The clock.</param>
-public sealed class RemindVerb(IReadOnlyDictionary<string, string?> environment, TimeProvider clock)
+public sealed class RemindVerb
 {
     /// <summary>The exit code of a configuration error or an unreadable or busy store.</summary>
     public const int Configuration = 3;
@@ -32,6 +30,22 @@ public sealed class RemindVerb(IReadOnlyDictionary<string, string?> environment,
     private readonly Func<string, TimeZoneInfo> _findTimeZone = TimeZoneInfo.FindSystemTimeZoneById;
 
     private readonly TimeSpan _lockWait = TimeSpan.FromSeconds(10);
+
+    private readonly IReadOnlyDictionary<string, string?> _environment;
+
+    private readonly TimeProvider _clock;
+
+    /// <summary>Creates the verb.</summary>
+    /// <param name="environment">The process environment.</param>
+    /// <param name="clock">The clock.</param>
+    /// <exception cref="ArgumentNullException">Thrown when an argument is null.</exception>
+    public RemindVerb(IReadOnlyDictionary<string, string?> environment, TimeProvider clock)
+    {
+        ArgumentNullException.ThrowIfNull(environment);
+        ArgumentNullException.ThrowIfNull(clock);
+        _environment = environment;
+        _clock = clock;
+    }
 
     // Tests: IANA ids need ICU off Linux, and the build is invariant-globalization; a short lock wait.
     internal RemindVerb(IReadOnlyDictionary<string, string?> environment, TimeProvider clock, Func<string, TimeZoneInfo> findTimeZone, TimeSpan? lockWait = null)
@@ -55,7 +69,7 @@ public sealed class RemindVerb(IReadOnlyDictionary<string, string?> environment,
         var verb = args.Count > 0 ? args[0] : string.Empty;
 
         // Spec 46 Unattended and job runs: only the owner's own words change reminders; a run without him may list, nothing else.
-        if (verb != "list" && environment.TryGetValue("ZYGGY_HOOKS", out var hooks) && hooks == "off")
+        if (verb != "list" && _environment.TryGetValue("ZYGGY_HOOKS", out var hooks) && hooks == "off")
         {
             return await FailAsync(io, Refused, "refused in an unattended run").ConfigureAwait(false);
         }
@@ -85,7 +99,7 @@ public sealed class RemindVerb(IReadOnlyDictionary<string, string?> environment,
 
         if (options.Text is not null || options.Ref is not null)
         {
-            var location = SecretPatternsLocation.Resolve(environment);
+            var location = SecretPatternsLocation.Resolve(_environment);
             var load = location is null
                 ? new SecretPatternsLoad(null, "ZYGGY_SECRET_PATTERNS is not set (and no ZYGGY_INSTANCE_DIR or CLAUDE_PROJECT_DIR to derive it from)")
                 : SecretPatterns.Load(location);
@@ -100,7 +114,7 @@ public sealed class RemindVerb(IReadOnlyDictionary<string, string?> environment,
             }
         }
 
-        var now = clock.GetUtcNow();
+        var now = _clock.GetUtcNow();
         ResolvedDue? due = null;
         if (options.Due is not null)
         {
@@ -113,7 +127,7 @@ public sealed class RemindVerb(IReadOnlyDictionary<string, string?> environment,
             due = resolved;
         }
 
-        var paths = new ReminderPaths(environment);
+        var paths = new ReminderPaths(_environment);
         if (verb == "list")
         {
             return await ListAsync(io, paths, options, now).ConfigureAwait(false);
@@ -204,7 +218,7 @@ public sealed class RemindVerb(IReadOnlyDictionary<string, string?> environment,
             return await FailAsync(io, Usage, $"unexpected argument '{ShellText.Prefix(args[1], 40)}' (usage: zyggy remind repair)").ConfigureAwait(false);
         }
 
-        var paths = new ReminderPaths(environment);
+        var paths = new ReminderPaths(_environment);
         using var held = await ReminderLock.AcquireAsync(paths, _lockWait, cancellationToken).ConfigureAwait(false);
         if (held is null)
         {
@@ -221,7 +235,7 @@ public sealed class RemindVerb(IReadOnlyDictionary<string, string?> environment,
             return await FailAsync(io, Configuration, $"nothing to repair: {paths.RemindersFile} is readable").ConfigureAwait(false);
         }
 
-        var aside = paths.RemindersFile + ".corrupt-" + clock.GetUtcNow().UtcDateTime.ToString("yyyyMMdd'T'HHmmss'Z'", System.Globalization.CultureInfo.InvariantCulture);
+        var aside = paths.RemindersFile + ".corrupt-" + _clock.GetUtcNow().UtcDateTime.ToString("yyyyMMdd'T'HHmmss'Z'", System.Globalization.CultureInfo.InvariantCulture);
         File.Move(paths.RemindersFile, aside);
         ReminderStore.Save(paths, ReminderDocument.Empty);
         await io.Out.WriteAsync($"{paths.RemindersFile} set aside as {aside}; an empty store started\n").ConfigureAwait(false);
@@ -236,7 +250,7 @@ public sealed class RemindVerb(IReadOnlyDictionary<string, string?> environment,
 
     private (TimeZoneInfo? Zone, string? Id, string? Error) Zone()
     {
-        var id = environment.TryGetValue("ZYGGY_TIMEZONE", out var value) && !string.IsNullOrEmpty(value) ? value : null;
+        var id = _environment.TryGetValue("ZYGGY_TIMEZONE", out var value) && !string.IsNullOrEmpty(value) ? value : null;
         if (id is null)
         {
             return (null, null, "configuration error: ZYGGY_TIMEZONE is not set");

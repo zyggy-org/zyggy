@@ -7,6 +7,7 @@
 - 2026-11-28: **Approved.** Approved by the owner on 2026-11-28 with the recommended answers. Q1–Q12 are decided as recommended; each decision is written under its question (Open questions, now all decided).
 - Q1: closed 2026-11-28 — Central's disk is not backed up; the owner accepted that (owner decision 6, recorded 2026-12-04).
 - 2026-12-04: owner decisions on the open points of slices 8–11 (recorded under Decisions, "Owner decisions after slice 11"); slice 12 built in this repository (brief recipient rule, Cli README follow-up rows); the `reminders` skill send line (AC-23) and the instance runbook rows (AC-27, instance part) are built by separate jobs in `zyggy-core` and the instance repository.
+- 2026-12-04: final-review fixes (owner decision 7): the Configuration table and the same-minute rule of Notification reworded to match the build; missing mutation evidence for slices 2 and 3 added; slice 10's two uncovered Graph reader mutants covered.
 
 ## Goal
 
@@ -217,7 +218,7 @@ flowchart LR
 ### Delivery to the owner
 
 - **Morning brief.** `zyggy m365 brief` writes a new section **"Reminders and follow-ups"** after the header, before "Mail", from the store, by the binary alone: open reminders due today or overdue (oldest first), then follow-ups told since the previous brief (`bounced`, `no_reply`, `unmatched`), each with its id, subject and the first recipient's display name — never an e-mail address (the brief's rule: names, no addresses); when only an address is known, the id and subject without a recipient (owner decision 4). The section is never passed to the mail run's or the ideas run's model; it is data in the fenced brief `zyggy brief show` prints. It is never dropped by the page cap; past 10 lines it shows "… and <n> more — say "list reminders"". Weekend briefs carry it too. Nothing due and nothing told → no section.
-- **Notification.** Central's node service sends one notice through `INotifier` per state change that is told: a reminder becoming due, a follow-up becoming `bounced`, `no_reply` or `unmatched`. Notices due at the same minute go in one notice. The text is fixed and carries ids, kinds and local times only, never a reminder text, a subject or an address (Q3, recommended option): subject `Zyggy: 2 items for you`; lines such as `Reminder R3 is due (Mon 14 Dec 14:00).`, `Mail follow-up F7: not delivered (sent Mon 14 Dec 10:02).`, `Mail follow-up F8: no reply in 5 days (sent Wed 9 Dec 16:40).`, `Mail follow-up F9: cannot be followed (not found in Sent Items).`, and a last line `Ask Zyggy "list reminders" or "list follow-ups".` If the owner chooses option (b) of Q3, the texts and AC-14 change with the approved wording. A failed notice is retried a minute later, logged once per failure streak; the state does not advance until the channel accepted it. No M365 instance on Central → no notice, the brief still shows it, and the node logs once that notices are off.
+- **Notification.** Central's node service sends one notice through `INotifier` per state change that is told: a reminder becoming due, a follow-up becoming `bounced`, `no_reply` or `unmatched`. Reminders due in the same minute share one notice; a follow-up notice (`bounced`, `no_reply`, `unmatched`) is always a mail of its own. The text is fixed and carries ids, kinds and local times only, never a reminder text, a subject or an address (Q3, recommended option): subject `Zyggy: 2 items for you`; lines such as `Reminder R3 is due (Mon 14 Dec 14:00).`, `Mail follow-up F7: not delivered (sent Mon 14 Dec 10:02).`, `Mail follow-up F8: no reply in 5 days (sent Wed 9 Dec 16:40).`, `Mail follow-up F9: cannot be followed (not found in Sent Items).`, and a last line `Ask Zyggy "list reminders" or "list follow-ups".` If the owner chooses option (b) of Q3, the texts and AC-14 change with the approved wording. A failed notice is retried a minute later, logged once per failure streak; the state does not advance until the channel accepted it. No M365 instance on Central → no notice, the brief still shows it, and the node logs once that notices are off.
 - No notice on a laptop, no bus envelope, no Telegram message (22/29 can add a second `INotifier` later behind the same seam).
 
 ### Unattended and job runs
@@ -263,7 +264,7 @@ Written whole through a temporary file and a rename. Unreadable or a newer `sche
 | --- | --- | --- | --- |
 | `reminders.enabled` | Central's `node.json` | `false` | `true` turns on the node service (due check and follow-up check); the verbs work either way |
 | `reminders.dayNotifyAt` | Central's `node.json` | `"08:00"` | local time in `ZYGGY_TIMEZONE` |
-| `followups.enabled` | Central's `node.json` | `false` | `true` lets `m365 log` add bounce watches and the node check them |
+| `followups.enabled` | Central's `node.json` | `false` | `true` lets `m365 log` add bounce watches; the node's follow-up check runs only when both `reminders.enabled` and `followups.enabled` are `true` |
 | `followups.locateWindowMinutes` | Central's `node.json` | `10` | 1–60 |
 | `followups.bounceWindowHours` | Central's `node.json` | `48` | 1–168 |
 | `followups.maxReplyDays` | Central's `node.json` | `60` | 1–365; `--days` above it is refused |
@@ -321,6 +322,7 @@ No new package: `System.Text.Json`, `TimeProvider`, `TimeZoneInfo` cover it.
 | 4 | The brief's follow-up line | Subject and the recipient's display name only, never an e-mail address (the brief's rule: names, no addresses). Only an address known → the follow-up id and subject without a recipient. Built in slice 12: `m365 log` keeps the first recipient's display name as `recipient_name` (trimmed, control characters flattened, ≤ 120 code points; another recipient's name is never taken for it); the brief shows it unless it is blank or holds an `@`. Proved by unit tests and by the end-to-end test asserting no `@` in the brief section. |
 | 5 | Slice 11's two mutation survivors (the null-argument guards of the brief's follow-up selection) | Accepted. |
 | 6 | Q1: is Central's disk backed up? | No; the owner accepted that on 2026-11-28 (a lost VM disk loses the reminders and follow-ups). |
+| 7 | Final review (2026-12-04): spec wording that did not match the build | (a) The Configuration table says the follow-up check needs both `reminders.enabled` and `followups.enabled`, as the `reminders.enabled` row and the Node host already do. (b) The same-minute rule: reminders due in the same minute share one notice; a follow-up notice (`bounced`, `no_reply`, `unmatched`) is always a mail of its own. Wording only, the code is unchanged. |
 
 ## Acceptance criteria
 
