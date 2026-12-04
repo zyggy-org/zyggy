@@ -53,10 +53,13 @@ public sealed class JobRunnerInvocationTests : IDisposable
         reply.Status.Should().Be(ReportStatus.Done);
         var spec = ClaudeSpec();
         spec.FileName.Should().Be(ClaudePath);
-        // Spec 15: the job hook's --settings closes the list (its JSON is ClaudeArgumentsHookTests' subject).
-        spec.Arguments.Should().HaveCount(15).And.StartWith(
+        // Spec 15: the job hook's --settings closes the list (its JSON is ClaudeArgumentsHookTests' subject). Spec 62 slice 7: the offered
+        // tools (--tools) and, with no mcp__ rule, no MCP server (--strict-mcp-config --disallowedTools mcp__*).
+        spec.Arguments.Should().HaveCount(20).And.StartWith(
             ["-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "auto", "--permission-prompts", "none",
-            "--no-session-persistence", "--max-turns", "60", "--allowedTools", "Read,Bash(dotnet *)", "--settings"]);
+            "--no-session-persistence", "--max-turns", "60",
+            "--tools", "Read,Bash,SubagentHandback,TodoWrite,TaskCreate,TaskUpdate,TaskGet,TaskList",
+            "--allowedTools", "Read,Bash(dotnet *)", "--strict-mcp-config", "--disallowedTools", "mcp__*", "--settings"]);
         spec.WorkingDirectory.Should().Be(_project.Root);
         spec.StandardInput.Should().Be(new JobPrompt().Render(job, _project.Root, ["Read", "Bash(dotnet *)"]));
         // Spec 61 slice 3: the process limit is only a backstop past the 24-hour run limit; the 10 minutes are counted by the awake clock.
@@ -260,11 +263,78 @@ public sealed class JobRunnerInvocationTests : IDisposable
 
         // Assert
         // --settings is allowed since spec 15 (the job hook); its content is pinned by ClaudeArgumentsHookTests and JobRunnerHookTests.
+        // --tools and --strict-mcp-config are allowed since spec 62 slice 7 (the offered set, AC-12 below).
         ClaudeSpec().Arguments.Should().NotContain(
         [
-            "--dangerously-skip-permissions", "--bare", "--resume", "--continue", "--cwd", "--strict-mcp-config",
-            "--disable-slash-commands", "--tools", "--add-dir", "--json-schema", "--model", "--fallback-model", "--append-system-prompt",
+            "--dangerously-skip-permissions", "--bare", "--resume", "--continue", "--cwd",
+            "--disable-slash-commands", "--add-dir", "--json-schema", "--model", "--fallback-model", "--append-system-prompt",
         ]);
+    }
+
+    private const string SessionTools = "SubagentHandback,TodoWrite,TaskCreate,TaskUpdate,TaskGet,TaskList";
+
+    // Spec 62 AC-12: the offered built-in tools are exactly those the effective rules name, in rule order, plus the session tools;
+    // an mcp__ rule offers no built-in tool but keeps the MCP servers loaded.
+    public static TheoryData<string[], string, bool> RuleSets() => new()
+    {
+        { ["Read", "Bash(dotnet *)"], "Read,Bash," + SessionTools, true },
+        { ["Bash(git *)", "Bash(dotnet *)", "Agent"], "Bash,Agent," + SessionTools, true },
+        { ["PowerShell(dotnet *)"], "PowerShell," + SessionTools, true },
+        { ["Read", "mcp__github"], "Read," + SessionTools, false },
+        { ["mcp__github__get_issue"], SessionTools, false },
+        { ["TodoWrite", "Read"], "TodoWrite,Read,SubagentHandback,TaskCreate,TaskUpdate,TaskGet,TaskList", true },
+        { ["Read(", "Grep(src/**)", "WebFetch(domain:learn.microsoft.com)"], "Grep,WebFetch," + SessionTools, true },
+    };
+
+    [Theory]
+    [MemberData(nameof(RuleSets))]
+    public async Task RunAsync_JobRules_ToolsAreTheRulesBuiltInToolsPlusSessionTools(string[] rules, string tools, bool mcpRule)
+    {
+        // Arrange
+        var job = await JobRunnerHarness.JobAsync(new JobFields(_project.Root, AllowedTools: rules));
+
+        // Act
+        await _h.Build().RunAsync(job, CancellationToken.None);
+
+        // Assert
+        new { Tools = ValueAfter("--tools"), StrictMcp = ClaudeSpec().Arguments.Contains("--strict-mcp-config") }
+            .Should().BeEquivalentTo(new { Tools = tools, StrictMcp = mcpRule });
+    }
+
+    // Spec 62 AC-12: a job naming no rules gets the node default's tools offered, as its rules.
+    [Fact]
+    public async Task RunAsync_AllowedToolsAbsent_ToolsAreThePolicyDefaultPlusSessionTools()
+    {
+        // Arrange
+        var job = await JobRunnerHarness.JobAsync(new JobFields(_project.Root));
+
+        // Act
+        await _h.Build().RunAsync(job, CancellationToken.None);
+
+        // Assert
+        ValueAfter("--tools").Should().Be("Read,Grep,Glob," + SessionTools);
+    }
+
+    // Spec 62 AC-12: a job without rules (neither the job nor the node names any) runs as today: no --tools, MCP servers loaded.
+    [Fact]
+    public async Task RunAsync_NoRulesAnywhere_NoToolsFlagNoStrictMcp()
+    {
+        // Arrange
+        _h.NodePolicy = _h.NodePolicy with { DefaultAllowedTools = [] };
+        var job = await JobRunnerHarness.JobAsync(new JobFields(_project.Root));
+
+        // Act
+        await _h.Build().RunAsync(job, CancellationToken.None);
+
+        // Assert
+        ClaudeSpec().Arguments.Should().NotContain(["--tools", "--strict-mcp-config"]);
+    }
+
+    private string? ValueAfter(string flag)
+    {
+        var arguments = ClaudeSpec().Arguments.ToList();
+        var at = arguments.IndexOf(flag);
+        return at >= 0 ? arguments[at + 1] : null;
     }
 
     // Spec 50 AC-2: a job's model reaches Claude Code as the two list arguments --model <id>, never with --fallback-model.

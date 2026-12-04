@@ -47,6 +47,31 @@ public sealed record RegistryDocument(
     /// </summary>
     public const string ModelCapability = "model";
 
+    /// <summary>
+    /// The capability a node publishes once its version checks and places a file attached to a job (spec 62 §7); a sender sends a job
+    /// with a file only to such a machine, since an older node would run it without the file.
+    /// </summary>
+    public const string AttachCapability = "attach";
+
+    /// <summary>
+    /// The capability a node publishes once its version runs <c>project_add</c> jobs and its <c>projects.cloneFrom</c> is not empty
+    /// (spec 62 §8); a sender sends a <c>project_add</c> only to such a machine, since an older node would run it as a model job. Written
+    /// <c>project-add</c>: a capability is a label (<c>[a-z0-9-]</c>), and a registry file with any other entry is refused by every reader.
+    /// </summary>
+    public const string ProjectAddCapability = "project-add";
+
+    /// <summary>
+    /// The capability Central publishes once its version answers <c>topic: memory</c> questions (deliverable 48); a laptop asks memory
+    /// only of a Central that publishes it, since an older Central would answer such a question as an ordinary one.
+    /// </summary>
+    public const string MemoryCapability = "memory";
+
+    /// <summary>
+    /// The capability a node publishes once its version runs <c>kind: problem</c> jobs under every rule of deliverable 48; Central submits a
+    /// problem job only to such a machine. Not published yet: the node's rules come in later slices.
+    /// </summary>
+    public const string ProblemsCapability = "problems";
+
     private const string TimestampFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'";
 
     /// <summary>
@@ -147,10 +172,17 @@ public sealed record RegistryDocument(
         {
             // Deliverable 18: this version checks mandates at intake; with supervision off it accepts none, so it does not offer them.
             // Spec 59: every node of this version runs fetch and command jobs; spec 50: and a job on the model it names. Ordinal order,
-            // the order the file is written and parsed back in, so an unchanged scan compares equal to the published file.
-            Capabilities = configuration.Supervision.Enabled
-                ? [CommandCapability, FetchCapability, ModelCapability, SupervisionCapability]
-                : [CommandCapability, FetchCapability, ModelCapability],
+            // the order the file is written and parsed back in, so an unchanged scan compares equal to the published file. Spec 62 §8:
+            // project-add only while projects.cloneFrom names a source, since an empty list refuses every project_add.
+            // Deliverable 48: Central answers memory questions in its wake, which runs only with supervision on.
+            Capabilities =
+            [
+                AttachCapability, CommandCapability, FetchCapability,
+                .. configuration.Supervision.Enabled && configuration.Machine == MachineName.Central ? [MemoryCapability] : Array.Empty<string>(),
+                ModelCapability,
+                .. configuration.CloneFrom.Count > 0 ? [ProjectAddCapability] : Array.Empty<string>(),
+                .. configuration.Supervision.Enabled ? [SupervisionCapability] : Array.Empty<string>(),
+            ],
             Version = version,
         };
     }

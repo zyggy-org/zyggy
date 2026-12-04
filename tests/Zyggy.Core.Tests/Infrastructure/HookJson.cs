@@ -44,6 +44,18 @@ public static class HookJson
         return JsonSerializer.Serialize(fields);
     }
 
+    /// <summary>A <c>UserPromptSubmit</c> hook input (spec 62 §3).</summary>
+    public static string Prompt(string prompt = "what came in?", string cwd = "/tmp/project", string? sessionId = SessionId) =>
+        JsonSerializer.Serialize(new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["session_id"] = sessionId,
+            ["transcript_path"] = "/tmp/project/transcript.jsonl",
+            ["cwd"] = cwd,
+            ["permission_mode"] = "auto",
+            ["hook_event_name"] = "UserPromptSubmit",
+            ["prompt"] = prompt,
+        });
+
     /// <summary>A <c>SessionEnd</c> hook input.</summary>
     public static string SessionEnd(string? sessionId = SessionId, string reason = "exit") =>
         JsonSerializer.Serialize(new Dictionary<string, object?>(StringComparer.Ordinal)

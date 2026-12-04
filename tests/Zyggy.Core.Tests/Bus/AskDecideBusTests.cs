@@ -369,6 +369,72 @@ public sealed class AskDecideBusTests : IAsyncLifetime
         _processes.Calls.Should().BeEmpty();
     }
 
+    // Spec 48 AC-5: a memory question is answered only with answer or refuse; any other kind is refused before anything is signed.
+    [Theory]
+    [InlineData(DecisionKind.Accept)]
+    [InlineData(DecisionKind.Correct)]
+    [InlineData(DecisionKind.Next)]
+    [InlineData(DecisionKind.Stop)]
+    [InlineData(DecisionKind.Escalate)]
+    [InlineData(DecisionKind.Resume)]
+    public async Task DecideAsync_MemoryQuestionOtherKind_RefusedTopic_NothingWritten(DecisionKind kind)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        Model question = await MemoryQuestionAsync(ct);
+
+        // Act
+        AskDecideResult result = await Decider(Central).DecideAsync(Decision(question.Header.Id, "Yes.") with { Kind = kind }, question, ct);
+
+        // Assert
+        new { Result = result, Calls = _processes.Calls.Count }
+            .Should().BeEquivalentTo(new { Result = new AskDecideRefused("topic", "a memory question is answered only with answer or refuse"), Calls = 0 });
+    }
+
+    // Spec 48 AC-5: answer and refuse are written for a memory question.
+    [Theory]
+    [InlineData(DecisionKind.Answer)]
+    [InlineData(DecisionKind.Refuse)]
+    public async Task DecideAsync_MemoryQuestionAnswerOrRefuse_Published(DecisionKind kind)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        Model question = await MemoryQuestionAsync(ct);
+
+        // Act
+        AskDecideResult result = await Decider(Central).DecideAsync(Decision(question.Header.Id, "Not in memory.") with { Kind = kind }, question, ct);
+
+        // Assert
+        result.Should().BeOfType<AskDecidePublished>();
+    }
+
+    // Spec 48 AC-5: an answer to a memory question that holds an e-mail address or a phone number is refused, nothing written.
+    [Theory]
+    [InlineData("Write to alice@example.com about it.")]
+    [InlineData("Call +32 470 12 34 56 about it.")]
+    public async Task DecideAsync_MemoryQuestionContactDetail_RefusedBody_NothingWritten(string text)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        Model question = await MemoryQuestionAsync(ct);
+
+        // Act
+        AskDecideResult result = await Decider(Central).DecideAsync(Decision(question.Header.Id, text), question, ct);
+
+        // Assert
+        new { Result = result, Calls = _processes.Calls.Count }
+            .Should().BeEquivalentTo(new { Result = new AskDecideRefused("body", "matches a contact-detail pattern"), Calls = 0 });
+    }
+
+    private async Task<Model> MemoryQuestionAsync(CancellationToken ct)
+    {
+        Model unsigned = Model.CreateQuestion(
+            new EnvelopeHeader(Acme, EnvelopeId.New(T), WorkLaptop, Central, T),
+            new QuestionFields("calizr", QuestionFields.MemoryDefault, [], Session: "5b3fd3ac", Topic: QuestionFields.MemoryTopic),
+            "Which branch rule?\n"u8.ToArray());
+        return (await new EnvelopeSigner(_store).SignAsync(unsigned, TestKeys.Acme1, ct)).Envelope!;
+    }
+
     /// <summary>Ordinary prose of exactly <paramref name="characters"/> characters (a long run of one letter looks like a token to the secret patterns).</summary>
     private static string Words(int characters) => string.Concat(Enumerable.Repeat("word ", characters / 5 + 1))[..(characters - 1)] + "x";
 

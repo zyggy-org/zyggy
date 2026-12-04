@@ -126,6 +126,12 @@ public static class NodeHost
             {
                 throw new NodeStartupException(NodeExitCodes.Configuration, "pickup: " + detail);
             }
+
+            // Deliverable 48 (AC-7): a recall.reach entry that leaves the principal through a link refuses the start.
+            if (Core.Supervision.MemoryRequest.ReachStartError(configuration.RecallReach, pickup.Paths!.PrincipalDirectory) is { } reachError)
+            {
+                throw new NodeStartupException(NodeExitCodes.Configuration, reachError);
+            }
         }
 
         string logDirectory = LogDirectory(configuration.EffectiveNodeDir);
@@ -196,7 +202,12 @@ public static class NodeHost
             // Deliverable 18: Central's node wakes its supervisor after every pickup pass; supervision.enabled false means no wake.
             if (configuration.Supervision.Enabled)
             {
-                builder.Services.AddSupervisorWake();
+                builder.Services.AddSupervisorWake(pickup.Paths);
+            }
+            else
+            {
+                // Spec 63: no wake is registered, so the node says once at start why no supervisor run will ever start.
+                logger.ForContext<NodeHostMarker>().Warning("supervisor: off, supervision.enabled is false");
             }
 
             // Spec 46 slice 6: Central's due check tells the owner of a due reminder through the owner mail of deliverable 18 (INotifier,
@@ -272,7 +283,8 @@ public static class NodeHost
             sp.GetRequiredService<NodeStatus>(),
             sp.GetRequiredService<HealthServer>(),
             sp.GetRequiredService<PollOptions>(),
-            sp.GetRequiredService<TimeProvider>()));
+            sp.GetRequiredService<TimeProvider>(),
+            sp.GetRequiredService<JobRunner>()));
         configure?.Invoke(builder.Services);
         return builder.Build();
     }

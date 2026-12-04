@@ -47,7 +47,7 @@ public sealed record WorkJob(EnvelopeId Id, string? Project, bool Claimed, DateT
 /// <param name="Machine">The machine.</param>
 /// <param name="Sessions">Its sessions, newest activity first.</param>
 /// <param name="Jobs">Its claimed, then queued jobs, oldest first.</param>
-/// <param name="LastReport">The newest file in its <c>reports/</c> folder, when there is one.</param>
+/// <param name="LastReport">Its newest verified report, live or archived (spec 62 slice 5), when there is one.</param>
 public sealed record MachineWork(MachineName Machine, IReadOnlyList<WorkSession> Sessions, IReadOnlyList<WorkJob> Jobs, EnvelopeSummary? LastReport)
 {
     /// <summary>Its open questions, oldest first.</summary>

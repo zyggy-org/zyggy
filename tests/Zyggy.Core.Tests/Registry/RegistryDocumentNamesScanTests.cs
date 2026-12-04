@@ -92,6 +92,27 @@ public sealed class RegistryDocumentNamesScanTests : IDisposable
         equal.Should().BeTrue();
     }
 
+    // AC-18 (spec 62 slice 11): the node advertises project-add only while its projects.cloneFrom names a source; with supervision on,
+    // in the ordinal order the file is parsed back in, so the capability is not republished on every scan.
+    [Theory]
+    [InlineData(false, "attach,command,fetch,model,supervision")]
+    [InlineData(true, "attach,command,fetch,model,project-add,supervision")]
+    public void FromScan_CloneFromList_AdvertisesProjectAddOnlyWhenNotEmpty(bool cloneFrom, string expected)
+    {
+        // Arrange
+        NodeConfiguration configuration = Configuration() with
+        {
+            Supervision = new SupervisionSettings(Enabled: true),
+            CloneFrom = cloneFrom ? ["https://git.example.test/alice/"] : [],
+        };
+
+        // Act
+        RegistryDocument built = RegistryDocument.FromScan(configuration, new ScanResult([], [], TimeSpan.Zero, DiscoveryDetail.Full), T, health: null);
+
+        // Assert
+        string.Join(',', built.Capabilities).Should().Be(expected);
+    }
+
     private Task<ScanResult> ScanAsync(string root, DiscoveryDetail detail) =>
         new DiscoveryScanner(new GitClient(_processes, new GitClientOptions(), _clock), DiscoveryScannerTests.Patterns, new DiscoveryOptions(), _clock, _log, null)
             .ScanAsync([root], detail, TestContext.Current.CancellationToken);
