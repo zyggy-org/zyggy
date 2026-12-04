@@ -323,6 +323,7 @@ No new package: `System.Text.Json`, `TimeProvider`, `TimeZoneInfo` cover it.
 | 5 | Slice 11's two mutation survivors (the null-argument guards of the brief's follow-up selection) | Accepted. |
 | 6 | Q1: is Central's disk backed up? | No; the owner accepted that on 2026-11-28 (a lost VM disk loses the reminders and follow-ups). |
 | 7 | Final review (2026-12-04): spec wording that did not match the build | (a) The Configuration table says the follow-up check needs both `reminders.enabled` and `followups.enabled`, as the `reminders.enabled` row and the Node host already do. (b) The same-minute rule: reminders due in the same minute share one notice; a follow-up notice (`bounced`, `no_reply`, `unmatched`) is always a mail of its own. Wording only, the code is unchanged. |
+| 8 | Slice 2's mutation evidence (`mutation-2.md`): 70.8%, below the 80% threshold | Accepted at 70.8%. Its 7 survivors are all `ConfigureAwait(false)` → `true` mutants: equivalent and unobservable by any test; no mutant is left without coverage. |
 
 ## Acceptance criteria
 
