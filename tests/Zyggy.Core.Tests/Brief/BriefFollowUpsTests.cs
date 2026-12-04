@@ -1,5 +1,8 @@
+using System.Globalization;
+
 using Zyggy.Core.Brief;
 using Zyggy.Core.Reminders;
+using Zyggy.Core.Tests.Reminders;
 
 namespace Zyggy.Core.Tests.Brief;
 
@@ -44,6 +47,38 @@ public sealed class BriefFollowUpsTests
 
         // Assert
         lines.Should().Equal(new FollowUpLine("F1", FollowUpState.Unmatched, null, null, "mail 1", SentLocal));
+    }
+
+    // AC-9: the send time is stored as a UTC instant and the brief shows it in ZYGGY_TIMEZONE's zone on every OS — a Brussels-shaped zone
+    // with its daylight-saving rule built in the test (no OS time-zone data), read back through the store: winter +01:00, summer +02:00.
+    [Theory]
+    [InlineData("2026-12-04T11:22:00Z", "2026-12-04T12:22:00")]
+    [InlineData("2026-07-01T11:22:00Z", "2026-07-01T13:22:00")]
+    public void ToldSince_StoredUtcSendTime_ShownInTheBrusselsZone(string storedSent, string expectedLocal)
+    {
+        // Arrange
+        string root = Path.Combine(Path.GetTempPath(), "zyggy-brief-followups-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var paths = new ReminderPaths(new Dictionary<string, string?>(StringComparer.Ordinal) { ["ZYGGY_STATE_DIR"] = root });
+            var sent = DateTimeOffset.Parse(storedSent, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal);
+            FollowUpStore.Save(paths, new FollowUpDocument(2, [Item(1, FollowUpState.Bounced, sent.AddMinutes(3)) with { Sent = sent }]));
+            File.ReadAllText(paths.FollowUpsFile).Should().Contain($"\"sent\": \"{storedSent}\"");
+            FollowUpDocument stored = FollowUpStore.Load(paths)!;
+
+            // Act
+            var lines = BriefFollowUps.ToldSince(stored.Items, sent, ReminderHarness.FindTimeZone("Europe/Brussels"));
+
+            // Assert
+            lines.Should().ContainSingle().Which.SentLocal.Should().Be(DateTime.Parse(expectedLocal, CultureInfo.InvariantCulture));
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
     }
 
     // AC-9: told since the previous brief → listed by id, display name, local send time; the rest left out.

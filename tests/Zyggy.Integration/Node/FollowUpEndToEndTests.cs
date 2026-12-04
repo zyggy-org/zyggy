@@ -136,10 +136,13 @@ public sealed class FollowUpEndToEndTests : IAsyncLifetime
 
     private static string Iso(DateTimeOffset at) => at.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
 
-    private static string Short(DateTimeOffset at) => at.UtcDateTime.ToString("ddd d MMM HH:mm", CultureInfo.InvariantCulture);
+    private static string Short(DateTimeOffset at) => TimeZoneInfo.ConvertTime(at, BriefZone).ToString("ddd d MMM HH:mm", CultureInfo.InvariantCulture);
 
-    // The brief is local to the instance's zone (m365.json): Europe/Brussels on Linux, UTC elsewhere (the M365InstanceFixture rule).
-    private static TimeZoneInfo BriefZone => OperatingSystem.IsLinux() ? TimeZoneInfo.FindSystemTimeZoneById("Europe/Brussels") : TimeZoneInfo.Utc;
+    // Every run here (node, CLI, brief) has ZYGGY_TIMEZONE set to Brussels, so the notices and the brief show the owner's local time on
+    // every OS, never the m365.json zone or UTC: the IANA id where the OS resolves it, the Windows id on Windows (no ICU needed).
+    private static string ZoneId => OperatingSystem.IsWindows() ? "Romance Standard Time" : "Europe/Brussels";
+
+    private static TimeZoneInfo BriefZone => TimeZoneInfo.FindSystemTimeZoneById(ZoneId);
 
     private static string Long(DateTimeOffset at) => TimeZoneInfo.ConvertTime(at, BriefZone).ToString("ddd d MMM yyyy HH:mm", CultureInfo.InvariantCulture);
 
@@ -164,6 +167,7 @@ public sealed class FollowUpEndToEndTests : IAsyncLifetime
     {
         Dictionary<string, string?> environment = _memory.Env();
         environment["ZYGGY_STATE_DIR"] = StateDir;
+        environment["ZYGGY_TIMEZONE"] = ZoneId;
         return environment;
     }
 
@@ -178,7 +182,10 @@ public sealed class FollowUpEndToEndTests : IAsyncLifetime
 
     private async Task<(int Exit, string Console)> BriefAsync(DateTimeOffset at, CancellationToken ct)
     {
-        var (exit, console) = await _brief.RunAsync(_brief.Model(_ => "brief-ideas-ok"), ["brief"], ct, new FakeTimeProvider(at));
+        Dictionary<string, string?> environment = _brief.Env();
+        environment["ZYGGY_TIMEZONE"] = ZoneId;
+        ActingModelRunner model = _brief.Model(_ => "brief-ideas-ok");
+        var (exit, console) = await M365InProcess.RunAsync(environment, _brief.Graph, ["brief"], new FakeTimeProvider(at), model: _ => model, cancellationToken: ct);
         return (exit, console.Stderr + console.Stdout);
     }
 
