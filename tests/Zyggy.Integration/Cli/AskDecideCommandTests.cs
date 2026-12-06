@@ -215,7 +215,7 @@ public sealed class AskDecideCommandTests : IAsyncLifetime
 
         // Assert
         exit.Should().Be(1);
-        console.Stderr.Should().Contain("nothing on the bus has that id");
+        console.Stderr.Should().Be("zyggy: decide: nothing on the bus has that id (no question, job, report or mandate, and no report answers a job with that id)\n");
         (await _harness.CommitCountOnMainAsync(ct)).Should().Be(commits);
     }
 

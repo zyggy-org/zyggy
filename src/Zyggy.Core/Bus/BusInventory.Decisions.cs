@@ -17,7 +17,20 @@ public sealed record DecisionRecord(EnvelopeId Id, MachineName To, DateTimeOffse
 /// <param name="Machine">The machine the decision goes to: the asker of a question, the writer of a report, the receiver of a job.</param>
 /// <param name="Project">The project of the question or job, when the envelope names one.</param>
 /// <param name="Question">The verified question while it still sits in its <c>questions/</c> folder, so the decision can archive it; otherwise <see langword="null"/>.</param>
-public sealed record DecisionTarget(MachineName Machine, string? Project, Envelope.Envelope? Question);
+public sealed record DecisionTarget(MachineName Machine, string? Project, Envelope.Envelope? Question)
+{
+    /// <summary>
+    /// Spec 64: when the id named a job that has reported, the report the decision replies to instead (the newest verified one, by id);
+    /// <see langword="null"/> when the id itself was found.
+    /// </summary>
+    public EnvelopeId? Report { get; init; }
+
+    /// <summary>
+    /// Spec 64: the machines whose verified reports answer the job, in name order. Two or more means the job id cannot be decided:
+    /// the owner replies to one report id. Empty when the id itself was found.
+    /// </summary>
+    public IReadOnlyList<MachineName> ReportsFrom { get; init; } = [];
+}
 
 /// <content>The read side of <c>zyggy decide</c>, <c>zyggy decisions</c> and the wait of <c>zyggy ask</c> (deliverable 18).</content>
 public sealed partial class BusInventory
@@ -73,7 +86,8 @@ public sealed partial class BusInventory
     /// <summary>
     /// Finds what a decision replies to: a question in a machine's <c>questions/</c> folder, a job in <c>jobs/</c>, <c>claimed/</c> or
     /// <c>rejected/</c>, a report in <c>reports/</c>, a mandate of Central (live or revoked), or a question or report already in the archive. Only a file that verifies under
-    /// its own id and its folder's writer counts.
+    /// its own id and its folder's writer counts. When none has the id, the verified reports answering it stand for the job (spec 64):
+    /// <see cref="DecisionTarget.Report"/> names the newest, or <see cref="DecisionTarget.ReportsFrom"/> names two or more machines.
     /// </summary>
     /// <param name="id">The id to reply to.</param>
     /// <param name="ct">Cancellation token.</param>
@@ -124,7 +138,37 @@ public sealed partial class BusInventory
             }
         }
 
-        return null;
+        return await ReportedJobTargetAsync(id, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Spec 64: the id of a job whose file has left the bus — the verified reports answering it (a live one under its folder's machine,
+    /// an archived one under its header's writer); the newest by id when they come from one machine.
+    /// </summary>
+    private async Task<DecisionTarget?> ReportedJobTargetAsync(EnvelopeId id, CancellationToken ct)
+    {
+        string live = BusPaths.Nodes(_me.Tenant) + "/";
+        var answering = new List<(EnvelopeId Report, MachineName From)>();
+        foreach ((string path, EnvelopeId reportId) in ReportsAnswering(id))
+        {
+            (_, Envelope.Envelope? verified) = await SummariseAsync(path, reportId, ct).ConfigureAwait(false);
+            if (verified is { Type: EnvelopeType.Report } && verified.Header.Id == reportId
+                && (!path.StartsWith(live, StringComparison.Ordinal) || path == BusPaths.EnvelopeFile(BusPaths.Reports(_me.Tenant, verified.Header.From), reportId)))
+            {
+                answering.Add((reportId, verified.Header.From));
+            }
+        }
+
+        if (answering.Count == 0)
+        {
+            return null;
+        }
+
+        MachineName[] machines = [.. answering.Select(a => a.From).DistinctBy(m => m.Value).OrderBy(m => m.Value, StringComparer.Ordinal)];
+        (EnvelopeId report, MachineName from) = answering.MaxBy(a => a.Report.Value, StringComparer.Ordinal);
+        return machines.Length > 1
+            ? new DecisionTarget(machines[0], null, null) { ReportsFrom = machines }
+            : new DecisionTarget(from, null, null) { Report = report, ReportsFrom = machines };
     }
 
     /// <summary>Central's live decisions, then every archived file whose header says <c>decision</c>.</summary>
