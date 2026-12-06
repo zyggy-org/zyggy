@@ -269,7 +269,7 @@ public static class MandateRules
 
         Envelope.Envelope mandate = ledger.Mandate!;
         MandateFields fields = mandate.Mandate!;
-        if (Scope(ledger, submit.To, submit.Project, submit.Tools, submit.Base, submit.Step, submit.Continue, self: null) is { } scope)
+        if (Scope(ledger, submit.To, submit.Project, submit.Tools, submit.Kind == MandateJobKind.Review, submit.Base, submit.Step, submit.Continue, self: null) is { } scope)
         {
             return scope;
         }
@@ -328,7 +328,7 @@ public static class MandateRules
             return standing;
         }
 
-        if (Scope(ledger, me, fields.Project, fields.AllowedTools ?? [], fields.Base, fields.Step, fields.Continue, job.Header.Id) is { } scope)
+        if (Scope(ledger, me, fields.Project, fields.AllowedTools ?? [], ReviewCeiling.IsReview(fields.JobType), fields.Base, fields.Step, fields.Continue, job.Header.Id) is { } scope)
         {
             return scope;
         }
@@ -359,11 +359,14 @@ public static class MandateRules
 
     // The mandate's scope: machine, project, tools, base, and (spec 59 slice 6 tightening, Central 2026-11-21) the job a continue names,
     // which must be a counted job of this mandate with the same step — never the job itself, another step's, another mandate's or none's.
+    // Spec 64 Behavior 3 (Q6a): a review job's tools are exactly the fixed review ceiling instead of a subset of allowed_tools — the one
+    // accepted exception, for kind review only (Central's kind, the node's job_type); every other job stays inside allowed_tools.
     private static MandateVerdict? Scope(
         MandateLedger ledger,
         MachineName machine,
         string project,
         IReadOnlyList<string> tools,
+        bool review,
         string? baseBranch,
         string? step,
         EnvelopeId? continueFrom,
@@ -386,7 +389,14 @@ public static class MandateRules
             return Refused(MandateLimit.Tool, "a job under a mandate names its tools");
         }
 
-        if (tools.FirstOrDefault(t => !fields.AllowedTools.Contains(t, StringComparer.Ordinal)) is { } outside)
+        if (review)
+        {
+            if (!ReviewCeiling.Matches(tools))
+            {
+                return Refused(MandateLimit.Tool, "a review job carries the review ceiling");
+            }
+        }
+        else if (tools.FirstOrDefault(t => !fields.AllowedTools.Contains(t, StringComparer.Ordinal)) is { } outside)
         {
             return Refused(MandateLimit.Tool, "'" + outside + "' is not in the mandate's allowed_tools");
         }

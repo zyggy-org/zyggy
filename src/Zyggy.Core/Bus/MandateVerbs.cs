@@ -245,7 +245,8 @@ public sealed record MandateSubmitOutcome(MandateVerdict Verdict, SubmitResult? 
 /// <summary>
 /// Central's submit under a mandate (deliverable 18, "Enforced on Central"): pulls, reads what its own checkout says about the mandate
 /// and the target (registry capability, <c>supervision.workMachines</c>), runs <see cref="MandateRules.CheckSubmit"/>, and only inside
-/// every limit hands <see cref="JobSubmitter"/> a job whose project and tools are the mandate's and whose body is the kind's template.
+/// every limit hands <see cref="JobSubmitter"/> a job whose project and tools are the mandate's and whose body is the kind's template;
+/// a <c>review</c> job's tools are the fixed review ceiling instead (spec 64 Behavior 3).
 /// The check and the write are two lock holds, so two submits racing on Central could pass a cap by one; the node's own total-cap
 /// check still holds. Never throws except for the caller's cancellation.
 /// </summary>
@@ -315,12 +316,15 @@ public sealed partial class MandateSubmission
         bool mayDefault = request.Base is null && !request.Session && request.Continue is null;
         string? defaulted = mayDefault && branches.Count == 1 ? branches[0] : null;
         request = request with { Base = request.Base ?? defaulted };
+
+        // Spec 64 Behavior 3 (Q6a): a review job carries the fixed review ceiling from the code, never the mandate's or any text's tools.
+        IReadOnlyList<string> tools = request.Kind == MandateJobKind.Review ? ReviewCeiling.Tools : fields?.AllowedTools ?? [];
         var check = new MandateSubmit(
             request.To,
             fields?.Project ?? string.Empty,
             request.Kind,
             request.Step,
-            fields?.AllowedTools ?? [],
+            tools,
             request.Base,
             request.Session,
             _workMachines.Contains(request.To),
@@ -353,7 +357,7 @@ public sealed partial class MandateSubmission
 
         string body = MandateJobTemplates.Render(request.Kind, fields.Spec, fields.SpecCommit, request.Step, request.Reference);
         Models.ModelPick pick = Models.ModelChoice.ForMandate(models, request.Kind, request.Session);
-        var job = new JobRequest(request.To, project, null, request.Session ? SessionTimeoutMinutes : null, fields.AllowedTools, EnvelopePriority.Normal, Utf8.GetBytes(body))
+        var job = new JobRequest(request.To, project, null, request.Session ? SessionTimeoutMinutes : null, tools, EnvelopePriority.Normal, Utf8.GetBytes(body))
         {
             Worktree = !request.Session,
             Mandate = request.Mandate,

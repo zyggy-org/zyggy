@@ -233,6 +233,7 @@ public sealed class MandateSubmitTests : IAsyncLifetime
     [InlineData(MandateJobKind.Merge)]
     [InlineData(MandateJobKind.Release)]
     [InlineData(MandateJobKind.Deploy)]
+    [InlineData(MandateJobKind.Review)]
     public void Render_EveryKind_FillsEachPlaceholder_EndsWithOneNewline(MandateJobKind kind)
     {
         // Act
@@ -250,6 +251,19 @@ public sealed class MandateSubmitTests : IAsyncLifetime
 
         // Assert
         body.Should().Contain(Spec).And.Contain(SpecCommit).And.Contain(MandateId.Value);
+    }
+
+    // Spec 64 AC-9: the review template names the spec, its commit, the diff files and both reviewers; a placeholder inside the step
+    // label stays as text (one pass).
+    [Fact]
+    public void Render_Review_NamesSpecCommitDiffAndReviewers_StepPlaceholderNotExpanded()
+    {
+        // Act
+        string body = MandateJobTemplates.Render(MandateJobKind.Review, Spec, SpecCommit, "final {{spec}}", null);
+
+        // Assert
+        new[] { Spec, SpecCommit, "artifacts/review.diff", "artifacts/review.base", "spec-reviewer", "security-review", "Step: final {{spec}}." }
+            .Should().OnlyContain(s => body.Contains(s, StringComparison.Ordinal), body);
     }
 
     private static MandateFields Fields() => new(

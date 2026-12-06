@@ -715,6 +715,120 @@ public sealed class MandateCheckTests : IAsyncLifetime
         verdict.Detail.Should().Be("continue: " + earlier.Value + " is not a job of this mandate's step 'slice 2'").And.NotContain("\n");
     }
 
+    // Spec 64 AC-10, AC-16: a review job carries exactly the fixed ceiling, in any order; one entry added, missing, swapped or doubled
+    // is refused with allowed_tools on both ends. The mandate's own tools (Read, Edit, Bash(dotnet test *)) lack Agent and Skill.
+    public static TheoryData<string, string[], MandateLimit?> ReviewTools() => new()
+    {
+        { "the ceiling", ["Read", "Grep", "Glob", "Agent", "Skill", "Write(artifacts/**)"], null },
+        { "the ceiling reordered", ["Write(artifacts/**)", "Skill", "Agent", "Glob", "Grep", "Read"], null },
+        { "plus Bash(git diff *)", ["Read", "Grep", "Glob", "Agent", "Skill", "Write(artifacts/**)", "Bash(git diff *)"], MandateLimit.Tool },
+        { "plus Bash(git *)", ["Read", "Grep", "Glob", "Agent", "Skill", "Write(artifacts/**)", "Bash(git *)"], MandateLimit.Tool },
+        { "plus WebSearch", ["Read", "Grep", "Glob", "Agent", "Skill", "Write(artifacts/**)", "WebSearch"], MandateLimit.Tool },
+        { "plus mcp__x__y", ["Read", "Grep", "Glob", "Agent", "Skill", "Write(artifacts/**)", "mcp__x__y"], MandateLimit.Tool },
+        { "plus Edit", ["Read", "Grep", "Glob", "Agent", "Skill", "Write(artifacts/**)", "Edit"], MandateLimit.Tool },
+        { "Skill missing", ["Read", "Grep", "Glob", "Agent", "Write(artifacts/**)"], MandateLimit.Tool },
+        { "Write(**) for Write(artifacts/**)", ["Read", "Grep", "Glob", "Agent", "Skill", "Write(**)"], MandateLimit.Tool },
+        { "Read twice, Skill missing", ["Read", "Read", "Grep", "Glob", "Agent", "Write(artifacts/**)"], MandateLimit.Tool },
+        { "the mandate's tools", ["Read", "Edit"], MandateLimit.Tool },
+    };
+
+    // AC-10, AC-16
+    [Theory]
+    [MemberData(nameof(ReviewTools))]
+    public async Task CheckSubmit_ReviewJob_OnlyExactlyTheReviewCeiling(string what, string[] tools, MandateLimit? expected)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await DropMandateAsync(Fields, ct);
+
+        // Act
+        MandateVerdict verdict = MandateRules.CheckSubmit(await LedgerAsync(ct), Submit with { Kind = MandateJobKind.Review, Tools = tools }, Now);
+
+        // Assert
+        verdict.Should().Be(expected is null ? MandateVerdict.Ok : new MandateVerdict(expected, "a review job carries the review ceiling"), what);
+    }
+
+    // AC-10, AC-16
+    [Theory]
+    [MemberData(nameof(ReviewTools))]
+    public async Task CheckIntake_ReviewJob_OnlyExactlyTheReviewCeiling(string what, string[] tools, MandateLimit? expected)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await DropMandateAsync(Fields, ct);
+        Model job = await SignedJobAsync(JobOf("slice 2") with { AllowedTools = tools, JobType = "review" }, Now.AddMinutes(-1), ct);
+
+        // Act
+        MandateVerdict verdict = MandateRules.CheckIntake(await LedgerAsync(ct), job, HomeLaptop, Now);
+
+        // Assert
+        verdict.Should().Be(expected is null ? MandateVerdict.Ok : new MandateVerdict(expected, "a review job carries the review ceiling"), what);
+    }
+
+    // Spec 64 AC-20: every other kind keeps the mandate's allowed_tools as its ceiling, also for a tool of the review ceiling.
+    public static TheoryData<MandateJobKind, string> OtherKindWithACeilingTool() => new()
+    {
+        { MandateJobKind.Brief, "Agent" },
+        { MandateJobKind.Build, "Skill" },
+        { MandateJobKind.Verify, "Write(artifacts/**)" },
+        { MandateJobKind.Correct, "Agent" },
+        { MandateJobKind.Merge, "Skill" },
+        { MandateJobKind.Release, "Write(artifacts/**)" },
+        { MandateJobKind.Deploy, "Agent" },
+    };
+
+    // AC-20
+    [Theory]
+    [MemberData(nameof(OtherKindWithACeilingTool))]
+    public async Task CheckSubmit_OtherKindWithAReviewCeilingTool_RefusedOutsideAllowedTools(MandateJobKind kind, string tool)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await DropMandateAsync(Fields, ct);
+
+        // Act
+        MandateVerdict verdict = MandateRules.CheckSubmit(await LedgerAsync(ct), Submit with { Kind = kind, Tools = ["Read", tool] }, Now);
+
+        // Assert
+        verdict.Should().Be(new MandateVerdict(MandateLimit.Tool, "'" + tool + "' is not in the mandate's allowed_tools"));
+    }
+
+    // AC-20
+    [Theory]
+    [MemberData(nameof(OtherKindWithACeilingTool))]
+    public async Task CheckIntake_OtherKindWithAReviewCeilingTool_RefusedOutsideAllowedTools(MandateJobKind kind, string tool)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await DropMandateAsync(Fields, ct);
+        Model job = await SignedJobAsync(JobOf("slice 2") with { AllowedTools = ["Read", tool], JobType = EnvelopeWire.ToWire(kind) }, Now.AddMinutes(-1), ct);
+
+        // Act
+        MandateVerdict verdict = MandateRules.CheckIntake(await LedgerAsync(ct), job, HomeLaptop, Now);
+
+        // Assert
+        verdict.Should().Be(new MandateVerdict(MandateLimit.Tool, "'" + tool + "' is not in the mandate's allowed_tools"));
+    }
+
+    // AC-20: a mandate job without job_type, or whose job_type is not review, carrying the whole ceiling is judged against the mandate's
+    // allowed_tools.
+    [Theory]
+    [InlineData(null)]
+    [InlineData("build")]
+    public async Task CheckIntake_NotAReviewJobCarryingTheCeiling_RefusedOutsideAllowedTools(string? jobType)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await DropMandateAsync(Fields, ct);
+        Model job = await SignedJobAsync(JobOf("slice 2") with { AllowedTools = [.. ReviewCeiling.Tools], JobType = jobType }, Now.AddMinutes(-1), ct);
+
+        // Act
+        MandateVerdict verdict = MandateRules.CheckIntake(await LedgerAsync(ct), job, HomeLaptop, Now);
+
+        // Assert
+        verdict.Should().Be(new MandateVerdict(MandateLimit.Tool, "'Grep' is not in the mandate's allowed_tools"));
+    }
+
     /// <summary>
     /// The job a continue names, in the shape <paramref name="what"/> asks for; "unknown" drops nothing; "self" drops the job under
     /// check itself (id <paramref name="self"/>, continuing from its own id) in jobs/claimed/.
