@@ -363,8 +363,8 @@ public sealed class WorktreeRunTests : IDisposable
     }
 
     // Spec 18 slice 8 (AC-18): a job with base.
-    private Task<Model> BaseJobAsync(string baseBranch = "feature/shop") =>
-        JobRunnerHarness.JobAsync(new JobFields(_project.Root, Worktree: true, Base: baseBranch));
+    private Task<Model> BaseJobAsync(string baseBranch = "feature/shop", string? kind = null) =>
+        JobRunnerHarness.JobAsync(new JobFields(_project.Root, Worktree: true, Base: baseBranch, JobType: kind));
 
     [Fact]
     public async Task RunAsync_WithBase_AddsNewBranchFromTheBaseOnOrigin()
@@ -380,12 +380,18 @@ public sealed class WorktreeRunTests : IDisposable
             .Which.Arguments.Should().Equal("worktree", "add", "-b", Branch(job), WorktreePath(job), WorktreeGit.FeatureSha);
     }
 
-    [Fact]
-    public async Task RunAsync_WithBaseAbsentOnOrigin_FailedGitErrorBase_NoLocalFallback_ModelNeverStarted()
+    // Spec 64 Behavior 1 row 3 (AC-3; replaces spec 59 AC-6's failure for every kind): a kind that needs the branch fails before the model.
+    [Theory]
+    [InlineData("verify")]
+    [InlineData("review")]
+    [InlineData("merge")]
+    [InlineData("release")]
+    [InlineData("deploy")]
+    public async Task RunAsync_WithBaseAbsentOnOrigin_KindNeedsTheBranch_FailedGitErrorBase_NoLocalFallback_ModelNeverStarted(string kind)
     {
         // Arrange
         _git.OriginFeatureExists = false;
-        var job = await BaseJobAsync();
+        var job = await BaseJobAsync(kind: kind);
 
         // Act
         var reply = await _h.Build().RunAsync(job, CancellationToken.None);
@@ -397,31 +403,271 @@ public sealed class WorktreeRunTests : IDisposable
             reply.Reason,
             Body = Encoding.UTF8.GetString(reply.Body.Span),
             LocalLookedUp = Git("rev-parse").Any(c => c.Arguments[^1] == "refs/heads/feature/shop"),
+            Worktree = Git("worktree").Count,
             Model = _h.Model.ReceivedCalls().Count(),
         }.Should().BeEquivalentTo(new
         {
             Status = ReportStatus.Failed,
             Reason = "git_error",
-            Body = "git_error: base: origin/feature/shop not found (fatal: Needed a single revision)\n",
+            Body = "git_error: base: origin/feature/shop not found; a " + kind + " step needs the branch\n",
             LocalLookedUp = false,
+            Worktree = 0,
             Model = 0,
         });
     }
 
-    // Spec 59 AC-6 (node side): when the fetch failed, its first error line is the message the report carries.
+    // Spec 59 AC-6 / spec 64 edge cases: when the fetch failed, its first error line comes first, as the cause.
     [Fact]
     public async Task RunAsync_WithBaseAbsentAfterAFailedFetch_BodyCarriesTheFetchErrorLine()
     {
         // Arrange
         _git.OriginFeatureExists = false;
         _git.Failing.Add("fetch");
-        var job = await BaseJobAsync();
+        var job = await BaseJobAsync(kind: "verify");
 
         // Act
         var reply = await _h.Build().RunAsync(job, CancellationToken.None);
 
         // Assert
-        Encoding.UTF8.GetString(reply.Body.Span).Should().Be("git_error: base: origin/feature/shop not found (fatal: fetch failed)\n");
+        Encoding.UTF8.GetString(reply.Body.Span).Should().Be("git_error: base: origin/feature/shop not found (fatal: fetch failed); a verify step needs the branch\n");
+    }
+
+    // AC-4: a missing base with a protected name is refused before any writing git command (no worktree, no commit, no push).
+    [Theory]
+    [InlineData("trunk", "trunk")]
+    [InlineData("MAIN", "main")]
+    [InlineData("master", "main")]
+    [InlineData("dev", "main")]
+    [InlineData("Release/1.0", "main")]
+    [InlineData("release/2", "main")]
+    public async Task RunAsync_WithProtectedBaseAbsentOnOrigin_RejectedBranchRefused_NothingWritten(string baseBranch, string defaultBranch)
+    {
+        // Arrange: "trunk" is git's default branch here, absent on the origin
+        _git.OriginHeadBranch = defaultBranch;
+        _git.OriginMainExists = defaultBranch == "main";
+        var job = await BaseJobAsync(baseBranch, "build");
+
+        // Act
+        var reply = await _h.Build().RunAsync(job, CancellationToken.None);
+
+        // Assert
+        new
+        {
+            reply.Status,
+            reply.Reason,
+            Body = Encoding.UTF8.GetString(reply.Body.Span),
+            Writes = Git("worktree").Count + Git("commit").Count + Git("push").Count + Git("branch").Count,
+            Model = _h.Model.ReceivedCalls().Count(),
+        }.Should().BeEquivalentTo(new
+        {
+            Status = ReportStatus.Rejected,
+            Reason = "branch_refused",
+            Body = "branch_refused: base: " + baseBranch + " is a protected branch and is never created\n",
+            Writes = 0,
+            Model = 0,
+        });
+    }
+
+    // AC-4: the node's registry entry names the default branch too.
+    [Fact]
+    public async Task RunAsync_WithBaseAbsentThatIsTheRegistryDefault_RejectedBranchRefused()
+    {
+        // Arrange
+        _h.Registry.Replace(Zyggy.Core.Tests.Registry.RegistryDocumentTests.Central() with
+        {
+            Projects = [new Zyggy.Core.Registry.RegistryProject("shop", _project.Root.Replace('\\', '/'), "Develop", [], [], null)],
+        });
+        var job = await JobRunnerHarness.JobAsync(new JobFields("shop", Worktree: true, Base: "develop", JobType: "build"));
+
+        // Act
+        var reply = await _h.Build().RunAsync(job, CancellationToken.None);
+
+        // Assert
+        new { reply.Status, Body = Encoding.UTF8.GetString(reply.Body.Span), Worktree = Git("worktree").Count }.Should().BeEquivalentTo(new
+        {
+            Status = ReportStatus.Rejected,
+            Body = "branch_refused: base: develop is a protected branch and is never created\n",
+            Worktree = 0,
+        });
+    }
+
+    // AC-4: row 5, no default branch to start from.
+    [Fact]
+    public async Task RunAsync_WithBaseAbsentAndNoDefaultBranch_FailedGitErrorBase_ModelNeverStarted()
+    {
+        // Arrange
+        _git.NoDefaultBranch = true;
+        var job = await BaseJobAsync(kind: "build");
+
+        // Act
+        var reply = await _h.Build().RunAsync(job, CancellationToken.None);
+
+        // Assert
+        new { reply.Status, reply.Reason, Body = Encoding.UTF8.GetString(reply.Body.Span), Worktree = Git("worktree").Count, Model = _h.Model.ReceivedCalls().Count() }
+            .Should().BeEquivalentTo(new
+            {
+                Status = ReportStatus.Failed,
+                Reason = "git_error",
+                Body = "git_error: base: origin/feature/shop not found and no default branch to start from\n",
+                Worktree = 0,
+                Model = 0,
+            });
+    }
+
+    // AC-1 (row 4): a build on a missing base starts from the default branch; its done push creates the base.
+    [Theory]
+    [InlineData("build")]
+    [InlineData("correct")]
+    public async Task RunAsync_WithBaseAbsent_BuildOrCorrect_StartsFromDefault_PushCreatesTheBase_BodySaysSo(string kind)
+    {
+        // Arrange
+        _git.OriginFeatureExists = false;
+        var job = await BaseJobAsync(kind: kind);
+
+        // Act
+        var reply = await _h.Build().RunAsync(job, CancellationToken.None);
+
+        // Assert
+        new
+        {
+            reply.Status,
+            Start = Git("worktree").SingleOrDefault(c => Is(c, "add"))?.Arguments[^1],
+            Pushes = Git("push").Select(c => c.Arguments[^1]).ToList(),
+            Body = Encoding.UTF8.GetString(reply.Body.Span),
+        }.Should().BeEquivalentTo(new
+        {
+            Status = ReportStatus.Done,
+            Start = WorktreeGit.BaseSha,
+            Pushes = new[] { "refs/heads/" + Branch(job) + ":refs/heads/" + Branch(job), "refs/heads/" + Branch(job) + ":refs/heads/feature/shop" },
+            Body = "done\n\nbase: origin/feature/shop not found, started from origin/main at 1111111; this run creates feature/shop when it pushes\n"
+                + "branch " + Branch(job) + " pushed at " + WorktreeGit.TipSha + "\nbase: created origin/feature/shop\n",
+        });
+    }
+
+    // AC-3 (row 4): a brief, and a job without job_type, start from the default branch and never create the base.
+    [Theory]
+    [InlineData("brief")]
+    [InlineData(null)]
+    public async Task RunAsync_WithBaseAbsent_NotACreator_StartsFromDefault_BaseNeverPushed(string? kind)
+    {
+        // Arrange
+        _git.OriginFeatureExists = false;
+        var job = await BaseJobAsync(kind: kind);
+
+        // Act
+        var reply = await _h.Build().RunAsync(job, CancellationToken.None);
+
+        // Assert
+        new
+        {
+            reply.Status,
+            Start = Git("worktree").SingleOrDefault(c => Is(c, "add"))?.Arguments[^1],
+            BasePushed = Git("push").Any(c => c.Arguments[^1].EndsWith(":refs/heads/feature/shop", StringComparison.Ordinal)),
+            Body = Encoding.UTF8.GetString(reply.Body.Span),
+        }.Should().BeEquivalentTo(new
+        {
+            Status = ReportStatus.Done,
+            Start = WorktreeGit.BaseSha,
+            BasePushed = false,
+            Body = "done\n\nbase: origin/feature/shop not found, started from origin/main at 1111111; this run creates feature/shop when it pushes\n"
+                + "branch " + Branch(job) + " pushed at " + WorktreeGit.TipSha + "\nbranch feature/shop not created: only a build or correct step creates it\n",
+        });
+    }
+
+    // Row 4 without an origin default: the local default branch is the start, and the line names it without origin/.
+    [Fact]
+    public async Task RunAsync_WithBaseAbsent_OnlyALocalDefault_StartsFromIt_LineNamesIt()
+    {
+        // Arrange
+        _git.OriginFeatureExists = false;
+        _git.OriginMainExists = false;
+        var job = await BaseJobAsync(kind: "build");
+
+        // Act
+        var reply = await _h.Build().RunAsync(job, CancellationToken.None);
+
+        // Assert
+        Encoding.UTF8.GetString(reply.Body.Span).Should().StartWith("done\n\nbase: origin/feature/shop not found, started from main at 1111111; this run creates feature/shop when it pushes\n");
+    }
+
+    // Row 4, a failed fetch: its line comes first, as the cause.
+    [Fact]
+    public async Task RunAsync_WithBaseAbsentAfterAFailedFetch_Build_StartLineCarriesTheFetchErrorLine()
+    {
+        // Arrange
+        _git.OriginFeatureExists = false;
+        _git.Failing.Add("fetch");
+        var job = await BaseJobAsync(kind: "build");
+
+        // Act
+        var reply = await _h.Build().RunAsync(job, CancellationToken.None);
+
+        // Assert
+        Encoding.UTF8.GetString(reply.Body.Span).Should().StartWith("done\n\nbase: origin/feature/shop not found (fatal: fetch failed), started from origin/main at 1111111;");
+    }
+
+    // A done run that is not ahead never touches the missing base; the start line still says where it started.
+    [Fact]
+    public async Task RunAsync_WithBaseAbsent_NotAhead_NothingPushed_StartLineOnly()
+    {
+        // Arrange
+        _git.OriginFeatureExists = false;
+        _git.StatusAfterRun = "";
+        _git.Ahead = 0;
+        var job = await BaseJobAsync(kind: "build");
+
+        // Act
+        var reply = await _h.Build().RunAsync(job, CancellationToken.None);
+
+        // Assert
+        new { Body = Encoding.UTF8.GetString(reply.Body.Span), Pushes = Git("push").Count }.Should().BeEquivalentTo(new
+        {
+            Body = "done\n\nbase: origin/feature/shop not found, started from origin/main at 1111111; this run creates feature/shop when it pushes\n",
+            Pushes = 0,
+        });
+    }
+
+    // Two runs racing to create the base: the second push is refused; the result stays on zyggy/<id>, status unchanged.
+    [Fact]
+    public async Task RunAsync_WithBaseAbsent_CreatePushRefused_DoneResultIsTheJobBranch()
+    {
+        // Arrange
+        _git.OriginFeatureExists = false;
+        _git.FeaturePushRefused = true;
+        var job = await BaseJobAsync(kind: "build");
+
+        // Act
+        var reply = await _h.Build().RunAsync(job, CancellationToken.None);
+
+        // Assert
+        new { reply.Status, Body = Encoding.UTF8.GetString(reply.Body.Span) }.Should().BeEquivalentTo(new
+        {
+            Status = ReportStatus.Done,
+            Body = "done\n\nbase: origin/feature/shop not found, started from origin/main at 1111111; this run creates feature/shop when it pushes\n"
+                + "branch " + Branch(job) + " pushed at " + WorktreeGit.TipSha + "\nbranch feature/shop not updated (moved meanwhile); the result is " + Branch(job) + "\n",
+        });
+    }
+
+    // A continued job (spec 59 slice 6) on a missing base starts from the continued branch, and its done build creates the base.
+    [Fact]
+    public async Task RunAsync_WithBaseAbsentAndContinue_StartsFromTheContinuedBranch_PushCreatesTheBase()
+    {
+        // Arrange
+        const string Earlier = "01JQ7Z0000000000000000000A";
+        const string ContinuedSha = "4444444444444444444444444444444444444444";
+        _git.OriginFeatureExists = false;
+        _git.Refs["refs/remotes/origin/zyggy/" + Earlier] = ContinuedSha;
+        var job = await JobRunnerHarness.JobAsync(new JobFields(_project.Root, Worktree: true, Base: "feature/shop", Continue: EnvelopeId.Parse(Earlier), JobType: "build"));
+
+        // Act
+        var reply = await _h.Build().RunAsync(job, CancellationToken.None);
+
+        // Assert
+        new
+        {
+            Start = Git("worktree").SingleOrDefault(c => Is(c, "add"))?.Arguments[^1],
+            Created = Encoding.UTF8.GetString(reply.Body.Span).EndsWith("\nbase: created origin/feature/shop\n", StringComparison.Ordinal),
+        }.Should().BeEquivalentTo(new { Start = ContinuedSha, Created = true });
     }
 
     [Fact]

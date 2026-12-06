@@ -142,14 +142,15 @@ public sealed class MandateBranchTests : IAsyncLifetime
         (await CheckoutAsync(ct)).Should().BeEquivalentTo(before);
     }
 
-    // Spec 59 AC-6: Central does not hold the project, so grant and submit send the job; the node's report carries git's own message.
+    // Spec 59 AC-6, spec 64 row 3: Central does not hold the project, so grant and submit send the job; a verify step needs the branch
+    // (a build starts from the default branch instead: MandateBranchCreateTests).
     [Fact]
-    public async Task Run_BaseAbsentOnOrigin_FailedGitErrorBase_WithGitsMessage_ModelNeverStarted()
+    public async Task Run_BaseAbsentOnOrigin_Verify_FailedGitErrorBase_ModelNeverStarted()
     {
         // Arrange
         var ct = TestContext.Current.CancellationToken;
         await using ServiceProvider laptop = await LaptopAsync(ct);
-        await SubmitAsync(await GrantAsync(ct), Feature, ct);
+        await SubmitAsync(await GrantAsync(ct), Feature, ct, "verify");
 
         // Act
         await ProcessAsync(laptop, ct);
@@ -162,13 +163,13 @@ public sealed class MandateBranchTests : IAsyncLifetime
             report.Report.Reason,
             report.BodyText,
             Started = File.Exists(CapturePath),
-        }.Should().BeEquivalentTo(new { Status = ReportStatus.Failed, Reason = "git_error", BodyText = "git_error: base: origin/feature/shop not found (fatal: Needed a single revision)\n", Started = false });
+        }.Should().BeEquivalentTo(new { Status = ReportStatus.Failed, Reason = "git_error", BodyText = "git_error: base: origin/feature/shop not found; a verify step needs the branch\n", Started = false });
     }
 
     // Spec 59 AC-6 (slice 3 repair): a base fetched earlier and then deleted on the origin must not resolve from the node's stale
     // remote-tracking ref; the fetch before the base check prunes.
     [Fact]
-    public async Task Run_BaseDeletedOnOriginAfterAnEarlierFetch_FailedGitErrorBase_ModelNeverStarted()
+    public async Task Run_BaseDeletedOnOriginAfterAnEarlierFetch_Verify_FailedGitErrorBase_ModelNeverStarted()
     {
         // Arrange: the branch exists, the project checkout has fetched it, then it is deleted on the origin
         var ct = TestContext.Current.CancellationToken;
@@ -177,7 +178,7 @@ public sealed class MandateBranchTests : IAsyncLifetime
         await _project.OriginGitAsync(["update-ref", "-d", "refs/heads/" + Feature], ct);
         (await _project.ResolveAsync(_project.Path, "refs/remotes/origin/" + Feature, ct)).Should().NotBeNull("the stale remote-tracking ref is the trap");
         await using ServiceProvider laptop = await LaptopAsync(ct);
-        await SubmitAsync(await GrantAsync(ct), Feature, ct);
+        await SubmitAsync(await GrantAsync(ct), Feature, ct, "verify");
 
         // Act
         await ProcessAsync(laptop, ct);
@@ -190,7 +191,7 @@ public sealed class MandateBranchTests : IAsyncLifetime
             report.Report.Reason,
             report.BodyText,
             Started = File.Exists(CapturePath),
-        }.Should().BeEquivalentTo(new { Status = ReportStatus.Failed, Reason = "git_error", BodyText = "git_error: base: origin/feature/shop not found (fatal: Needed a single revision)\n", Started = false });
+        }.Should().BeEquivalentTo(new { Status = ReportStatus.Failed, Reason = "git_error", BodyText = "git_error: base: origin/feature/shop not found; a verify step needs the branch\n", Started = false });
     }
 
     [Fact]
@@ -311,10 +312,10 @@ public sealed class MandateBranchTests : IAsyncLifetime
         return console.Stdout.Split(' ', 3)[1];
     }
 
-    private async Task<string> SubmitAsync(string mandate, string baseBranch, CancellationToken ct)
+    private async Task<string> SubmitAsync(string mandate, string baseBranch, CancellationToken ct, string kind = "build")
     {
         var (exit, console) = await _harness.RunAsync(
-            ["submit", "--to", "home-laptop", "--mandate", mandate, "--kind", "build", "--step", "slice 1", "--base", baseBranch],
+            ["submit", "--to", "home-laptop", "--mandate", mandate, "--kind", kind, "--step", "slice 1", "--base", baseBranch],
             _harness.CentralNodeJson,
             ct: ct);
         exit.Should().Be(0, console.Stderr);

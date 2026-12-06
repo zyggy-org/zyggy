@@ -1,5 +1,6 @@
 using System.Globalization;
 
+using Zyggy.Core.Bus;
 using Zyggy.Core.Envelope;
 using Zyggy.Core.Git;
 
@@ -25,9 +26,21 @@ internal sealed class WorktreeRun(GitClient git)
     /// never both apply. With <paramref name="baseBranch"/> (spec 18) the branch starts from that branch of the origin, never a local one;
     /// absent there is <c>base</c>. The start point is always a SHA, so git records no upstream in the project's config. With
     /// <paramref name="continueFrom"/> (spec 59 slice 6) the start point is <c>origin/zyggy/&lt;continueFrom&gt;</c> as fetched, after the
-    /// <c>base</c> check when both are given; a branch the origin does not have is <see cref="PrepareResult.Refused"/>.
+    /// <c>base</c> check when both are given; a branch the origin does not have is <see cref="PrepareResult.Refused"/>. A <c>base</c> the
+    /// origin lacks (spec 64 Behavior 1) is refused when protected (<see cref="MandateBranches.IsProtected"/>, with git's default branch
+    /// and <paramref name="registryDefault"/>), fails for a <paramref name="kind"/> that needs it, else starts from the default branch
+    /// (<see cref="PrepareResult.Prepared.BaseMissing"/>, <see cref="PrepareResult.Prepared.BaseLine"/>) or fails without one.
     /// </summary>
-    public async Task<PrepareResult> PrepareAsync(string project, string worktree, string jobId, string? baseBranch, NamedBranch? named, string? continueFrom, CancellationToken ct)
+    public async Task<PrepareResult> PrepareAsync(
+        string project,
+        string worktree,
+        string jobId,
+        string? baseBranch,
+        string? kind,
+        string? registryDefault,
+        NamedBranch? named,
+        string? continueFrom,
+        CancellationToken ct)
     {
         // Spec 53 Prepare step 0: a branch on a mandate job is refused before the first git command.
         if (named is { CarriesMandate: true })
@@ -55,32 +68,62 @@ internal sealed class WorktreeRun(GitClient git)
         var fetch = hasOrigin ? await git.FetchAsync(project, ct).ConfigureAwait(false) : null;
         var fetchFailed = fetch is { Succeeded: false };
 
+        var baseMissing = false;
         if (baseBranch is not null)
         {
-            // Spec 59 slice 3 (AC-6): without -q git says why the ref does not resolve; a failed fetch's own line comes first, as the cause.
-            var resolved = await git.RunAsync(project, ["rev-parse", "--verify", "refs/remotes/origin/" + baseBranch], null, ct).ConfigureAwait(false);
-            var start = resolved.Succeeded ? resolved.Stdout.Trim() : null;
-            if (start is not { Length: > 0 })
+            var start = await git.ResolveRefAsync(project, "refs/remotes/origin/" + baseBranch, ct).ConfigureAwait(false);
+            if (start is null)
             {
-                var message = FirstLine(fetchFailed ? fetch!.Stderr : null) ?? FirstLine(resolved.Stderr);
-                return new PrepareResult.Failed("base", fetchFailed, "origin/" + baseBranch + " not found" + (message is null ? string.Empty : " (" + message + ")"));
-            }
+                // Spec 64 Behavior 1, rows 2 to 5, the first that holds decides; a failed fetch's own line comes first, as the cause.
+                var fetchLine = fetchFailed ? FirstLine(fetch!.Stderr) : null;
+                var notFound = "origin/" + baseBranch + " not found" + (fetchLine is null ? string.Empty : " (" + fetchLine + ")");
+                var gitDefault = await git.DefaultBranchAsync(project, ct).ConfigureAwait(false);
+                if (MandateBranches.IsProtected(baseBranch, gitDefault, registryDefault))
+                {
+                    return new PrepareResult.Refused("base: " + baseBranch + " is a protected branch and is never created", fetchFailed);
+                }
 
-            if (continueFrom is null)
+                if (MandateBranches.NeedsTheBranch(kind))
+                {
+                    return new PrepareResult.Failed("base", fetchFailed, notFound + "; a " + kind + " step needs the branch");
+                }
+
+                baseMissing = true;
+                if (continueFrom is null)
+                {
+                    // Row 4: the default branch as an unnamed job finds it (origin/<default>, else the local one); row 5 without one.
+                    var fromOrigin = gitDefault is null ? null : await git.ResolveRefAsync(project, "refs/remotes/origin/" + gitDefault, ct).ConfigureAwait(false);
+                    var fromDefault = fromOrigin ?? (gitDefault is null ? null : await git.ResolveRefAsync(project, "refs/heads/" + gitDefault, ct).ConfigureAwait(false));
+                    if (fromDefault is null)
+                    {
+                        return new PrepareResult.Failed("base", fetchFailed, notFound + " and no default branch to start from");
+                    }
+
+                    var line = "base: " + notFound + ", started from " + (fromOrigin is null ? string.Empty : "origin/") + gitDefault + " at " + fromDefault[..7]
+                        + "; this run creates " + baseBranch + " when it pushes";
+                    return Missing(await AddAsync(project, worktree, jobId, fromDefault, fetchFailed, defaultBranch, ct).ConfigureAwait(false), line);
+                }
+            }
+            else if (continueFrom is null)
             {
                 return await AddAsync(project, worktree, jobId, start, fetchFailed, defaultBranch, ct).ConfigureAwait(false);
             }
         }
 
         // Spec 59 slice 6 (AC-9): the continued job's branch on the origin is the start point; absent there, the run is refused before
-        // any writing git command (rejected / branch_refused), as spec 53's refusals are. Spec 18's base rules apply at Finish.
+        // any writing git command (rejected / branch_refused), as spec 53's refusals are. Spec 18's base rules apply at Finish; a base the
+        // origin lacks (spec 64) is created there as for any start.
         if (continueFrom is not null)
         {
             var continued = BranchFor(continueFrom);
             var continueSha = await git.ResolveRefAsync(project, "refs/remotes/origin/" + continued, ct).ConfigureAwait(false);
-            return continueSha is null
-                ? new PrepareResult.Refused("continue: " + continued + " not found", fetchFailed)
-                : await AddAsync(project, worktree, jobId, continueSha, fetchFailed, defaultBranch, ct).ConfigureAwait(false);
+            if (continueSha is null)
+            {
+                return new PrepareResult.Refused("continue: " + continued + " not found", fetchFailed);
+            }
+
+            var added = await AddAsync(project, worktree, jobId, continueSha, fetchFailed, defaultBranch, ct).ConfigureAwait(false);
+            return baseMissing ? Missing(added, null) : added;
         }
 
         // Spec 53 Prepare step 3: a named job starts at origin/<branch> when that remote-tracking ref exists (as fetched, or stale after a
@@ -102,6 +145,10 @@ internal sealed class WorktreeRun(GitClient git)
 
         return await AddAsync(project, worktree, jobId, baseSha, fetchFailed, defaultBranch, ct).ConfigureAwait(false);
     }
+
+    // Spec 64 row 4: the run starts without its base on the origin; Finish creates it for a creating kind.
+    private static PrepareResult Missing(PrepareResult result, string? line) =>
+        result is PrepareResult.Prepared prepared ? prepared with { BaseMissing = true, BaseLine = line } : result;
 
     private static string? FirstLine(string? text) =>
         text?.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0);
@@ -241,6 +288,8 @@ internal sealed class WorktreeRun(GitClient git)
     /// (spec 18; never together with a named branch) the pushed tip of a <c>done</c> run also goes to that branch of the origin when git
     /// accepts it as a fast-forward; a refusal keeps <c>zyggy/&lt;id&gt;</c> as the result and names it, the status unchanged. A
     /// <c>failed</c> or <c>timeout</c> run never touches that branch (spec 59 AC-8). The project's default branch is never pushed this way.
+    /// When <paramref name="baseMissing"/> (spec 64 row 4) the same push creates the branch, only for a <paramref name="kind"/> that
+    /// creates it (<see cref="MandateBranches.CreatesTheBranch"/>); the body then says <c>base: created origin/&lt;b&gt;</c>.
     /// </summary>
     public async Task<WorktreeOutcome> FinishAsync(
         string project,
@@ -253,6 +302,8 @@ internal sealed class WorktreeRun(GitClient git)
         string? description,
         string? defaultBranch,
         string? baseBranch,
+        bool baseMissing,
+        string? kind,
         CancellationToken ct)
     {
         var branch = BranchFor(jobId);
@@ -355,9 +406,12 @@ internal sealed class WorktreeRun(GitClient git)
         {
             // Spec 59 slice 5 (AC-8): only a done run moves base; a failed or timed-out run keeps its work on zyggy/<id> alone.
             // Before the local branch goes: the base push sends the same local ref.
-            lines.Add(outcome == ReportStatus.Done
-                ? await PushToBaseAsync(project, branch, baseBranch, tip, ct).ConfigureAwait(false)
-                : "branch " + baseBranch + " not updated: run " + EnvelopeWire.ToWire(outcome));
+            // Spec 64 row 4: a base the origin lacks is created only by a done build or correct run, through the same push.
+            lines.Add(outcome != ReportStatus.Done
+                ? "branch " + baseBranch + " not updated: run " + EnvelopeWire.ToWire(outcome)
+                : baseMissing && !MandateBranches.CreatesTheBranch(kind)
+                    ? "branch " + baseBranch + " not created: only a build or correct step creates it"
+                    : await PushToBaseAsync(project, branch, baseBranch, tip, baseMissing, ct).ConfigureAwait(false));
         }
 
         // git refuses to delete a branch a worktree still has checked out; the next run of this job id cleans both.
@@ -374,7 +428,7 @@ internal sealed class WorktreeRun(GitClient git)
     }
 
     // Spec 18: never a default branch (the merge kind, which may, is not built); never forced, so a moved base is refused by git itself.
-    private async Task<string> PushToBaseAsync(string project, string branch, string baseBranch, string tip, CancellationToken ct)
+    private async Task<string> PushToBaseAsync(string project, string branch, string baseBranch, string tip, bool create, CancellationToken ct)
     {
         var defaultBranch = await git.DefaultBranchAsync(project, ct).ConfigureAwait(false);
         if (defaultBranch is null)
@@ -389,7 +443,7 @@ internal sealed class WorktreeRun(GitClient git)
 
         var pushed = await git.PushBranchToAsync(project, branch, baseBranch, ct).ConfigureAwait(false);
         return pushed.Succeeded
-            ? "branch " + baseBranch + " fast-forwarded to " + tip
+            ? create ? "base: created origin/" + baseBranch : "branch " + baseBranch + " fast-forwarded to " + tip
             : "branch " + baseBranch + " not updated (moved meanwhile); the result is " + branch;
     }
 
@@ -421,7 +475,14 @@ internal sealed class WorktreeRun(GitClient git)
 internal abstract record PrepareResult(bool FetchFailed)
 {
     /// <summary>The worktree exists; <paramref name="BaseSha"/> is the commit the branch is compared with. <paramref name="DefaultBranch"/> is git's default branch as Prepare found it (spec 53, the "behind" line), or <see langword="null"/>.</summary>
-    public sealed record Prepared(string BaseSha, bool FetchFailed, string? DefaultBranch = null) : PrepareResult(FetchFailed);
+    public sealed record Prepared(string BaseSha, bool FetchFailed, string? DefaultBranch = null) : PrepareResult(FetchFailed)
+    {
+        /// <summary>Gets a value indicating whether the job's <c>base</c> was not on the origin (spec 64 row 4): Finish may create it.</summary>
+        public bool BaseMissing { get; init; }
+
+        /// <summary>Gets the body line <c>base: origin/&lt;b&gt; not found, started from …</c> (spec 64 row 4), or <see langword="null"/>.</summary>
+        public string? BaseLine { get; init; }
+    }
 
     /// <summary>
     /// No worktree; the model must not start. <paramref name="Step"/> names the git step for the report body; <paramref name="Detail"/>,
