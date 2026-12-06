@@ -288,9 +288,9 @@ public sealed class MandateSubmitTests : IAsyncLifetime
     private JobSubmitter Submitter() =>
         new(Repository(), new EnvelopeSigner(_store), TestKeys.Acme1, _clock, new RecordingLogger<JobSubmitter>());
 
-    // Spec 59 AC-6: a base the origin does not have is refused when Central holds a checkout of the project.
+    // Spec 64 AC-6 (was spec 59 AC-6's refusal): a base the origin of Central's checkout lacks is submitted, with the note naming it.
     [Fact]
-    public async Task SubmitAsync_BaseAbsentOnTheOriginOfALocalCheckout_RefusedBase_NothingWritten()
+    public async Task SubmitAsync_BaseAbsentOnTheOriginOfALocalCheckout_Submitted_NoteNamesTheBranch()
     {
         // Arrange
         var ct = TestContext.Current.CancellationToken;
@@ -302,11 +302,11 @@ public sealed class MandateSubmitTests : IAsyncLifetime
         MandateSubmitOutcome outcome = await Submission(LocalCalizr).SubmitAsync(new MandateJobRequest(HomeLaptop, MandateId, MandateJobKind.Build, "slice 2", Base: Branch), ct);
 
         // Assert
-        new { outcome.Verdict, outcome.Result, Jobs = _checkout.FilesUnder(BusPaths.Jobs(Acme, HomeLaptop)).Count }.Should().BeEquivalentTo(new
+        new { Submitted = outcome.Result is Submitted, outcome.Notes, Jobs = _checkout.FilesUnder(BusPaths.Jobs(Acme, HomeLaptop)).Count }.Should().BeEquivalentTo(new
         {
-            Verdict = new MandateVerdict(MandateLimit.Base, "'" + Branch + "' does not exist on the origin of calizr"),
-            Result = (SubmitResult?)null,
-            Jobs = 0,
+            Submitted = true,
+            Notes = new[] { Branch + " is not on the origin of calizr yet: the first build step that pushes creates it from the default branch" },
+            Jobs = 1,
         });
     }
 

@@ -241,6 +241,13 @@ internal static class MandateCommand
         {
             case AskDecidePublished published:
                 await io.Out.WriteAsync(RenderGrant(published.Id, to, fields));
+
+                // Spec 64 AC-5: a branch the origin of Central's checkout lacks is granted; one note line each, after the mandate.
+                foreach (string note in published.Notes)
+                {
+                    await io.Out.WriteLineAsync("  note: " + note);
+                }
+
                 if (!published.Pushed)
                 {
                     await io.Out.WriteLineAsync("(not pushed yet: the next bus write on this machine pushes it)");
@@ -250,7 +257,9 @@ internal static class MandateCommand
                 return ExitCodes.Ok;
             case AskDecideRefused refused:
                 await io.Error.WriteLineAsync("zyggy: refused: " + refused.Field + ": " + refused.Detail);
-                return ExitCodes.Configuration;
+
+                // Spec 64 AC-5: a protected branch name is a usage error (exit 2), as the owner typed a name no mandate may carry.
+                return refused.Field == MandateGranter.ProtectedBranchField ? ExitCodes.Usage : ExitCodes.Configuration;
             default:
                 await io.Error.WriteLineAsync("zyggy: mandate not written: " + (result is AskDecideFailed failed ? failed.Stage + ": " + failed.Detail : result.GetType().Name));
                 return ExitCodes.Failed;

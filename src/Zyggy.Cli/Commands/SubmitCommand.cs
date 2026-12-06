@@ -356,6 +356,12 @@ internal static class SubmitCommand
         if (outcome.Result is Submitted or SubmitDeferred)
         {
             await io.Out.WriteLineAsync(ModelChoice.ForMandate(table, kind, given.Session).Line);
+
+            // Spec 64 AC-6: a --base the origin of Central's checkout lacks is submitted; the note goes to stderr, once.
+            foreach (string note in outcome.Notes)
+            {
+                await io.Error.WriteLineAsync("  note: " + note);
+            }
         }
 
         return exit;

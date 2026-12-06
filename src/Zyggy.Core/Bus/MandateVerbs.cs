@@ -14,6 +14,12 @@ namespace Zyggy.Core.Bus;
 /// </summary>
 public sealed partial class MandateGranter
 {
+    /// <summary>
+    /// The <see cref="AskDecideRefused.Field"/> of a grant refused for a protected branch name (spec 64 Behavior 1: the project's default
+    /// branch, <c>main</c>, <c>master</c>, <c>dev</c> or a <c>release/</c> name); its detail is <c>&lt;branch&gt; is a protected branch</c>.
+    /// </summary>
+    public const string ProtectedBranchField = "mandate branches";
+
     private readonly BusRepository _bus;
     private readonly BusInventory _inventory;
     private readonly EnvelopeSigner _signer;
@@ -44,7 +50,11 @@ public sealed partial class MandateGranter
     /// <param name="to">The machine the mandate is for.</param>
     /// <param name="fields">The mandate's fields; <c>expires</c> is judged against now as the envelope's <c>created</c>.</param>
     /// <param name="ct">Cancellation token.</param>
-    /// <returns><see cref="AskDecidePublished"/>, <see cref="AskDecideRefused"/> naming the field (<c>machine</c> off Central) or <see cref="AskDecideFailed"/>.</returns>
+    /// <returns>
+    /// <see cref="AskDecidePublished"/> whose <see cref="AskDecidePublished.Notes"/> name each branch the origin of Central's checkout of
+    /// the project lacks, <see cref="AskDecideRefused"/> naming the field (<c>machine</c> off Central, <see cref="ProtectedBranchField"/>
+    /// for a protected branch) or <see cref="AskDecideFailed"/>.
+    /// </returns>
     /// <exception cref="ArgumentNullException">Thrown when an argument is null.</exception>
     public async Task<AskDecideResult> GrantAsync(MachineName to, MandateFields fields, CancellationToken ct)
     {
@@ -56,10 +66,15 @@ public sealed partial class MandateGranter
             return new AskDecideRefused("machine", "only central grants a mandate");
         }
 
-        // Spec 59 slice 3 (AC-6, Q5): a branch the origin does not have is refused before anything is signed, when Central holds the project.
-        if (_originCheck is not null && await _originCheck.MissingAsync(fields.Project, fields.Branches, ct).ConfigureAwait(false) is { } missing)
+        // Spec 64 slice 2 (AC-5, Q3, Q5): a protected name is refused before anything is signed, also when the origin has it (a mandate never
+        // names a branch the node would refuse to create); the project's default branch counts only when Central holds the project. A branch
+        // the origin of Central's checkout lacks is granted with a note: the node's first pushing build creates it.
+        OriginBranches origin = _originCheck is null
+            ? OriginBranches.Unknown
+            : await _originCheck.InspectAsync(fields.Project, fields.Branches, ct).ConfigureAwait(false);
+        if (fields.Branches.FirstOrDefault(b => MandateBranches.IsProtected(b, origin.DefaultBranch)) is { } protectedBranch)
         {
-            return new AskDecideRefused("branches", missing);
+            return new AskDecideRefused(ProtectedBranchField, protectedBranch + " is a protected branch");
         }
 
         DateTimeOffset now = _clock.GetUtcNow();
@@ -72,9 +87,10 @@ public sealed partial class MandateGranter
 
         string path = BusPaths.EnvelopeFile(BusPaths.Mandates(me.Tenant), signed.Header.Id);
         AskDecideResult result = AskDecideSupport.Outcome(await _bus.PublishMandateAsync(signed, ct).ConfigureAwait(false), signed.Header.Id, path);
-        if (result is AskDecidePublished)
+        if (result is AskDecidePublished published)
         {
             LogGranted(signed.Header.Id.Value, to.Value, fields.Project);
+            return published with { Notes = [.. origin.Missing.Select(b => OriginBranchCheck.MissingNote(b, fields.Project))] };
         }
 
         return result;
@@ -214,7 +230,11 @@ public sealed record MandateJobRequest(
 /// <summary>What <see cref="MandateSubmission"/> did: refused with the limit named and nothing written, or the submit's own result.</summary>
 /// <param name="Verdict">The mandate check's verdict.</param>
 /// <param name="Result">The submit's result; <see langword="null"/> when the verdict refused.</param>
-public sealed record MandateSubmitOutcome(MandateVerdict Verdict, SubmitResult? Result);
+public sealed record MandateSubmitOutcome(MandateVerdict Verdict, SubmitResult? Result)
+{
+    /// <summary>Gets the lines the verb prints on stderr (spec 64 AC-6: a <c>base</c> the origin of Central's checkout lacks); empty otherwise.</summary>
+    public IReadOnlyList<string> Notes { get; init; } = [];
+}
 
 /// <summary>
 /// Central's submit under a mandate (deliverable 18, "Enforced on Central"): pulls, reads what its own checkout says about the mandate
@@ -305,14 +325,11 @@ public sealed partial class MandateSubmission
             return new MandateSubmitOutcome(new MandateVerdict(MandateLimit.Project, detail), null);
         }
 
-        // Spec 59 slice 3 (AC-6, Q5): a base the origin does not have is refused before anything is signed, when Central holds the project.
-        if (request.Base is { } baseBranch && _originCheck is not null
-            && await _originCheck.MissingAsync(fields.Project, [baseBranch], ct).ConfigureAwait(false) is { } missing)
-        {
-            var refused = new MandateVerdict(MandateLimit.Base, missing);
-            LogRefused(request.Mandate.Value, MandateRules.ToWire(MandateLimit.Base), missing);
-            return new MandateSubmitOutcome(refused, null);
-        }
+        // Spec 64 slice 2 (AC-6, Q3): a base the origin of Central's checkout lacks is submitted with a note; the node starts from the
+        // default branch and its first pushing build creates the base.
+        OriginBranches origin = request.Base is { } baseBranch && _originCheck is not null
+            ? await _originCheck.InspectAsync(fields.Project, [baseBranch], ct).ConfigureAwait(false)
+            : OriginBranches.Unknown;
 
         string body = MandateJobTemplates.Render(request.Kind, fields.Spec, fields.SpecCommit, request.Step, request.Reference);
         Models.ModelPick pick = Models.ModelChoice.ForMandate(models, request.Kind, request.Session);
@@ -332,7 +349,10 @@ public sealed partial class MandateSubmission
             Model = pick.Model,
             JobType = pick.JobType,
         };
-        return new MandateSubmitOutcome(verdict, await _submitter.SubmitAsync(job, ct).ConfigureAwait(false));
+        return new MandateSubmitOutcome(verdict, await _submitter.SubmitAsync(job, ct).ConfigureAwait(false))
+        {
+            Notes = [.. origin.Missing.Select(b => OriginBranchCheck.MissingNote(b, fields.Project))],
+        };
     }
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "refusing a submit under mandate {Mandate}: {Limit}: {Detail}")]
