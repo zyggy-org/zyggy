@@ -202,6 +202,9 @@ public sealed partial class JobRunner
         string? baseLine = null;
         // Spec 61 §5: a recovered leftover is committed with the node's identity, as Finish commits.
         var worktrees = new WorktreeRun(_git) { Recovery = new GitIdentity("zyggy (" + job.Header.To.Value + ")", job.Header.To.Value + "@zyggy.org") };
+
+        // Spec 64 Behavior 3 (Q4): a mandate job whose signed job_type is review gets the diff files and is never committed or pushed.
+        var review = fields.Mandate is not null && ReviewCeiling.IsReview(fields.JobType);
         if (fields.Worktree)
         {
             runDirectory = TranscriptPaths.WorktreeFor(nodeDir, job.Header.Tenant, job.Header.Id);
@@ -243,6 +246,10 @@ public sealed partial class JobRunner
             defaultBranch = ready.DefaultBranch;
             baseMissing = ready.BaseMissing;
             baseLine = ready.BaseLine;
+            if (review)
+            {
+                await worktrees.WriteReviewFilesAsync(project, runDirectory, id, ct).ConfigureAwait(false);
+            }
         }
 
         var minutes = fields.TimeoutMinutes ?? policy.DefaultTimeoutMinutes;
@@ -329,7 +336,7 @@ public sealed partial class JobRunner
             // Spec 53: Finish learns the run's outcome, the job's branch (an empty branch counts as absent) and its description; spec 18 its base.
             var identity = new GitIdentity("zyggy (" + machine + ")", machine + "@zyggy.org");
             var named = string.IsNullOrEmpty(fields.Branch) ? null : fields.Branch;
-            var outcome = await worktrees.FinishAsync(project, runDirectory, id, baseSha, identity, reply.Status, named, description, defaultBranch, fields.Base, baseMissing, fields.JobType, ct)
+            var outcome = await worktrees.FinishAsync(project, runDirectory, id, baseSha, identity, reply.Status, named, description, defaultBranch, fields.Base, baseMissing, fields.JobType, review, ct)
                 .ConfigureAwait(false);
 
             // Spec 64 row 4: where the run started comes first among the branch lines, also when nothing was pushed.

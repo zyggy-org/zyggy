@@ -1,6 +1,6 @@
 // fake-claude: stands in for the `claude` CLI in integration tests (tools/fake-claude/README.md).
 // 0. `auth status` (spec 07): answer from ZYGGY_FAKE_CLAUDE_AUTH and exit — no capture, no scenario.
-// 1. argument capture (optional) → 2. stdin capture (optional) → 2a. tool calls through PreToolUse hooks (optional) → 2b. file edits (optional) → 3. delay (optional) → 4. resolve scenario
+// 1. argument capture (optional) → 2. stdin capture (optional) → 2a. tool calls through PreToolUse hooks (optional) → 2b. file edits (optional) → 2c. commit (optional) → 3. delay (optional) → 4. resolve scenario
 // → 5. stream its bytes unchanged → 5b. linger (optional, the "partial output then hang" case) → 6. exit (ZYGGY_FAKE_CLAUDE_EXIT, default 0).
 // Arguments are never parsed or validated, except the two words `auth status` and, for tool calls, the JSON of `--settings`; stdin is read only when ZYGGY_FAKE_CLAUDE_STDIN_CAPTURE is set.
 using System.Diagnostics;
@@ -119,7 +119,14 @@ if (!string.IsNullOrEmpty(toolCallsText))
             && toolInput["file_path"]?.GetValue<string>() is { } readPath
             && File.Exists(Path.GetFullPath(Path.Combine(Environment.CurrentDirectory, readPath))))
         {
-            readTexts.Add(File.ReadAllText(Path.GetFullPath(Path.Combine(Environment.CurrentDirectory, readPath))).ReplaceLineEndings(" ").Trim());
+            var readText = File.ReadAllText(Path.GetFullPath(Path.Combine(Environment.CurrentDirectory, readPath)));
+            readTexts.Add(readText.ReplaceLineEndings(" ").Trim());
+
+            // Spec 64 slice 5: what the run found when it read, kept for the test (the worktree is gone once the run ends).
+            if (Environment.GetEnvironmentVariable("ZYGGY_FAKE_CLAUDE_READ_LOG") is { Length: > 0 } readLog)
+            {
+                File.AppendAllText(readLog, "== " + readPath + "\n" + readText);
+            }
         }
 
         // The hook's verdict is logged before a verb runs: the verb's own effect (a decision on the bus) is what a test waits for,
@@ -165,6 +172,20 @@ if (!string.IsNullOrEmpty(editsText))
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             File.WriteAllText(path, content + "\n", new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        }
+    }
+}
+
+// 2c. commit (spec 64 slice 5): the model committing in its working directory directly, past every hook (git add -A, git commit).
+var commitMessage = Environment.GetEnvironmentVariable("ZYGGY_FAKE_CLAUDE_COMMIT");
+if (!string.IsNullOrEmpty(commitMessage))
+{
+    foreach (string[] gitArgs in (string[][])[["add", "-A"], ["-c", "user.name=fake-claude", "-c", "user.email=fake-claude@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "--no-verify", "-m", commitMessage]])
+    {
+        if (RunGit(gitArgs) is { } gitError)
+        {
+            Console.Error.WriteLine($"fake-claude: invalid ZYGGY_FAKE_CLAUDE_COMMIT '{commitMessage}': git {(gitArgs[0] == "add" ? "add" : "commit")}: {gitError}");
+            return 5;
         }
     }
 }
@@ -332,6 +353,34 @@ static void RunZyggy(string zyggy, List<string> zyggyArgs)
     catch (System.ComponentModel.Win32Exception ex)
     {
         Console.Error.WriteLine($"fake-claude: zyggy did not start: {ex.Message}");
+    }
+}
+
+// git in the working directory; null when it exited 0, else its stderr (or that it did not start).
+static string? RunGit(string[] gitArgs)
+{
+    var info = new ProcessStartInfo("git")
+    {
+        UseShellExecute = false,
+        RedirectStandardOutput = true,
+        RedirectStandardError = true,
+    };
+    foreach (var arg in gitArgs)
+    {
+        info.ArgumentList.Add(arg);
+    }
+
+    try
+    {
+        using var process = Process.Start(info)!;
+        var stderr = process.StandardError.ReadToEndAsync();
+        process.StandardOutput.ReadToEnd();
+        process.WaitForExit();
+        return process.ExitCode == 0 ? null : stderr.Result.Trim();
+    }
+    catch (System.ComponentModel.Win32Exception ex)
+    {
+        return "did not start: " + ex.Message;
     }
 }
 

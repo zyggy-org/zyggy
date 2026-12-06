@@ -366,6 +366,103 @@ public sealed class WorktreeRunTests : IDisposable
     private Task<Model> BaseJobAsync(string baseBranch = "feature/shop", string? kind = null) =>
         JobRunnerHarness.JobAsync(new JobFields(_project.Root, Worktree: true, Base: baseBranch, JobType: kind));
 
+    // Spec 64 slice 5: a mandate job of kind review on its mandate's branch.
+    private Task<Model> ReviewJobAsync(bool mandate = true, string kind = "review") =>
+        JobRunnerHarness.JobAsync(new JobFields(_project.Root, Worktree: true, Base: "feature/shop", Mandate: mandate ? EnvelopeId.Parse("01K7QZ0000000000000000000A") : null, JobType: kind));
+
+    private string ReviewFile(Model job, string name) => Path.Join(WorktreePath(job), "artifacts", name);
+
+    // AC-11: review.base names the default branch, the merge base and the head, and is there when the model starts.
+    [Fact]
+    public async Task RunAsync_ReviewMandateJob_ReviewBaseWrittenBeforeTheModel()
+    {
+        // Arrange
+        var job = await ReviewJobAsync();
+        string? seen = null;
+        _h.Model.RunAsync(Arg.Any<ModelRunRequest>(), Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            seen = File.Exists(ReviewFile(job, "review.base")) ? File.ReadAllText(ReviewFile(job, "review.base")) : null;
+            return JobRunnerHarness.Succeeded("ok");
+        });
+
+        // Act
+        await _h.Build().RunAsync(job, CancellationToken.None);
+
+        // Assert
+        seen.Should().Be("main " + WorktreeGit.BaseSha + " " + WorktreeGit.TipSha + "\n");
+    }
+
+    // AC-11: the diff is git's own, written straight to artifacts/review.diff: no external diff, no text conversion, from the merge base.
+    [Fact]
+    public async Task RunAsync_ReviewMandateJob_DiffWrittenByGitFromTheMergeBaseWithoutExternalDiffOrTextConversion()
+    {
+        // Arrange
+        var job = await ReviewJobAsync();
+
+        // Act
+        await _h.Build().RunAsync(job, CancellationToken.None);
+
+        // Assert
+        new
+        {
+            MergeBase = Git("merge-base").Select(c => c.Arguments).ToList(),
+            Diff = Git("diff").Where(c => c.Arguments.Any(a => a.StartsWith("--output=", StringComparison.Ordinal))).Select(c => c.Arguments).ToList(),
+        }.Should().BeEquivalentTo(new
+        {
+            MergeBase = new[] { new[] { "merge-base", "refs/remotes/origin/main", WorktreeGit.TipSha } },
+            Diff = new[] { new[] { "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--output=" + ReviewFile(job, "review.diff"), WorktreeGit.BaseSha + ".." + WorktreeGit.TipSha } },
+        }, o => o.WithStrictOrdering());
+    }
+
+    // AC-19: whatever the run left in the tree, the node never commits or pushes a review run; the worktree goes, forced, with its branch.
+    [Fact]
+    public async Task RunAsync_ReviewMandateJobLeftChanges_NoCommitNoPush_WorktreeForceRemovedBranchDeleted()
+    {
+        // Arrange: a changed tracked file, a new file and a commit the run made itself
+        _git.StatusAfterRun = " M src/a.txt\0?? src/new.txt\0";
+        var job = await ReviewJobAsync();
+
+        // Act
+        var reply = await _h.Build().RunAsync(job, CancellationToken.None);
+
+        // Assert
+        new
+        {
+            reply.Status,
+            Writes = Git("add").Count + Git("commit").Count + Git("push").Count,
+            Removed = Git("worktree").Where(c => Is(c, "remove")).Select(c => c.Arguments).Single(),
+            Deleted = Git("branch").Select(c => c.Arguments).Single(),
+            reply.DiffRef,
+            reply.FilesChanged,
+        }.Should().BeEquivalentTo(new
+        {
+            Status = ReportStatus.Done,
+            Writes = 0,
+            Removed = new[] { "worktree", "remove", "--force", WorktreePath(job) },
+            Deleted = new[] { "branch", "-D", Branch(job) },
+            DiffRef = (string?)null,
+            FilesChanged = Array.Empty<string>(),
+        }, o => o.WithStrictOrdering());
+    }
+
+    // The review rules hold for a mandate job of kind review only: another kind, or job_type review without a mandate, runs as today.
+    [Theory]
+    [InlineData(true, "review", 1, 0)]
+    [InlineData(false, "review", 0, 1)]
+    [InlineData(true, "build", 0, 1)]
+    public async Task RunAsync_ReviewRulesOnlyForAMandateReviewJob(bool mandate, string kind, int mergeBases, int pushes)
+    {
+        // Arrange
+        var job = await ReviewJobAsync(mandate, kind);
+
+        // Act
+        await _h.Build().RunAsync(job, CancellationToken.None);
+
+        // Assert
+        new { MergeBases = Git("merge-base").Count, Pushes = Git("push").Count(c => c.Arguments[^1] == "refs/heads/" + Branch(job) + ":refs/heads/" + Branch(job)) }
+            .Should().BeEquivalentTo(new { MergeBases = mergeBases, Pushes = pushes });
+    }
+
     [Fact]
     public async Task RunAsync_WithBase_AddsNewBranchFromTheBaseOnOrigin()
     {

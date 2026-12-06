@@ -180,6 +180,35 @@ internal sealed class WorktreeRun(GitClient git)
             };
     }
 
+    /// <summary>
+    /// What a <c>review</c> run reads instead of a shell (spec 64 Behavior 3), written by the node after <c>worktree add</c> and before the
+    /// model: <c>artifacts/review.diff</c>, git's own diff (no external diff, no text conversion) from the merge base of
+    /// <c>origin/&lt;default&gt;</c> and the job's head to that head, and <c>artifacts/review.base</c>, one line
+    /// <c>&lt;default&gt; &lt;merge base&gt; &lt;head&gt;</c>. Without a default branch, a head or a merge base nothing is written; the run
+    /// still starts (the template says the diff may be absent).
+    /// </summary>
+    public async Task WriteReviewFilesAsync(string project, string worktree, string jobId, CancellationToken ct)
+    {
+        var defaultBranch = await git.DefaultBranchAsync(project, ct).ConfigureAwait(false);
+        var head = await git.RevParseAsync(project, "refs/heads/" + BranchFor(jobId), ct).ConfigureAwait(false);
+        if (defaultBranch is null || head is null)
+        {
+            return;
+        }
+
+        var mergeBase = await git.RunAsync(project, ["merge-base", "refs/remotes/origin/" + defaultBranch, head], null, ct).ConfigureAwait(false);
+        if (!mergeBase.Succeeded || mergeBase.Stdout.Trim() is not { Length: > 0 } from)
+        {
+            return;
+        }
+
+        var artifacts = Path.Join(worktree, "artifacts");
+        Directory.CreateDirectory(artifacts);
+        await git.RunAsync(project, ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--output=" + Path.Join(artifacts, "review.diff"), from + ".." + head], null, ct)
+            .ConfigureAwait(false);
+        await File.WriteAllTextAsync(Path.Join(artifacts, "review.base"), defaultBranch + " " + from + " " + head + "\n", ct).ConfigureAwait(false);
+    }
+
     /// <summary>The message a recovered leftover's commit carries (spec 61 §5).</summary>
     public static string RecoveredMessage(string jobId) => "zyggy job " + jobId + " (recovered)\n";
 
@@ -290,6 +319,8 @@ internal sealed class WorktreeRun(GitClient git)
     /// <c>failed</c> or <c>timeout</c> run never touches that branch (spec 59 AC-8). The project's default branch is never pushed this way.
     /// When <paramref name="baseMissing"/> (spec 64 row 4) the same push creates the branch, only for a <paramref name="kind"/> that
     /// creates it (<see cref="MandateBranches.CreatesTheBranch"/>); the body then says <c>base: created origin/&lt;b&gt;</c>.
+    /// A <paramref name="review"/> run (spec 64 Behavior 3) is never committed or pushed and moves no branch, whatever its tree holds:
+    /// the worktree is removed (forced, as it may hold changes) and its local branch deleted, as for an unchanged run.
     /// </summary>
     public async Task<WorktreeOutcome> FinishAsync(
         string project,
@@ -304,9 +335,21 @@ internal sealed class WorktreeRun(GitClient git)
         string? baseBranch,
         bool baseMissing,
         string? kind,
+        bool review,
         CancellationToken ct)
     {
         var branch = BranchFor(jobId);
+        if (review)
+        {
+            var discarded = (await git.RunAsync(project, ["worktree", "remove", "--force", worktree], null, ct).ConfigureAwait(false)).Succeeded;
+            if (discarded)
+            {
+                await git.DeleteBranchAsync(project, branch, ct).ConfigureAwait(false);
+            }
+
+            return new WorktreeOutcome([], null, null, null) { RemoveFailed = !discarded };
+        }
+
         var status = await git.StatusPorcelainAsync(worktree, ct).ConfigureAwait(false);
         if (!status.Succeeded)
         {
