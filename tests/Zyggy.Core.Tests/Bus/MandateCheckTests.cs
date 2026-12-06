@@ -829,6 +829,137 @@ public sealed class MandateCheckTests : IAsyncLifetime
         verdict.Should().Be(new MandateVerdict(MandateLimit.Tool, "'Grep' is not in the mandate's allowed_tools"));
     }
 
+    // Spec 64 AC-13: what the step cap counts, one row per shape of one earlier entry of step "slice 2" under max_jobs_per_step 1.
+    // "pre-model": a failed report without model and num_turns; "turns-only": a report with num_turns and no model (the model ran).
+    public static TheoryData<string, bool> StepCountRows() => new()
+    {
+        { "build report", true },
+        { "pre-model build report", false },
+        { "turns-only build report", true },
+        { "rejected build report", false },
+        { "brief report", false },
+        { "open brief job", false },
+        { "open build job", true },
+        { "open job without job_type", true },
+        { "report without job_type", true },
+        { "review report", true },
+    };
+
+    // AC-13
+    [Theory]
+    [MemberData(nameof(StepCountRows))]
+    public async Task CheckSubmit_StepCap_CountsOnlyRunsOfTheStepThatAreNotBriefAndStartedTheModel(string earlier, bool counts)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await DropMandateAsync(Fields with { MaxJobs = 20, MaxJobsPerStep = 1 }, ct);
+        await DropStepEntryAsync(earlier, ct);
+
+        // Act
+        MandateVerdict verdict = MandateRules.CheckSubmit(await LedgerAsync(ct), Submit, Now);
+
+        // Assert
+        verdict.Limit.Should().Be(counts ? MandateLimit.StepCap : null, verdict.Detail);
+    }
+
+    // AC-13
+    [Theory]
+    [MemberData(nameof(StepCountRows))]
+    public async Task CheckIntake_StepCap_CountsOnlyRunsOfTheStepThatAreNotBriefAndStartedTheModel(string earlier, bool counts)
+    {
+        // Arrange: the job under check sits in jobs/ and is not counted against itself
+        var ct = TestContext.Current.CancellationToken;
+        await DropMandateAsync(Fields with { MaxJobs = 20, MaxJobsPerStep = 1 }, ct);
+        await DropStepEntryAsync(earlier, ct);
+        Model job = await DropJobAsync(BusFolder.Jobs, Now.AddMinutes(-1), ct, jobType: "build");
+
+        // Act
+        MandateVerdict verdict = MandateRules.CheckIntake(await LedgerAsync(ct), job, HomeLaptop, Now);
+
+        // Assert
+        verdict.Limit.Should().Be(counts ? MandateLimit.StepCap : null, verdict.Detail);
+    }
+
+    // AC-13: the brief and the pre-model failure are left out of the step count only; max_jobs and the hourly cap count them.
+    [Theory]
+    [InlineData("submit max_jobs", MandateLimit.TotalCap)]
+    [InlineData("submit max_jobs_per_hour", MandateLimit.HourlyCap)]
+    [InlineData("intake max_jobs", MandateLimit.TotalCap)]
+    public async Task Check_BriefAndPreModelFailure_CountTowardMaxJobsAndTheHourlyCap(string check, MandateLimit expected)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await DropMandateAsync(Fields with { MaxJobs = check.EndsWith("max_jobs", StringComparison.Ordinal) ? 2 : 20, MaxJobsPerHour = check.EndsWith("hour", StringComparison.Ordinal) ? 2 : 60 }, ct);
+        await DropStepEntryAsync("brief report", ct);
+        await DropStepEntryAsync("pre-model build report", ct);
+        Model job = await DropJobAsync(BusFolder.Jobs, Now.AddMinutes(-1), ct, step: "slice 3", jobType: "build");
+        MandateLedger ledger = await LedgerAsync(ct);
+
+        // Act
+        MandateVerdict verdict = check.StartsWith("intake", StringComparison.Ordinal)
+            ? MandateRules.CheckIntake(ledger, job, HomeLaptop, Now)
+            : MandateRules.CheckSubmit(ledger, Submit with { Step = "slice 3" }, Now);
+
+        // Assert
+        verdict.Limit.Should().Be(expected, verdict.Detail);
+    }
+
+    // AC-12, AC-13: the refusal names the counted jobs per kind, only kinds with a count, build, verify, correct, review first.
+    [Fact]
+    public async Task CheckSubmit_StepCapReached_DetailNamesTheCountsPerKind()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await DropMandateAsync(Fields with { MaxJobs = 20, MaxJobsPerStep = 5 }, ct);
+        await DropStepEntryAsync("review report", ct);
+        await DropStepEntryAsync("build report", ct);
+        await DropStepEntryAsync("brief report", ct);
+        await DropStepEntryAsync("open build job", ct);
+        await DropStepEntryAsync("report without job_type", ct);
+        await DropReportAsync(ReportStatus.Done, Now.AddMinutes(-20), ct, jobType: "merge");
+
+        // Act
+        MandateVerdict verdict = MandateRules.CheckSubmit(await LedgerAsync(ct), Submit, Now);
+
+        // Assert
+        verdict.Should().Be(new MandateVerdict(
+            MandateLimit.StepCap,
+            "step 'slice 2' has had its 5 job(s): build 2, review 1, merge 1, without job_type 1 (brief and runs that failed before the model are not counted)"));
+    }
+
+    /// <summary>One earlier entry of step "slice 2" in the shape <paramref name="what"/> names (<see cref="StepCountRows"/>).</summary>
+    private async Task DropStepEntryAsync(string what, CancellationToken ct)
+    {
+        DateTimeOffset at = Now.AddMinutes(-30);
+        switch (what)
+        {
+            case "open brief job":
+                await DropJobAsync(BusFolder.Claimed, at, ct, jobType: "brief");
+                break;
+            case "open build job":
+                await DropJobAsync(BusFolder.Claimed, at, ct, jobType: "build");
+                break;
+            case "open job without job_type":
+                await DropJobAsync(BusFolder.Claimed, at, ct);
+                break;
+            case "pre-model build report":
+                await DropReportAsync(ReportStatus.Failed, at, ct, reason: "git_error", modelStarted: false, jobType: "build");
+                break;
+            case "turns-only build report":
+                await DropReportAsync(ReportStatus.Timeout, at, ct, reason: "timeout", modelStarted: false, numTurns: 30, jobType: "build");
+                break;
+            case "rejected build report":
+                await DropReportAsync(ReportStatus.Rejected, at, ct, reason: "branch_refused", modelStarted: false, jobType: "build");
+                break;
+            case "report without job_type":
+                await DropReportAsync(ReportStatus.Done, at, ct);
+                break;
+            default:
+                await DropReportAsync(ReportStatus.Done, at, ct, jobType: what.Split(' ')[0]);
+                break;
+        }
+    }
+
     /// <summary>
     /// The job a continue names, in the shape <paramref name="what"/> asks for; "unknown" drops nothing; "self" drops the job under
     /// check itself (id <paramref name="self"/>, continuing from its own id) in jobs/claimed/.
@@ -893,9 +1024,17 @@ public sealed class MandateCheckTests : IAsyncLifetime
 
     /// <summary>A signed job under the mandate dropped in home-laptop's jobs/, jobs/claimed/ or jobs/rejected/.</summary>
     private async Task<Model> DropJobAsync(
-        BusFolder folder, DateTimeOffset created, CancellationToken ct, string step = "slice 2", EnvelopeId? mandate = null, bool noMandate = false, EnvelopeId? id = null, EnvelopeId? continueFrom = null)
+        BusFolder folder,
+        DateTimeOffset created,
+        CancellationToken ct,
+        string step = "slice 2",
+        EnvelopeId? mandate = null,
+        bool noMandate = false,
+        EnvelopeId? id = null,
+        EnvelopeId? continueFrom = null,
+        string? jobType = null)
     {
-        JobFields fields = JobOf(step, mandate) with { Continue = continueFrom };
+        JobFields fields = JobOf(step, mandate) with { Continue = continueFrom, JobType = jobType };
         Model job = await SignedJobAsync(noMandate ? fields with { Mandate = null } : fields, created, ct, id);
         string directory = folder switch
         {
@@ -919,13 +1058,14 @@ public sealed class MandateCheckTests : IAsyncLifetime
         EnvelopeId? mandate = null,
         EnvelopeId? job = null,
         bool modelStarted = true,
-        int? numTurns = null)
+        int? numTurns = null,
+        string? jobType = null)
     {
         // Spec 59 Q5: a report of a run where the model started carries model and num_turns; a pre-model failure carries neither.
         EnvelopeId id = NextId(created);
         Model report = Model.CreateReport(
             new EnvelopeHeader(Acme, id, HomeLaptop, Central, created, EnvelopePriority.Normal, job ?? NextId(created.AddMinutes(-2))),
-            new ReportFields(status, reason, NumTurns: numTurns ?? (modelStarted ? 7 : null), Model: modelStarted ? "claude-test" : null, Mandate: mandate ?? MandateId, Step: step),
+            new ReportFields(status, reason, NumTurns: numTurns ?? (modelStarted ? 7 : null), Model: modelStarted ? "claude-test" : null, Mandate: mandate ?? MandateId, Step: step, JobType: jobType),
             Encoding.UTF8.GetBytes(body));
         string folder = archived ? BusPaths.Archive(Acme, created.Year, created.Month) : BusPaths.Reports(Acme, HomeLaptop);
         _checkout.Drop(BusPaths.EnvelopeFile(folder, id), await SignedAsync(report, ct));
