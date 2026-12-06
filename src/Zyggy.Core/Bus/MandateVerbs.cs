@@ -234,6 +234,12 @@ public sealed record MandateSubmitOutcome(MandateVerdict Verdict, SubmitResult? 
 {
     /// <summary>Gets the lines the verb prints on stderr (spec 64 AC-6: a <c>base</c> the origin of Central's checkout lacks); empty otherwise.</summary>
     public IReadOnlyList<string> Notes { get; init; } = [];
+
+    /// <summary>
+    /// Gets the mandate's one branch when the job took it as its <c>base</c> because none was given (spec 64 Behavior 2, AC-7); the verb
+    /// prints <c>  base: &lt;b&gt; (the mandate's branch)</c>. <see langword="null"/> when a base was given, or none was added.
+    /// </summary>
+    public string? DefaultedBase { get; init; }
 }
 
 /// <summary>
@@ -302,6 +308,13 @@ public sealed partial class MandateSubmission
         MandateLedger ledger = await _inventory.MandateLedgerAsync(request.Mandate, ct).ConfigureAwait(false);
         IReadOnlyList<string> capabilities = await _inventory.CapabilitiesAsync(request.To, ct).ConfigureAwait(false);
         MandateFields? fields = ledger.Mandate?.Mandate;
+
+        // Spec 64 Behavior 2 (AC-7, Q1): without --base a worktree job that continues no earlier job goes to the mandate's one branch,
+        // filled in before the check so the woken supervisor run gets it too; with two or more branches it must name one.
+        IReadOnlyList<string> branches = fields?.Branches ?? [];
+        bool mayDefault = request.Base is null && !request.Session && request.Continue is null;
+        string? defaulted = mayDefault && branches.Count == 1 ? branches[0] : null;
+        request = request with { Base = request.Base ?? defaulted };
         var check = new MandateSubmit(
             request.To,
             fields?.Project ?? string.Empty,
@@ -318,6 +331,13 @@ public sealed partial class MandateSubmission
         {
             LogRefused(request.Mandate.Value, MandateRules.ToWire(verdict.Limit!.Value), verdict.Detail!);
             return new MandateSubmitOutcome(verdict, null);
+        }
+
+        if (mayDefault && branches.Count > 1)
+        {
+            var refused = new MandateVerdict(MandateLimit.Base, "the mandate has " + branches.Count.ToString(System.Globalization.CultureInfo.InvariantCulture) + " branches, give --base, one of " + string.Join(", ", branches));
+            LogRefused(request.Mandate.Value, MandateRules.ToWire(MandateLimit.Base), refused.Detail!);
+            return new MandateSubmitOutcome(refused, null);
         }
 
         if (!ProjectReference.TryParse(fields!.Project, out ProjectReference project, out string? detail))
@@ -352,6 +372,7 @@ public sealed partial class MandateSubmission
         return new MandateSubmitOutcome(verdict, await _submitter.SubmitAsync(job, ct).ConfigureAwait(false))
         {
             Notes = [.. origin.Missing.Select(b => OriginBranchCheck.MissingNote(b, fields.Project))],
+            DefaultedBase = defaulted,
         };
     }
 

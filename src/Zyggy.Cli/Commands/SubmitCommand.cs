@@ -37,7 +37,7 @@ internal static class SubmitCommand
         var reference = new Option<string?>("--ref") { Description = "With --mandate: the id the template names (the verify report for --kind correct). With --fetch: the branch to read (the project's default branch when absent)." };
         var fetch = new Option<string?>("--fetch") { Description = "A fetch job: the node reads this repository-relative file at origin/<--ref> and attaches it to its report; no model runs." };
         var commandName = new Option<string?>("--command") { Description = "A command job: the node runs the argv this name has in its own node.json commands, in the project folder, without a shell; no model runs." };
-        var baseBranch = new Option<string?>("--base") { Description = "With --mandate: the branch the job starts from and pushes back to; one of the mandate's branches." };
+        var baseBranch = new Option<string?>("--base") { Description = "With --mandate: the branch the job starts from and pushes back to; one of the mandate's branches. Without it a mandate with one branch gives that branch (not with --session or --continue); a mandate with two or more needs it." };
         var session = new Option<bool>("--session") { Description = "With --mandate: deliver the task into a live session (the mandate must allow sessions)." };
         var maxTurns = new Option<int?>("--max-turns") { Description = "A model job's own turn limit (at least 1); the node lowers it to its claude.maxTurns and says so." };
         var continueFrom = new Option<string?>("--continue") { Description = "With --worktree: start from branch zyggy/<job-id> of this earlier job on the project's origin (also under a mandate, same step)." };
@@ -356,6 +356,12 @@ internal static class SubmitCommand
         if (outcome.Result is Submitted or SubmitDeferred)
         {
             await io.Out.WriteLineAsync(ModelChoice.ForMandate(table, kind, given.Session).Line);
+
+            // Spec 64 AC-7: without --base the job went to the mandate's one branch; say so.
+            if (outcome.DefaultedBase is { } defaulted)
+            {
+                await io.Out.WriteLineAsync("  base: " + defaulted + " (the mandate's branch)");
+            }
 
             // Spec 64 AC-6: a --base the origin of Central's checkout lacks is submitted; the note goes to stderr, once.
             foreach (string note in outcome.Notes)
