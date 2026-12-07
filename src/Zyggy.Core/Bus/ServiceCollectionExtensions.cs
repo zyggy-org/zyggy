@@ -128,9 +128,10 @@ public static class ServiceCollectionExtensions
     /// Only Central's node calls this.
     /// </summary>
     /// <param name="services">The service collection.</param>
+    /// <param name="memory">The memory paths of Central's pickup: a memory question (deliverable 48) is answered from them; <see langword="null"/>: none is.</param>
     /// <returns><paramref name="services"/>.</returns>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="services"/> is null.</exception>
-    public static IServiceCollection AddSupervisorWake(this IServiceCollection services)
+    public static IServiceCollection AddSupervisorWake(this IServiceCollection services, MemoryPaths? memory = null)
     {
         ArgumentNullException.ThrowIfNull(services);
         services.AddOptions<JobRunnerOptions>();
@@ -166,7 +167,11 @@ public static class ServiceCollectionExtensions
                     nodeDir,
                     runs.HookExecutable ?? TranscriptPaths.DefaultHookExecutable(),
                     runs.ModelEnvironment,
-                    runs.TimeoutOverride),
+                    runs.TimeoutOverride)
+                {
+                    RecallReach = node.RecallReach,
+                    PrincipalDirectory = memory?.PrincipalDirectory,
+                },
                 sp.GetRequiredService<TimeProvider>(),
                 log,
                 sp.GetRequiredService<SettingsInUse>(),
@@ -201,7 +206,11 @@ public static class ServiceCollectionExtensions
         return (new MailNotifier(parts.Tokens, parts.Http, session.Configuration.Mailbox), null);
     }
 
-    private static (IGraphReader? Reader, string? Error) OpenGraphReader(
+    /// <summary>
+    /// The instance's read-only Graph reader (spec 41 A13; spec 46 slice 9 for the node's follow-up check), no throttling retries; a load
+    /// error is the reason it is absent.
+    /// </summary>
+    internal static (IGraphReader? Reader, string? Error) OpenGraphReader(
         IReadOnlyDictionary<string, string?> environment, TimeProvider clock, IProcessRunner processes, ItemDriveOptions options)
     {
         var context = new M365VerbContext(environment, clock, TimeZoneInfo.FindSystemTimeZoneById, processes, options.GraphHandlerFactory?.Invoke(), options.CheckKeyOwnership);
@@ -408,6 +417,10 @@ public static class ServiceCollectionExtensions
                 log,
                 OriginBranchCheckOf(sp));
         });
+        // Deliverable 48: Central's problem intake and register. Resolving without the secret patterns throws (the verb registers them first — fail closed).
+        services.TryAddSingleton(sp => new Problems.ProblemIntake(sp.GetRequiredService<NodeConfiguration>(), sp.GetRequiredService<SecretPatterns>()));
+        services.TryAddSingleton(sp => new Problems.ProblemRegister(sp.GetRequiredService<NodeConfiguration>(), sp.GetRequiredService<TimeProvider>()));
+
         // Deliverable 41: the item sender. Resolving without a KeyId, the secret patterns or ItemSubmitterOptions throws (the verb registers them first — fail closed).
         services.TryAddSingleton(sp =>
         {

@@ -27,6 +27,21 @@ public sealed partial class BusInventory
         DateTimeOffset now = _clock.GetUtcNow();
         var machines = new List<MachineWork>();
         int notShown = 0;
+
+        // Spec 62 slice 5 (e): Central archives reports within seconds, so a machine's last report is looked for in the archive too.
+        var archived = new List<(string Path, EnvelopeId Id, MachineName? From)>();
+        foreach (string month in ArchiveMonths.Folders(_root, _me.Tenant))
+        {
+            foreach ((string path, EnvelopeId id) in Envelopes(month))
+            {
+                PeekedHeader? peeked = EnvelopeParser.PeekHeader(File.ReadAllBytes(BusPaths.Resolve(_root, path)));
+                if (peeked?.Type == EnvelopeType.Report)
+                {
+                    archived.Add((path, id, peeked.From));
+                }
+            }
+        }
+
         foreach (MachineName machine in Machines())
         {
             // An answered question left the folder in its decision's commit, so what is here is open; one that does not verify, or
@@ -67,12 +82,7 @@ public sealed partial class BusInventory
                 }
             }
 
-            EnvelopeSummary? lastReport = null;
-            if (Envelopes(BusPaths.Reports(_me.Tenant, machine)).OrderBy(e => e.Id.Value, StringComparer.Ordinal).LastOrDefault() is { Path: not null } newest)
-            {
-                (lastReport, _) = await SummariseAsync(newest.Path, newest.Id, ct).ConfigureAwait(false);
-            }
-
+            EnvelopeSummary? lastReport = await LastReportAsync(machine, archived, ct).ConfigureAwait(false);
             if (sessions.Count > 0 || jobs.Count > 0 || questions.Count > 0 || lastReport is not null)
             {
                 machines.Add(new MachineWork(machine, [.. sessions.OrderByDescending(s => s.Status.Activity)], jobs, lastReport) { Questions = questions });
@@ -80,6 +90,26 @@ public sealed partial class BusInventory
         }
 
         return new WorkBoard(now, machines, notShown);
+    }
+
+    /// <summary>
+    /// Spec 62 slice 5 (AC-10): the newest verified report sent by <paramref name="machine"/>, across its live <c>reports/</c> folder and
+    /// the archived reports whose header names it, by id; candidates are verified newest first and the first that verifies is the answer.
+    /// </summary>
+    private async Task<EnvelopeSummary?> LastReportAsync(MachineName machine, List<(string Path, EnvelopeId Id, MachineName? From)> archived, CancellationToken ct)
+    {
+        IEnumerable<(string Path, EnvelopeId Id)> candidates = Envelopes(BusPaths.Reports(_me.Tenant, machine))
+            .Concat(archived.Where(a => a.From == machine).Select(a => (a.Path, a.Id)));
+        foreach ((string path, EnvelopeId id) in candidates.OrderByDescending(c => c.Id.Value, StringComparer.Ordinal))
+        {
+            (EnvelopeSummary summary, Envelope.Envelope? verified) = await SummariseAsync(path, id, ct).ConfigureAwait(false);
+            if (verified?.Type == EnvelopeType.Report && verified.Header.From == machine)
+            {
+                return summary;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>Silent when the status file is 60 minutes old or more; otherwise working while the last turn ended less than 10 minutes ago, else idle.</summary>

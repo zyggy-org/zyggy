@@ -43,6 +43,24 @@ internal interface IGraphReader
     /// <summary>Every Sent Items message sent at or after <paramref name="sinceIso"/>, as conversation markers; pages followed under the mailbox only.</summary>
     Task<GraphRead<IReadOnlyList<SentMarker>>> SentSinceAsync(string sinceIso, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Spec 46: the Sent Items copies sent from <paramref name="fromIso"/> to <paramref name="toIso"/> with subject, recipients,
+    /// <c>conversationId</c> and <c>internetMessageId</c>; metadata only, never a body.
+    /// </summary>
+    Task<GraphRead<IReadOnlyList<SentCopy>>> SentCopiesAsync(string fromIso, string toIso, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Spec 46 (Q6 option a): the Inbox messages of class <c>REPORT.IPM.Note.NDR</c> received at or after <paramref name="sinceIso"/>,
+    /// through an extended-property filter; subject, received time and <c>conversationId</c> only, never a body.
+    /// </summary>
+    Task<GraphRead<IReadOnlyList<NdrMessage>>> NdrsSinceAsync(string sinceIso, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Spec 46 (reply watch, Q7): the messages of conversation <paramref name="conversationId"/> in every folder of the mailbox; sender and
+    /// received time only, never a body. Pages followed under the mailbox only.
+    /// </summary>
+    Task<GraphRead<IReadOnlyList<ConversationMessage>>> ConversationAsync(string conversationId, CancellationToken cancellationToken);
+
     /// <summary>Where a message is now (its folder), or <see cref="MessageLocation.Absent"/> for a 404.</summary>
     Task<GraphRead<MessageLocation>> MessageLocationAsync(string messageId, CancellationToken cancellationToken);
 
@@ -367,6 +385,76 @@ internal sealed partial class GraphReader(GraphTokenClient tokens, GraphHttp htt
         }
 
         return GraphRead<IReadOnlyList<SentMarker>>.Fail(new GraphFailure(6, $"Sent Items listing did not end within {MaxSentPages} pages"));
+    }
+
+    public async Task<GraphRead<IReadOnlyList<SentCopy>>> SentCopiesAsync(string fromIso, string toIso, CancellationToken cancellationToken)
+    {
+        var url = $"{Mailbox}/mailFolders/sentitems/messages?$filter=sentDateTime%20ge%20{fromIso}%20and%20sentDateTime%20le%20{toIso}"
+            + $"&$select=subject,toRecipients,ccRecipients,sentDateTime,conversationId,internetMessageId&$top={Page}";
+        var page = await CallAsync(url, None, cancellationToken).ConfigureAwait(false);
+        if (page.Failure is not null)
+        {
+            return GraphRead<IReadOnlyList<SentCopy>>.Fail(page.Failure);
+        }
+
+        static List<string> Recipients(JsonElement m, string name) =>
+            m.TryGetProperty(name, out var list) && list.ValueKind == JsonValueKind.Array
+                ? [.. list.EnumerateArray().Select(Address).OfType<string>().Select(a => a.ToLowerInvariant())]
+                : [];
+
+        return GraphRead<IReadOnlyList<SentCopy>>.Ok(
+        [
+            .. Values(page.Value!.Body).Select(m => new SentCopy(
+                Str(m, "subject"), Recipients(m, "toRecipients"), Recipients(m, "ccRecipients"), Str(m, "sentDateTime"), Str(m, "conversationId"), Str(m, "internetMessageId"))),
+        ]);
+    }
+
+    public async Task<GraphRead<IReadOnlyList<NdrMessage>>> NdrsSinceAsync(string sinceIso, CancellationToken cancellationToken)
+    {
+        // PR_MESSAGE_CLASS (String 0x001A): Exchange's non-delivery report class, language-independent and without reading a body.
+        var url = $"{Mailbox}/mailFolders/inbox/messages?$filter=receivedDateTime%20ge%20{sinceIso}"
+            + "%20and%20singleValueExtendedProperties/any(ep:ep/id%20eq%20'String%200x001A'%20and%20ep/value%20eq%20'REPORT.IPM.Note.NDR')"
+            + $"&$select=subject,receivedDateTime,conversationId&$top={Page}";
+        var page = await CallAsync(url, None, cancellationToken).ConfigureAwait(false);
+        return page.Failure is not null
+            ? GraphRead<IReadOnlyList<NdrMessage>>.Fail(page.Failure)
+            : GraphRead<IReadOnlyList<NdrMessage>>.Ok(
+            [
+                .. Values(page.Value!.Body).Select(m => new NdrMessage(Str(m, "subject"), Str(m, "receivedDateTime"), Str(m, "conversationId"))),
+            ]);
+    }
+
+    public async Task<GraphRead<IReadOnlyList<ConversationMessage>>> ConversationAsync(string conversationId, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(conversationId);
+        var quoted = Uri.EscapeDataString(conversationId.Replace("'", "''", StringComparison.Ordinal));
+        var url = $"{Mailbox}/messages?$filter=conversationId%20eq%20'{quoted}'&$select=from,receivedDateTime&$top={Page}";
+        var messages = new List<ConversationMessage>();
+        for (var pages = 0; pages < MaxSentPages; pages++)
+        {
+            var page = await CallAsync(url, None, cancellationToken).ConfigureAwait(false);
+            if (page.Failure is not null)
+            {
+                return GraphRead<IReadOnlyList<ConversationMessage>>.Fail(page.Failure);
+            }
+
+            using var document = JsonDocument.Parse(page.Value!.Body);
+            messages.AddRange(Values(document.RootElement).Select(m => new ConversationMessage(
+                (Address(m.TryGetProperty("from", out var from) ? from : default) ?? string.Empty).ToLowerInvariant(), Str(m, "receivedDateTime"))));
+            if (Text(document.RootElement, "@odata.nextLink") is not { Length: > 0 } next)
+            {
+                return GraphRead<IReadOnlyList<ConversationMessage>>.Ok(messages);
+            }
+
+            if (!next.StartsWith(Mailbox + "/", StringComparison.Ordinal))
+            {
+                return GraphRead<IReadOnlyList<ConversationMessage>>.Fail(new GraphFailure(6, "Graph returned a next page outside the mailbox"));
+            }
+
+            url = next;
+        }
+
+        return GraphRead<IReadOnlyList<ConversationMessage>>.Fail(new GraphFailure(6, $"conversation listing did not end within {MaxSentPages} pages"));
     }
 
     public async Task<GraphRead<MessageLocation>> MessageLocationAsync(string messageId, CancellationToken cancellationToken)

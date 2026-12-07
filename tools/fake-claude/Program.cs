@@ -1,6 +1,6 @@
 // fake-claude: stands in for the `claude` CLI in integration tests (tools/fake-claude/README.md).
 // 0. `auth status` (spec 07): answer from ZYGGY_FAKE_CLAUDE_AUTH and exit — no capture, no scenario.
-// 1. argument capture (optional) → 2. stdin capture (optional) → 2a. tool calls through PreToolUse hooks (optional) → 2b. file edits (optional) → 2c. commit (optional) → 3. delay (optional) → 4. resolve scenario
+// 1. argument capture (optional) → 2. stdin capture (optional) → 2a. tool calls through PreToolUse hooks (optional) → 2b. file edits (optional) → 2c. commit (optional) → 2d. git commands (optional) → 3. delay (optional) → 4. resolve scenario
 // → 5. stream its bytes unchanged → 5b. linger (optional, the "partial output then hang" case) → 6. exit (ZYGGY_FAKE_CLAUDE_EXIT, default 0).
 // Arguments are never parsed or validated, except the two words `auth status` and, for tool calls, the JSON of `--settings`; stdin is read only when ZYGGY_FAKE_CLAUDE_STDIN_CAPTURE is set.
 using System.Diagnostics;
@@ -182,10 +182,26 @@ if (!string.IsNullOrEmpty(commitMessage))
 {
     foreach (string[] gitArgs in (string[][])[["add", "-A"], ["-c", "user.name=fake-claude", "-c", "user.email=fake-claude@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "--no-verify", "-m", commitMessage]])
     {
-        if (RunGit(gitArgs) is { } gitError)
+        var (commitExit, commitError) = RunGit([.. gitArgs]);
+        if (commitExit != 0)
         {
-            Console.Error.WriteLine($"fake-claude: invalid ZYGGY_FAKE_CLAUDE_COMMIT '{commitMessage}': git {(gitArgs[0] == "add" ? "add" : "commit")}: {gitError}");
+            Console.Error.WriteLine($"fake-claude: invalid ZYGGY_FAKE_CLAUDE_COMMIT '{commitMessage}': git {(gitArgs[0] == "add" ? "add" : "commit")}: {(commitExit == -1 ? "did not start: " : string.Empty)}{commitError.Trim()}");
             return 5;
+        }
+    }
+}
+
+// 2d. git (spec 62 slice 2): the model running git in its working directory after its edits — committing, switching branch.
+var gitText = Environment.GetEnvironmentVariable("ZYGGY_FAKE_CLAUDE_GIT");
+if (!string.IsNullOrEmpty(gitText))
+{
+    foreach (var line in gitText.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+    {
+        var (gitExit, gitError) = RunGit([.. line.Split('\t')]);
+        if (gitExit != 0)
+        {
+            Console.Error.WriteLine($"fake-claude: git {line.Replace('\t', ' ')} exit {gitExit}: {gitError.Trim()}");
+            return 6;
         }
     }
 }
@@ -356,12 +372,13 @@ static void RunZyggy(string zyggy, List<string> zyggyArgs)
     }
 }
 
-// git in the working directory; null when it exited 0, else its stderr (or that it did not start).
-static string? RunGit(string[] gitArgs)
+// One scripted git command in the fake's own working directory and environment; git's exit code and stderr (-1 when it did not start).
+static (int Exit, string Error) RunGit(List<string> gitArgs)
 {
     var info = new ProcessStartInfo("git")
     {
         UseShellExecute = false,
+        RedirectStandardInput = true,
         RedirectStandardOutput = true,
         RedirectStandardError = true,
     };
@@ -373,14 +390,15 @@ static string? RunGit(string[] gitArgs)
     try
     {
         using var process = Process.Start(info)!;
+        process.StandardInput.Close();
         var stderr = process.StandardError.ReadToEndAsync();
         process.StandardOutput.ReadToEnd();
         process.WaitForExit();
-        return process.ExitCode == 0 ? null : stderr.Result.Trim();
+        return (process.ExitCode, stderr.Result);
     }
     catch (System.ComponentModel.Win32Exception ex)
     {
-        return "did not start: " + ex.Message;
+        return (-1, ex.Message);
     }
 }
 

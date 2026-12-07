@@ -82,7 +82,7 @@ public sealed class JobHookRoundTripTests : IAsyncLifetime
         }.Should().BeEquivalentTo(new
         {
             Status = ReportStatus.Done,
-            BlockedLine = "blocked: 1 tool call(s) outside this job's rules (first: Write: write outside the project)",
+            BlockedLine = "blocked: 1 tool call(s) outside this job's rules (Write: write outside the project ×1)",
             OutsideWritten = false,
             Inside = "kept",
             Log = "blocked Write\nallowed Write\n",
@@ -102,7 +102,7 @@ public sealed class JobHookRoundTripTests : IAsyncLifetime
         await ProcessAsync(services, ct);
 
         // Assert
-        BodyOf(await SingleReportAsync(ct)).Should().EndWith("\n\nblocked: 1 tool call(s) outside this job's rules (first: Bash: not in allowed_tools)\n");
+        BodyOf(await SingleReportAsync(ct)).Should().EndWith("\n\nblocked: 1 tool call(s) outside this job's rules (Bash: not in allowed_tools ×1)\n");
     }
 
     [Fact]
@@ -121,7 +121,7 @@ public sealed class JobHookRoundTripTests : IAsyncLifetime
         new { Written = File.Exists(intoProject), Ending = BodyOf(await SingleReportAsync(ct)).Split('\n')[^2] }.Should().BeEquivalentTo(new
         {
             Written = false,
-            Ending = "blocked: 1 tool call(s) outside this job's rules (first: Write: write outside the project)",
+            Ending = "blocked: 1 tool call(s) outside this job's rules (Write: write outside the project ×1)",
         });
     }
 
@@ -196,7 +196,7 @@ public sealed class JobHookRoundTripTests : IAsyncLifetime
         await ProcessAsync(services, ct);
 
         // Assert
-        BodyOf(await SingleReportAsync(ct)).Should().EndWith("\n\nblocked: 1 tool call(s) outside this job's rules (first: Bash: network program)\n");
+        BodyOf(await SingleReportAsync(ct)).Should().EndWith("\n\nblocked: 1 tool call(s) outside this job's rules (Bash: network program ×1)\n");
     }
 
     // Review of 2026-11-14 (finding 1), through the real zyggy process: a backslash before a quote does not hide the second command.
@@ -213,7 +213,7 @@ public sealed class JobHookRoundTripTests : IAsyncLifetime
         await ProcessAsync(services, ct);
 
         // Assert
-        BodyOf(await SingleReportAsync(ct)).Should().EndWith("\n\nblocked: 1 tool call(s) outside this job's rules (first: Bash: not in allowed_tools)\n");
+        BodyOf(await SingleReportAsync(ct)).Should().EndWith("\n\nblocked: 1 tool call(s) outside this job's rules (Bash: not in allowed_tools ×1)\n");
     }
 
     // Second review of 2026-11-14, through the real zyggy process: PowerShell parentheses run a command, so the call is not simple.
@@ -230,7 +230,7 @@ public sealed class JobHookRoundTripTests : IAsyncLifetime
         await ProcessAsync(services, ct);
 
         // Assert
-        BodyOf(await SingleReportAsync(ct)).Should().EndWith("\n\nblocked: 1 tool call(s) outside this job's rules (first: PowerShell: not in allowed_tools)\n");
+        BodyOf(await SingleReportAsync(ct)).Should().EndWith("\n\nblocked: 1 tool call(s) outside this job's rules (PowerShell: not in allowed_tools ×1)\n");
     }
 
     // Second review of 2026-11-14, through the real zyggy process: an alternate-stream spelling of a protected file is refused and
@@ -252,7 +252,7 @@ public sealed class JobHookRoundTripTests : IAsyncLifetime
         new { Settings = await File.ReadAllTextAsync(settings, ct), Ending = BodyOf(await SingleReportAsync(ct)).Split('\n')[^2] }.Should().BeEquivalentTo(new
         {
             Settings = before,
-            Ending = "blocked: 1 tool call(s) outside this job's rules (first: Write: write outside the project)",
+            Ending = "blocked: 1 tool call(s) outside this job's rules (Write: write outside the project ×1)",
         });
     }
 

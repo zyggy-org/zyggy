@@ -20,7 +20,10 @@ namespace Zyggy.Core.Envelope;
 /// <param name="Step">The <c>step</c> the job belongs to: 1–60 characters of <c>[a-z0-9 -]</c>.</param>
 /// <param name="Base">The <c>base</c> branch a worktree job starts from and pushes back to.</param>
 /// <param name="Deliver">The <c>deliver</c> mode; <see cref="JobDelivery.Run"/> when absent, and then never written.</param>
-/// <param name="Kind">The <c>kind</c> (spec 59); <see cref="JobKind.Model"/> when absent, and then never written.</param>
+/// <param name="Kind">
+/// The <c>kind</c> (spec 59); <see cref="JobKind.Model"/> when absent, and then never written. <see cref="JobKind.Problem"/> (deliverable 48)
+/// only with <c>worktree: true</c>, and like a model job it may carry <c>model</c>, <c>max_turns</c> and <c>continue</c>.
+/// </param>
 /// <param name="FetchPath">
 /// The <c>fetch_path</c> of a <see cref="JobKind.Fetch"/> job: a repository-relative path with <c>/</c> separators (mandatory there,
 /// refused on any other kind). Its safety (no <c>..</c>, not absolute) is the node's check, answered with <c>schema_unsupported</c>.
@@ -46,6 +49,22 @@ namespace Zyggy.Core.Envelope;
 /// The <c>job_type</c> label (spec 50): the row of Central's model table the model came from; informational, never interpreted by the
 /// node, copied into the report.
 /// </param>
+/// <param name="FileName">
+/// The <c>file_name</c> of the file attached to the job as <c>jobs/&lt;id&gt;.att</c> (spec 62 §7; a model job only): one path segment of at
+/// most 200 characters; present exactly when <paramref name="FileSha256"/> is.
+/// </param>
+/// <param name="FileSha256">
+/// The <c>file_sha256</c> of the attached file, 64 lowercase hexadecimal characters; signed with the job, so the signature covers the file.
+/// </param>
+/// <param name="CloneUrl">
+/// The <c>clone_url</c> of a <see cref="JobKind.ProjectAdd"/> job (spec 62 §8; mandatory there, refused on any other kind): the repository
+/// the node clones, one line without spaces, never starting with <c>-</c>; whether this node may clone from it is its own
+/// <c>projects.cloneFrom</c> check.
+/// </param>
+/// <param name="DevRoot">
+/// The optional <c>dev_root</c> of a <see cref="JobKind.ProjectAdd"/> job: the <c>devRoots</c> entry the project is created under;
+/// <see langword="null"/> uses the node's first entry.
+/// </param>
 public sealed record JobFields(
     string Project,
     string? Agent = null,
@@ -68,4 +87,8 @@ public sealed record JobFields(
     int? MaxTurns = null,
     EnvelopeId? Continue = null,
     string? Model = null,
-    string? JobType = null);
+    string? JobType = null,
+    string? FileName = null,
+    string? FileSha256 = null,
+    string? CloneUrl = null,
+    string? DevRoot = null);

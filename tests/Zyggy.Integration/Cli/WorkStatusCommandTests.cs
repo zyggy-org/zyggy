@@ -343,7 +343,10 @@ public sealed class WorkStatusCommandTests : IAsyncLifetime
 
         // Assert
         exit.Should().Be(0, console.Stderr);
-        console.Stdout.Should().Be("work as of 2026-11-15T10:00:00Z\nno live sessions or jobs\n");
+        // Spec 63 AC-5: on Central the supervisor's line comes first; this node.json sets no supervision.project.
+        console.Stdout.Should().Be(
+            "supervisor: cannot run: supervision.project is not set — zyggy settings set supervision.project <name> (first zyggy settings add devRoots <parent> --exclude <home folder> when no project is found)\n" +
+            "work as of 2026-11-15T10:00:00Z\nno live sessions or jobs\n");
     }
 
     // AC-9

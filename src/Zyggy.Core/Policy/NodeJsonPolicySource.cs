@@ -34,6 +34,7 @@ internal sealed class NodeJsonPolicySource : IPolicySource
             FetchMaxBytes = configuration.FetchMaxBytes,
             WorkMail = Outlook.OutlookSettings.FromNodeJson(configuration.Outlook).Enabled,
             Models = claude.Models,
+            CloneFrom = configuration.CloneFrom,
         };
     }
 

@@ -26,6 +26,10 @@ internal static class WorkCommand
 {
     private const string TimestampFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'";
 
+    /// <summary>Spec 62 §3: <c>--watch --timeout</c> in minutes, 1 to a day; 60 when not given.</summary>
+    private const int DefaultWatchMinutes = 60;
+    private const int MaxWatchMinutes = 1440;
+
     public static Command Create(CliEnvironment environment, VerbIo io, Action<IServiceCollection>? configure)
     {
         var sessionStart = new Option<bool>("--session-start") { Description = "Publish the session's status from the SessionStart hook JSON on stdin (the laptop hook; never by hand)." };
@@ -37,18 +41,21 @@ internal static class WorkCommand
         var done = new Option<string?>("--done") { Description = "The session finished the session task with this id: write its report and remove the claim." };
         var failed = new Option<string?>("--failed") { Description = "The session could not finish the session task with this id: write a failed report (with --why) and remove the claim." };
         var why = new Option<string?>("--why") { Description = "With --failed: one line, at most 200 characters, why the task failed." };
-        var command = new Command("work", "Show what every machine is doing: live sessions and open jobs. --session-start, --turn-end and --session-end are the laptop hooks that publish a session's status and deliver a session task; --step records the step a session is on; --done and --failed finish a session task.")
+        var hook = new Option<string?>("--hook") { Description = "'prompt': Central's UserPromptSubmit hook — hands the session the reports that arrived since the last notice (on Central only)." };
+        var watch = new Option<bool>("--watch") { Description = "On Central: wait until a report arrival is pending, print the notice and exit 0 (taking it); exit 3 silently after --timeout." };
+        var timeout = new Option<string?>("--timeout") { Description = $"Minutes --watch waits, 1-{MaxWatchMinutes} (default {DefaultWatchMinutes})." };
+        var command = new Command("work", "Show what every machine is doing: live sessions and open jobs. --session-start, --turn-end and --session-end are the laptop hooks that publish a session's status and deliver a session task; --step records the step a session is on; --done and --failed finish a session task; --hook prompt and --watch tell Central's session of arrived reports.")
         {
-            sessionStart, turnEnd, sessionEnd, step, session, waiting, done, failed, why, BusHost.ConfigOption, BusHost.VerboseOption,
+            sessionStart, turnEnd, sessionEnd, step, session, waiting, done, failed, why, hook, watch, timeout, BusHost.ConfigOption, BusHost.VerboseOption,
         };
         command.SetAction((parseResult, ct) =>
         {
             string? mode = parseResult.GetValue(sessionStart) ? "start" : parseResult.GetValue(turnEnd) ? "turn" : parseResult.GetValue(sessionEnd) ? "end" : null;
             int modes = (parseResult.GetValue(sessionStart) ? 1 : 0) + (parseResult.GetValue(turnEnd) ? 1 : 0) + (parseResult.GetValue(sessionEnd) ? 1 : 0) + (parseResult.GetValue(step) is null ? 0 : 1) + (parseResult.GetValue(waiting) ? 1 : 0)
-                + (parseResult.GetValue(done) is null ? 0 : 1) + (parseResult.GetValue(failed) is null ? 0 : 1);
+                + (parseResult.GetValue(done) is null ? 0 : 1) + (parseResult.GetValue(failed) is null ? 0 : 1) + (parseResult.GetValue(hook) is null ? 0 : 1) + (parseResult.GetValue(watch) ? 1 : 0);
             if (modes > 1)
             {
-                io.Error.WriteLine("zyggy: mode: --session-start, --turn-end, --session-end, --step, --waiting, --done and --failed are mutually exclusive");
+                io.Error.WriteLine("zyggy: mode: --session-start, --turn-end, --session-end, --hook, --watch, --step, --waiting, --done and --failed are mutually exclusive");
                 return Task.FromResult(mode is null ? ExitCodes.Usage : ExitCodes.Ok);
             }
 
@@ -58,7 +65,15 @@ internal static class WorkCommand
                 return Task.FromResult(ExitCodes.Usage);
             }
 
-            return mode is not null ? HookAsync(environment, io, configure, parseResult, mode, ct)
+            if (parseResult.GetValue(timeout) is not null && !parseResult.GetValue(watch))
+            {
+                io.Error.WriteLine("zyggy: --timeout goes with --watch");
+                return Task.FromResult(ExitCodes.Usage);
+            }
+
+            return parseResult.GetValue(hook) is { } hookName ? HookPromptAsync(environment, io, configure, parseResult, hookName)
+                : parseResult.GetValue(watch) ? WatchAsync(environment, io, configure, parseResult, parseResult.GetValue(timeout), ct)
+                : mode is not null ? HookAsync(environment, io, configure, parseResult, mode, ct)
                 : parseResult.GetValue(done) is { } doneId ? FinishAsync(environment, io, configure, parseResult, doneId, true, null, ct)
                 : parseResult.GetValue(failed) is { } failedId ? FinishAsync(environment, io, configure, parseResult, failedId, false, parseResult.GetValue(why), ct)
                 : parseResult.GetValue(step) is { } label ? StepAsync(environment, io, configure, parseResult, parseResult.GetValue(session), label)
@@ -192,6 +207,13 @@ internal static class WorkCommand
             }
 
             WorkBoard board = await inventory.WorkAsync(configuration.Supervision.WorkMachines, ct);
+
+            // Spec 63 (AC-5): on Central, the supervisor's readiness first; the board view only.
+            if (await SupervisionLine.ReadAsync(configuration, services, environment, ct) is { } readiness)
+            {
+                await io.Out.WriteLineAsync(SupervisionLine.Render(readiness));
+            }
+
             await io.Out.WriteAsync(Render(board));
             return ExitCodes.Ok;
         }
@@ -307,6 +329,80 @@ internal static class WorkCommand
             }
         }
 
+        return ExitCodes.Ok;
+    }
+
+    /// <summary>
+    /// Spec 62 §3 (AC-7, AC-8): <c>--hook prompt</c>, Central's UserPromptSubmit hook. On Central it prints the arrivals as the hook's added
+    /// context (nothing when none wait) and exits 0, also on a configuration problem, so the owner's prompt is never held up; on any
+    /// other machine it exits 2 and takes nothing.
+    /// </summary>
+    private static async Task<int> HookPromptAsync(CliEnvironment environment, VerbIo io, Action<IServiceCollection>? configure, ParseResult parseResult, string hookName)
+    {
+        if (hookName != "prompt")
+        {
+            await io.Error.WriteLineAsync("zyggy: --hook: the only hook is 'prompt'");
+            return ExitCodes.Usage;
+        }
+
+        if (environment.Variables.TryGetValue("ZYGGY_HOOKS", out string? hooks) && hooks == "off")
+        {
+            return ExitCodes.Ok;
+        }
+
+        (NodeConfiguration? configuration, _) = BusHost.LoadConfiguration(parseResult, environment, io);
+        if (configuration is null)
+        {
+            return ExitCodes.Ok;
+        }
+
+        if (configuration.Machine != MachineName.Central)
+        {
+            await io.Error.WriteLineAsync("zyggy: --hook prompt runs on Central");
+            return ExitCodes.Usage;
+        }
+
+        await using ServiceProvider services = BusHost.BuildServices(configuration, parseResult.GetValue(BusHost.VerboseOption), environment, configure);
+        if (services.GetRequiredService<SessionTaskHook>().ReportsArrivedAtPrompt().Output is { } answer)
+        {
+            await io.Out.WriteLineAsync(answer);
+        }
+
+        return ExitCodes.Ok;
+    }
+
+    /// <summary>
+    /// Spec 62 §3 (AC-8): <c>--watch [--timeout &lt;minutes&gt;]</c> on Central — exit 0 with the notice as soon as an arrival is pending
+    /// (taken), exit 3 silently after the timeout; exit 2 on any other machine or with a timeout outside 1-1440.
+    /// </summary>
+    private static async Task<int> WatchAsync(CliEnvironment environment, VerbIo io, Action<IServiceCollection>? configure, ParseResult parseResult, string? timeoutText, CancellationToken ct)
+    {
+        int minutes = DefaultWatchMinutes;
+        if (timeoutText is not null && (!int.TryParse(timeoutText, NumberStyles.None, CultureInfo.InvariantCulture, out minutes) || minutes is < 1 or > MaxWatchMinutes))
+        {
+            await io.Error.WriteLineAsync($"zyggy: --timeout must be 1-{MaxWatchMinutes} minutes");
+            return ExitCodes.Usage;
+        }
+
+        (NodeConfiguration? configuration, int exitCode) = BusHost.LoadConfiguration(parseResult, environment, io);
+        if (configuration is null)
+        {
+            return exitCode;
+        }
+
+        if (configuration.Machine != MachineName.Central)
+        {
+            await io.Error.WriteLineAsync("zyggy: --watch runs on Central");
+            return ExitCodes.Usage;
+        }
+
+        await using ServiceProvider services = BusHost.BuildServices(configuration, parseResult.GetValue(BusHost.VerboseOption), environment, configure);
+        if (await services.GetRequiredService<SessionTaskHook>().WatchArrivalsAsync(TimeSpan.FromMinutes(minutes), ct) is not { } notice)
+        {
+            return ExitCodes.NothingArrived;
+        }
+
+        await io.Out.WriteAsync(notice);
         return ExitCodes.Ok;
     }
 

@@ -13,5 +13,5 @@ Steps:
    - Never (refuse): secrets, the m365 and LinkedIn actions, relaxing a security rule.
    Merge, release and deploy only when the mandate's grants name them. A step is accepted only on a verify report, never on a builder's own account.
 3. Write exactly one decision: `zyggy decide --reply-to {{event}} --kind <kind> --basis <verified|reported> [--mandate <id>] [--step <label>] [--evidence <id>]... --undo <line> <text>`. The basis is verified only when you read the result of a check that ran; an accept names that verify report as evidence.
-4. Submit at most one job, only under the mandate: `zyggy submit --to {{machine}} --mandate {{mandate}} --kind <kind> --step <label> [--ref <id>] [--base <branch>]`. A question never starts a job.
+4. Submit at most one job, only under the mandate: `zyggy submit --to {{machine}} --mandate {{mandate}} --kind <kind> --step <label> [--ref <id>] [--base <branch>]`. When `zyggy mandate show` lists branches for the mandate, `--base` is one of them: the branch the previous step pushed to. A question never starts a job.
 5. Stop.

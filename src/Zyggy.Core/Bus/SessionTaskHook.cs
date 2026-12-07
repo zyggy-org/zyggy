@@ -59,6 +59,9 @@ public sealed partial class SessionTaskHook
 {
     private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
+    /// <summary>How often <see cref="WatchArrivalsAsync"/> looks at the arrivals file: a local file read, no pull.</summary>
+    private static readonly TimeSpan WatchEvery = TimeSpan.FromSeconds(2);
+
     private readonly BusRepository _bus;
     private readonly BusInventory _inventory;
     private readonly GitClient _git;
@@ -123,6 +126,49 @@ public sealed partial class SessionTaskHook
             ? new SessionTaskOutcome(SessionTaskResult.Nothing)
             : new SessionTaskOutcome(SessionTaskResult.Delivered, SessionTaskRules.StopJson(ReportArrivals.Frame(arrived)));
     }
+
+    /// <summary>
+    /// Spec 62 §3 (AC-7), Central's turn start: the reports the wake handed over since the last notice, as the UserPromptSubmit-hook
+    /// answer (the same frame as at turn end), each once. Nothing while statuses are off or the owner's stop marker is there; the
+    /// reports then wait. Reads only the node directory: no pull, no model run, no job.
+    /// </summary>
+    /// <returns><see cref="SessionTaskResult.Delivered"/> with the answer, or <see cref="SessionTaskResult.Nothing"/>.</returns>
+    public SessionTaskOutcome ReportsArrivedAtPrompt() =>
+        TakeArrivals() is { } arrived
+            ? new SessionTaskOutcome(SessionTaskResult.Delivered, SessionTaskRules.PromptJson(ReportArrivals.Frame(arrived)))
+            : new SessionTaskOutcome(SessionTaskResult.Nothing);
+
+    /// <summary>
+    /// Spec 62 §3 (AC-8), <c>zyggy work --watch</c>: looks at the node directory's arrivals every <see cref="WatchEvery"/> on the
+    /// injected clock until one is pending — then takes them and returns the frame — or <paramref name="timeout"/> passes. While
+    /// statuses are off or the owner's stop marker is there nothing is taken and the watch goes on waiting.
+    /// </summary>
+    /// <param name="timeout">How long to wait.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The notice, or <see langword="null"/> after the timeout.</returns>
+    public async Task<string?> WatchArrivalsAsync(TimeSpan timeout, CancellationToken ct)
+    {
+        DateTimeOffset until = _clock.GetUtcNow() + timeout;
+        while (true)
+        {
+            if (TakeArrivals() is { } arrived)
+            {
+                return ReportArrivals.Frame(arrived);
+            }
+
+            TimeSpan left = until - _clock.GetUtcNow();
+            if (left <= TimeSpan.Zero)
+            {
+                return null;
+            }
+
+            await Task.Delay(left < WatchEvery ? left : WatchEvery, _clock, ct).ConfigureAwait(false);
+        }
+    }
+
+    // The pending arrivals, taken; null when none wait, statuses are off or the owner stopped supervision.
+    private IReadOnlyList<ReportArrival>? TakeArrivals() =>
+        !_settings.Enabled || SupervisionSwitch.IsStopped(_nodeDir) || ReportArrivals.Take(_arrivalsFile) is not { Count: > 0 } arrived ? null : arrived;
 
     /// <summary>The turn-end step: claims at most one task and returns the Stop-hook answer.</summary>
     /// <param name="hookJson">The Stop hook's JSON.</param>

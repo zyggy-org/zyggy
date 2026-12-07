@@ -78,13 +78,15 @@ public static class EnvelopeWire
 
     /// <summary>Returns the wire string of a job's kind (spec 59).</summary>
     /// <param name="value">The member.</param>
-    /// <returns><c>model</c> or <c>fetch</c>.</returns>
+    /// <returns><c>model</c>, <c>fetch</c>, <c>command</c>, <c>project_add</c> or <c>problem</c>.</returns>
     /// <exception cref="ArgumentOutOfRangeException">Thrown for an undefined member.</exception>
     public static string ToWire(JobKind value) => value switch
     {
         JobKind.Model => "model",
         JobKind.Fetch => "fetch",
         JobKind.Command => "command",
+        JobKind.ProjectAdd => "project_add",
+        JobKind.Problem => "problem",
         _ => throw new ArgumentOutOfRangeException(nameof(value)),
     };
 

@@ -198,9 +198,32 @@ public sealed class JobRunnerFetchTests : IDisposable
         // Act
         var reply = await _h.Build().RunAsync(job, CancellationToken.None);
 
+        // Assert (spec 62 AC-5 replaced the bare "…" with the cut line: the body is the first 2,000 characters, then that line)
+        new { reply.Attachment!.Name, Text = Encoding.UTF8.GetString(reply.Attachment.Bytes.Span), Body = Encoding.UTF8.GetString(reply.Body.Span) }
+            .Should().BeEquivalentTo(new
+            {
+                Name = "report.md",
+                Text = report,
+                Body = report[..ReportSummary.MaxCharacters] + $"\n[cut: 2000 of 2508 characters shown; the whole text is attached as report.md — zyggy report {job.Header.Id.Value} --file]\n",
+            });
+    }
+
+    // Spec 62 AC-5: a REPORT above jobs.fetchMaxBytes is not attached; the body's cut line says the rest was not kept.
+    [Fact]
+    public async Task RunAsync_ModelReportAboveFetchMaxBytes_NotAttachedBodySaysNotKept()
+    {
+        // Arrange
+        _h.NodePolicy = _h.NodePolicy with { FetchMaxBytes = 2400 };
+        var report = "REPORT\n" + new string('x', 2500) + "\n";
+        _h.Model.RunAsync(default!, TestContext.Current.CancellationToken).ReturnsForAnyArgs(JobRunnerHarness.Succeeded(report));
+        var job = await JobRunnerHarness.JobAsync(new JobFields("shop"));
+
+        // Act
+        var reply = await _h.Build().RunAsync(job, CancellationToken.None);
+
         // Assert
-        new { reply.Attachment!.Name, Text = Encoding.UTF8.GetString(reply.Attachment.Bytes.Span), BodyLength = Encoding.UTF8.GetString(reply.Body.Span).Length }
-            .Should().BeEquivalentTo(new { Name = "report.md", Text = report, BodyLength = ReportSummary.MaxCharacters + 1 });
+        new { reply.Attachment, Last = Encoding.UTF8.GetString(reply.Body.Span).Split('\n')[^2] }
+            .Should().BeEquivalentTo(new { Attachment = (Zyggy.Core.Bus.ReportAttachment?)null, Last = "[cut: 2000 of 2508 characters shown; the rest was not kept (above 2400 bytes)]" });
     }
 
     // AC-3: a short REPORT attaches nothing.

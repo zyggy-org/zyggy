@@ -57,6 +57,13 @@ internal sealed class JobHookPolicy
     /// <param name="cwd">The input's <c>cwd</c>; relative paths resolve against it, else against the run directory.</param>
     public HookDecision Decide(string tool, JsonElement input, string? cwd)
     {
+        // Spec 62 Q8 (AC-13): a session tool acts only on the session's own state; it passes without a rule. Every other tool no rule
+        // names is still refused below.
+        if (JobToolSet.IsSessionTool(tool))
+        {
+            return HookDecision.Allow;
+        }
+
         var shell = tool is "Bash" or "PowerShell";
         var command = shell ? Text(input, "command") ?? string.Empty : string.Empty;
         var path = PathOf(tool, input);

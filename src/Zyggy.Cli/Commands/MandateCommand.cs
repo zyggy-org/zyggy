@@ -8,6 +8,7 @@ using Zyggy.Core.Bus;
 using Zyggy.Core.Configuration;
 using Zyggy.Core.Envelope;
 using Zyggy.Core.Memory;
+using Zyggy.Core.Supervision;
 using Zyggy.Core.Tenancy;
 using Zyggy.Core.Verbs;
 
@@ -54,7 +55,7 @@ internal static class MandateCommand
         return sb.ToString();
     }
 
-    /// <summary>The list as <c>zyggy mandate show</c> prints it: one line per mandate with its state, jobs used and time left.</summary>
+    /// <summary>The list as <c>zyggy mandate show</c> prints it: one line per mandate with its state, jobs used and time left, then its branches.</summary>
     internal static string RenderShow(IReadOnlyList<MandateLedger> ledgers, DateTimeOffset now)
     {
         if (ledgers.Count == 0)
@@ -77,9 +78,19 @@ internal static class MandateCommand
                 .Append("  jobs ").Append(ledger.Counted.Count.ToString(CultureInfo.InvariantCulture)).Append('/').Append(f.MaxJobs.ToString(CultureInfo.InvariantCulture))
                 .Append("  ").Append(state is MandateState.Revoked or MandateState.Expired ? "no time left" : TimeLeft(f.Expires - now) + " left")
                 .Append("  ").Append(f.Goal).Append('\n');
+
+            // Spec 63 (AC-8): the mandate's branches, so a supervisor run knows which --base the next step takes.
+            sb.Append(BranchesLine(f.Branches));
         }
 
         return sb.ToString();
+    }
+
+    /// <summary>The second line of a mandate in <c>zyggy mandate show</c>: its branches in the mandate's order, or <c>(none)</c>.</summary>
+    internal static string BranchesLine(IReadOnlyList<string> branches)
+    {
+        string names = branches.Count == 0 ? "(none)" : string.Join(", ", branches);
+        return "  branches: " + names + "\n";
     }
 
     /// <summary>Reads <c>--expires</c>: a UTC timestamp, or a duration from now in days (<c>3d</c>) or hours (<c>36h</c>).</summary>
@@ -236,6 +247,15 @@ internal static class MandateCommand
             given.PerStep ?? MandateFields.DefaultMaxJobsPerStep,
             grants.Count == 0 ? null : grants,
             given.Sessions);
+
+        // Spec 63 (AC-6, AC-7): a mandate nothing would supervise is refused before anything is signed; a runtime cause only warns.
+        SupervisionReadiness? readiness = await SupervisionLine.ReadAsync(configuration, services, environment, ct);
+        if (readiness is { Kind: SupervisionCauseKind.Settings })
+        {
+            await io.Error.WriteLineAsync(SupervisionLine.Refusal(readiness));
+            return ExitCodes.Configuration;
+        }
+
         AskDecideResult result = await services.GetRequiredService<MandateGranter>().GrantAsync(to, fields, ct);
         switch (result)
         {
@@ -246,6 +266,11 @@ internal static class MandateCommand
                 foreach (string note in published.Notes)
                 {
                     await io.Out.WriteLineAsync("  note: " + note);
+                }
+
+                if (readiness is { Kind: SupervisionCauseKind.Runtime })
+                {
+                    await io.Error.WriteLineAsync(SupervisionLine.Warning(readiness));
                 }
 
                 if (!published.Pushed)
@@ -290,6 +315,13 @@ internal static class MandateCommand
             }
 
             IReadOnlyList<MandateLedger> ledgers = await services.GetRequiredService<BusInventory>().MandatesAsync(ct);
+
+            // Spec 63 (AC-4): on Central, the supervisor's readiness first.
+            if (await SupervisionLine.ReadAsync(configuration, services, environment, ct) is { } readiness)
+            {
+                await io.Out.WriteLineAsync(SupervisionLine.Render(readiness));
+            }
+
             await io.Out.WriteAsync(RenderShow(ledgers, services.GetRequiredService<TimeProvider>().GetUtcNow()));
             return ExitCodes.Ok;
         }

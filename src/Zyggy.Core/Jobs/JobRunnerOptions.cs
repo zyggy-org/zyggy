@@ -8,6 +8,12 @@ public sealed class JobRunnerOptions
     /// <summary>Gets or sets the node directory; transcripts go to <c>&lt;NodeDir&gt;/runs/&lt;tenant&gt;/&lt;job id&gt;.jsonl</c>.</summary>
     public string? NodeDir { get; set; }
 
+    /// <summary>
+    /// Gets or sets the bus checkout the job was claimed in, where a job's attached file sits as <c>jobs/claimed/&lt;id&gt;.att</c> (spec 62 §7).
+    /// Null fills it from a registered <c>node.json</c>'s <c>bus.localPath</c>; without either, a job naming a file is refused.
+    /// </summary>
+    public string? BusCheckout { get; set; }
+
     /// <summary>Gets or sets how long a transcript is kept (§6: 30 days).</summary>
     public TimeSpan TranscriptRetention { get; set; } = TimeSpan.FromDays(30);
 

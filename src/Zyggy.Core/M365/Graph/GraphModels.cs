@@ -107,6 +107,15 @@ internal sealed record InboxMessage(string Id, string Subject, string SenderName
 /// <summary>A sent mail of a conversation: enough to know that, and when, the owner answered.</summary>
 internal sealed record SentMarker(string ConversationId, string Sent);
 
+/// <summary>A Sent Items copy's metadata (spec 46, locating a follow-up): never its body. Addresses are lower-cased.</summary>
+internal sealed record SentCopy(string Subject, IReadOnlyList<string> To, IReadOnlyList<string> Cc, string Sent, string ConversationId, string InternetMessageId);
+
+/// <summary>An Inbox non-delivery report's metadata (spec 46, Q6 option a): never its body.</summary>
+internal sealed record NdrMessage(string Subject, string Received, string ConversationId);
+
+/// <summary>A message of a conversation, in any folder (spec 46 reply watch, Q7): its sender, lower-cased, and received time only.</summary>
+internal sealed record ConversationMessage(string From, string Received);
+
 /// <summary>Where a message is now; <see cref="Present"/> false for a 404.</summary>
 internal sealed record MessageLocation(bool Present, string? Id, string? ParentFolderId, string? ConversationId, string? Subject, string? SenderName, string? Received)
 {

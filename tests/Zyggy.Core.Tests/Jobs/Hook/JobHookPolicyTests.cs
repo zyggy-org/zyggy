@@ -65,8 +65,36 @@ public sealed class JobHookPolicyTests
         { "WebFetch", """{"url":"not a url"}""", "WebFetch(domain:learn.microsoft.com)", NotAllowed },
         { "Read", """{"file_path":"src/a.cs"}""", "Read(", NotAllowed },
         { "Read", """{"file_path":"src/a.cs"}""", "", NotAllowed },
-        { "TodoWrite", """{"todos":[]}""", "Read", NotAllowed },
+        // Spec 62 Q8: TodoWrite is a session tool, allowed without a rule (was refused before slice 7).
+        { "TodoWrite", """{"todos":[]}""", "Read", Allowed },
     };
+
+    // Spec 62 AC-13: each session tool of Q8 passes without a rule; every other unnamed tool, and a near spelling, is still refused.
+    [Theory]
+    [InlineData("SubagentHandback", Allowed)]
+    [InlineData("TodoWrite", Allowed)]
+    [InlineData("TaskCreate", Allowed)]
+    [InlineData("TaskUpdate", Allowed)]
+    [InlineData("TaskGet", Allowed)]
+    [InlineData("TaskList", Allowed)]
+    [InlineData("Skill", NotAllowed)]
+    [InlineData("ToolSearch", NotAllowed)]
+    [InlineData("WebSearch", NotAllowed)]
+    [InlineData("Monitor", NotAllowed)]
+    [InlineData("Agent", NotAllowed)]
+    [InlineData("TaskStop", NotAllowed)]
+    [InlineData("todowrite", NotAllowed)]
+    [InlineData("mcp__x__TodoWrite", NotAllowed)]
+    public void Decide_UnnamedTool_SessionToolsAllowedOthersRefused(string tool, string expected)
+    {
+        // Arrange: the rules name only Read
+
+        // Act
+        var decision = Decide(tool, "{}", "Read");
+
+        // Assert
+        decision.Rule.Should().Be(expected);
+    }
 
     [Theory]
     [MemberData(nameof(RuleForms))]

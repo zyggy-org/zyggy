@@ -164,12 +164,14 @@ internal sealed partial class LeftoverWorktrees(GitClient git, string nodeDir, T
 
         string branch = WorktreeRun.BranchFor(id);
 
-        if (await worktrees.CommitLeftoverAsync(folder, id, ct).ConfigureAwait(false) is { } notCommitted)
+        // Spec 62 §1.4: status, add and commit are tried once more after 5 s, as at Finish; when they still fail the folder is kept and
+        // what the branch already has committed goes to origin/zyggy/<id> (never forced), so the model's commits are safe.
+        if (await worktrees.CommitLeftoverAsync(folder, id, retryOnce: true, ct).ConfigureAwait(false) is { } notCommitted)
         {
-            return notCommitted;
+            return notCommitted + await PushCommittedAsync(worktrees, project, branch, ct).ConfigureAwait(false);
         }
 
-        var ahead = await git.RunAsync(project, ["rev-list", "--count", "refs/heads/" + branch, "--not", "--remotes=origin"], null, ct).ConfigureAwait(false);
+        var ahead = await UnpushedAsync(worktrees, project, branch, ct).ConfigureAwait(false);
         if (!ahead.Succeeded || !int.TryParse(ahead.Stdout.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out int unpushed))
         {
             return "rev-list: " + (WorktreeRun.ErrorLine(ahead.Stderr) ?? "git rev-list failed");
@@ -198,6 +200,37 @@ internal sealed partial class LeftoverWorktrees(GitClient git, string nodeDir, T
         // Every commit of the branch is on the origin now (or was already): deleting the local branch loses nothing.
         await git.DeleteBranchAsync(project, branch, ct).ConfigureAwait(false);
         return null;
+    }
+
+    // How many commits of the branch the origin lacks; read once more after 5 s when git fails (spec 62 §1.4).
+    private Task<GitResult> UnpushedAsync(WorktreeRun worktrees, string project, string branch, CancellationToken ct) =>
+        worktrees.TwiceAsync(() => git.RunAsync(project, ["rev-list", "--count", "refs/heads/" + branch, "--not", "--remotes=origin"], null, ct), ct);
+
+    // Spec 62 §1.3/§1.4: the leftover could not be committed; the commits the branch has and the origin lacks are pushed (never forced).
+    // Returns the text added to why the folder was kept: empty when there is nothing to push (or it cannot be read).
+    private async Task<string> PushCommittedAsync(WorktreeRun worktrees, string project, string branch, CancellationToken ct)
+    {
+        var ahead = await UnpushedAsync(worktrees, project, branch, ct).ConfigureAwait(false);
+        if (!ahead.Succeeded || !int.TryParse(ahead.Stdout.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out int unpushed) || unpushed == 0)
+        {
+            return string.Empty;
+        }
+
+        var tip = await git.RunAsync(project, ["rev-parse", "refs/heads/" + branch], null, ct).ConfigureAwait(false);
+        if (!tip.Succeeded || tip.Stdout.Trim() is not { Length: > 0 } sha)
+        {
+            return string.Empty;
+        }
+
+        if (await git.ConfigGetAsync(project, "remote.origin.url", ct).ConfigureAwait(false) is null)
+        {
+            return "; branch " + branch + " kept locally, not pushed: push (no origin)";
+        }
+
+        var pushed = await git.PushBranchAsync(project, branch, ct).ConfigureAwait(false);
+        return pushed.Succeeded
+            ? "; branch " + branch + " pushed at " + sha + " (without the uncommitted changes)"
+            : "; branch " + branch + " kept locally, not pushed: push (" + (WorktreeRun.ErrorLine(pushed.Stderr) ?? WorktreeRun.ErrorLine(pushed.Stdout) ?? "git push failed") + ")";
     }
 
     // The project a worktree belongs to, from its .git file (gitdir: <project>/.git/worktrees/<name>); null when that project is gone.

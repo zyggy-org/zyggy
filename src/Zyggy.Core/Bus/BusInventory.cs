@@ -126,6 +126,7 @@ public sealed partial class BusInventory
         var reports = new List<EnvelopeSummary>();
         string? body = null;
         Envelope.Envelope? newestReport = null;
+        string? newestAttachment = null;
         foreach ((string path, EnvelopeId reportId) in ReportsAnswering(id))
         {
             (EnvelopeSummary summary, Envelope.Envelope? verified) = await SummariseAsync(path, reportId, ct).ConfigureAwait(false);
@@ -134,6 +135,7 @@ public sealed partial class BusInventory
             {
                 body = verified.BodyText;
                 newestReport = verified;
+                newestAttachment = BusPaths.Resolve(_root, BusPaths.AttachmentFile(new BusFile(path, reportId)));
             }
         }
 
@@ -154,6 +156,7 @@ public sealed partial class BusInventory
         {
             AnsweredAsItem = job is null && newest is not null && PickupItemReport.IsItemReport(newest, body),
             NewestReport = newestReport,
+            AttachedBytes = File.Exists(newestAttachment) ? new FileInfo(newestAttachment).Length : null,
             JobEnvelope = jobEnvelope?.Type == EnvelopeType.Job ? jobEnvelope : null,
             Withdrawals = PendingWithdrawalsOf(id),
         };

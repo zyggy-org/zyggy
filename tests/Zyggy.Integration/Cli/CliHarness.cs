@@ -28,6 +28,8 @@ internal sealed class CliHarness : IAsyncDisposable
 
     public static readonly MachineName WorkLaptop = MachineName.Parse("work-laptop");
 
+    private StubHealthServer? _readyHealth;
+
     private CliHarness()
     {
         Bus = new BusRepoFixture(Acme);
@@ -106,7 +108,8 @@ internal sealed class CliHarness : IAsyncDisposable
         string? secretsRoot = null,
         string? nodeDir = null,
         IReadOnlyList<string>? devRoots = null,
-        string? discoveryJson = null) =>
+        string? discoveryJson = null,
+        string? extraTopLevelJson = null) =>
         NodeJson.Write(
             Scratch.File("config-" + name),
             Acme,
@@ -118,7 +121,71 @@ internal sealed class CliHarness : IAsyncDisposable
             claudePath: FakeClaude.ExecutablePath,
             nodeDir: nodeDir ?? Scratch.File("node-" + name),
             devRoots: devRoots,
-            discoveryJson: discoveryJson);
+            discoveryJson: discoveryJson,
+            extraTopLevelJson: extraTopLevelJson);
+
+    /// <summary>
+    /// Spec 63: a Central <c>node.json</c> on the Central-shaped tree of spec 55 — a parent folder holding the instance checkout
+    /// (<c>instance/.claude</c>, found as project <c>instance</c>) and the service user's home (<c>home/.claude</c>, excluded) — with
+    /// <paramref name="supervisionJson"/> as its <c>supervision</c> object (absent when <see langword="null"/>). Returns its path; its node
+    /// folder is <see cref="NodeDirOf"/>(<paramref name="name"/>).
+    /// </summary>
+    public string WriteCentralShaped(string name, string? supervisionJson)
+    {
+        string parent = Directory.CreateDirectory(Scratch.File("srv-" + name)).FullName;
+        Directory.CreateDirectory(Path.Combine(parent, "instance", ".claude"));
+        Directory.CreateDirectory(Path.Combine(parent, "home", ".claude"));
+        return NodeJson.Write(
+            Scratch.File("config-" + name),
+            Acme,
+            Central,
+            TestKeys.Acme1,
+            busLocalPath: Bus.SenderDir,
+            remote: TestHost.Remote.HttpsUrl!.ToString(),
+            secretsRoot: SecretsRoot,
+            claudePath: FakeClaude.ExecutablePath,
+            nodeDir: NodeDirOf(name),
+            devRoots: [parent],
+            discoveryJson: "{ \"exclude\": [\"home\"] }",
+            extraTopLevelJson: supervisionJson is null ? null : "\"supervision\": " + supervisionJson);
+    }
+
+    /// <summary>
+    /// Spec 63: a loopback stand-in for the node's <c>/health</c> answering <c>claudeAuthOk</c> as given; set its URL with
+    /// <see cref="HealthAt"/>. The caller disposes it.
+    /// </summary>
+    public static StubHealthServer StartHealth(bool? claudeAuthOk)
+    {
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        var health = new Zyggy.Core.Health.NodeHealth(
+            Zyggy.Cli.Commands.BusHost.InformationalVersion(), "acme", "central", now, null, now, "0123456789ab", 0, 0, null, 4999, null, claudeAuthOk, null);
+        return new StubHealthServer(Zyggy.Core.Health.NodeHealthJson.Serialize(health));
+    }
+
+    /// <summary>A loopback health URL on a port nothing listens on: the node does not answer.</summary>
+    public static Uri ClosedHealthUrl()
+    {
+        var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        listener.Start();
+        int port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+        listener.Stop();
+        return new Uri($"http://127.0.0.1:{port}/health");
+    }
+
+    /// <summary>The environment that points a verb's health read at <paramref name="url"/> (<c>ZYGGY_HEALTH_URL</c>).</summary>
+    public static Dictionary<string, string?> HealthAt(Uri url) => new() { ["ZYGGY_HEALTH_URL"] = url.ToString() };
+
+    /// <summary>
+    /// Spec 63 slice 3: a Central <c>node.json</c> whose supervisor is ready — the Central-shaped tree with <c>supervision.project</c>
+    /// <c>instance</c> — and the environment that points its health read at a stand-in answering ok, so <c>zyggy mandate grant</c> grants
+    /// as before the readiness check. Same bus checkout as <see cref="CentralNodeJson"/>; its own node folder
+    /// (<see cref="NodeDirOf"/>(<c>central-supervised</c>)).
+    /// </summary>
+    public (string NodeJson, Dictionary<string, string?> Environment) SupervisedCentral()
+    {
+        _readyHealth ??= StartHealth(claudeAuthOk: true);
+        return (WriteCentralShaped("central-supervised", "{ \"project\": \"instance\" }"), HealthAt(_readyHealth.Url));
+    }
 
     /// <summary>The test-side registrations on top of the production ones: the doorbell, the fixture's git configuration, no jitter, recorded processes.</summary>
     public void Configure(IServiceCollection services)
@@ -182,6 +249,11 @@ internal sealed class CliHarness : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        if (_readyHealth is not null)
+        {
+            await _readyHealth.DisposeAsync();
+        }
+
         Scratch.Dispose();
         await Bus.DisposeAsync();
     }

@@ -7,6 +7,7 @@ using Microsoft.Extensions.Options;
 using Zyggy.Core.Bus;
 using Zyggy.Core.Envelope;
 using Zyggy.Core.Git;
+using Zyggy.Core.Jobs.Hook;
 using Zyggy.Core.Models;
 using Zyggy.Core.Policy;
 using Zyggy.Core.Processes;
@@ -26,12 +27,25 @@ public sealed partial class JobRunner
     private static readonly string[] CodeDefaultAllowedTools = ["Read", "Grep", "Glob"];
 
     // The rule names of a blocked-calls line (JobHookVerb), in the order the report looks for them.
-    private static readonly string[] BlockedRules = ["not in allowed_tools", "write outside the project", "network program", "read outside the read root", "hook error"];
+    private static readonly string[] BlockedRules =
+    [
+        HookDecision.NotAllowedRule, HookDecision.WriteOutsideRule, HookDecision.NetworkRule, HookDecision.ReadOutsideRule, HookDecision.HookErrorRule,
+        HookDecision.OutlookActionRule, HookDecision.OutlookReadRule,
+    ];
+
+    // Spec 62 AC-14: the blocked line names at most this many tool-and-rule counts.
+    private const int MaxBlockedKinds = 5;
 
     private static readonly TimeSpan HookSelfTestTimeout = TimeSpan.FromSeconds(15);
 
     // Spec 61 slice 3: the model process's own timer, past the 24-hour wall-clock limit, so it never ends a run before the awake clock does.
     private static readonly TimeSpan ProcessBackstop = TimeSpan.FromMinutes(5);
+
+    // Spec 62 §8: a project_add clone's own limit.
+    private static readonly TimeSpan CloneTimeout = TimeSpan.FromMinutes(10);
+
+    // Spec 62 §8: the target folders a project_add is cloning into on this node, one at a time each.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _adding = new(StringComparer.Ordinal);
 
     private readonly IModelRunner _model;
     private readonly IPolicySource _policy;
@@ -66,6 +80,18 @@ public sealed partial class JobRunner
         _clock = clock ?? throw new ArgumentNullException(nameof(clock));
         _log = log ?? throw new ArgumentNullException(nameof(log));
     }
+
+    /// <summary>
+    /// Gets or sets the node's rescan for a name pre-flight did not find (spec 62 §5): called with the run's start (just after the claim),
+    /// it completes once the snapshot comes from a scan that started no earlier; <see langword="null"/> (no discovery here) keeps the one look.
+    /// </summary>
+    internal Func<DateTimeOffset, CancellationToken, Task>? RescanOnMiss { get; set; }
+
+    /// <summary>
+    /// Gets or sets the node's scan after a <c>project_add</c> clone (spec 62 §8): it completes once a cycle that started after the call has
+    /// scanned, replaced the snapshot and published; <see langword="null"/> (no discovery here) leaves the next timer cycle to find it.
+    /// </summary>
+    internal Func<CancellationToken, Task>? RescanAfterAdd { get; set; }
 
     /// <summary>The §6 pipeline for one verified, claimed job.</summary>
     /// <param name="job">The verified job envelope (the listener verified and claimed it, founding spec §5).</param>
@@ -120,7 +146,24 @@ public sealed partial class JobRunner
         var id = job.Header.Id.Value;
         // Read first: pre-flight confines a path to the policy's devRoots (plan 14 A14).
         var policy = await _policy.GetAsync(ct).ConfigureAwait(false);
+
+        // Spec 62 §8: a project_add job names a project that must not exist yet, so it has a pre-flight of its own.
+        if (fields.Kind == JobKind.ProjectAdd)
+        {
+            return await ProjectAddAsync(id, fields, policy, started, ct).ConfigureAwait(false);
+        }
+
         var preFlight = await PreFlight.CheckAsync(fields, _git, _registry, policy.DevRoots, ct).ConfigureAwait(false);
+
+        // Spec 62 §5: a name this node's snapshot lacks gets one more look after a scan that started no earlier than this run, so a
+        // project added under devRoots since the last scan runs without a restart.
+        if (preFlight is PreFlightResult.Rejected { Check: "unknown name" } && RescanOnMiss is { } rescan)
+        {
+            LogRescanOnMiss(id);
+            await rescan(started, ct).ConfigureAwait(false);
+            preFlight = await PreFlight.CheckAsync(fields, _git, _registry, policy.DevRoots, ct).ConfigureAwait(false);
+        }
+
         if (preFlight is PreFlightResult.Rejected rejected)
         {
             var reason = RunFailureReasonWire.ToWire(rejected.Reason);
@@ -162,6 +205,21 @@ public sealed partial class JobRunner
         }
 
         var mailJob = Outlook.WorkMailToolMix.IsMailJob(hookRules);
+        var nodeDir = _options.NodeDir ?? TranscriptPaths.DefaultNodeDir();
+
+        // Spec 62 §7 (AC-16): a job's attached file is checked against its signed hash before the model and placed in this node's inbox,
+        // outside the project and the worktree, so it is never committed; a missing or changed file is refused, the model never started.
+        string? attachmentPath = null;
+        if (fields.FileName is { } fileName)
+        {
+            (attachmentPath, var why) = await PlaceAttachmentAsync(job, fileName, fields.FileSha256!, nodeDir, ct).ConfigureAwait(false);
+            if (attachmentPath is null)
+            {
+                var unsupported = RunFailureReasonWire.ToWire(RunFailureReason.SchemaUnsupported);
+                LogAttachmentRefused(id, why!);
+                return Reply(ReportStatus.Rejected, unsupported, $"{unsupported}: attachment\n", started);
+            }
+        }
 
         // Spec 15: a hook that cannot start lets every tool call through (Claude Code treats it as a non-blocking error), so a job
         // whose hook binary is missing, or does not refuse an empty call, never starts — checked before the lock and the worktree, so
@@ -191,8 +249,8 @@ public sealed partial class JobRunner
             return Reply(ReportStatus.Rejected, unavailable, $"{unavailable}: model {asked} is not allowed on this machine\n", started);
         }
 
-        var nodeDir = _options.NodeDir ?? TranscriptPaths.DefaultNodeDir();
         SweepTranscripts(TranscriptPaths.TenantDirectory(nodeDir, job.Header.Tenant));
+        SweepInbox(TranscriptPaths.InboxTenantDirectory(nodeDir, job.Header.Tenant), job.Header.Id);
 
         // Spec 16: a worktree job runs in <nodeDir>/worktrees/<tenant>/<id> on zyggy/<id>; the lock stays on the project.
         var runDirectory = project;
@@ -270,9 +328,9 @@ public sealed partial class JobRunner
             hookArgs.Add("--work-mail");
         }
 
-        // Spec 06 "ModelRunRequest for a job": no tool set, extra directory, schema or system prompt; the project's own hooks, skills,
-        // MCP servers and memory apply (Isolation.None, ex-Q7). Spec 50: the job's own model when it names one (the parser checked its
-        // shape), else none — never a fallback model.
+        // Spec 06 "ModelRunRequest for a job": no extra directory, schema or system prompt; the project's own hooks, skills and memory
+        // apply (ex-Q7). Spec 62 slice 7 narrows the offered tools and MCP servers to the job's rules (below). Spec 50: the job's own
+        // model when it names one (the parser checked its shape), else none — never a fallback model.
         // Spec 61 slice 3: the limit is counted in awake time by the runner's own clock, and a run ends at 24 h of wall-clock age; the
         // process's own timer is only a backstop past those 24 hours.
         var timeout = _options.TimeoutOverride ?? TimeSpan.FromMinutes(minutes);
@@ -285,15 +343,18 @@ public sealed partial class JobRunner
         // Spec 59 slice 6 (AC-9): the job's own turn limit, never above the node's; a lowered value is said in the report body.
         var maxTurns = Math.Min(fields.MaxTurns ?? policy.MaxTurns, policy.MaxTurns);
         var loweredLine = fields.MaxTurns > policy.MaxTurns ? string.Create(CultureInfo.InvariantCulture, $"max_turns lowered to {maxTurns}") : null;
-        var request = new ModelRunRequest(_prompt.Render(job, runDirectory, allowedTools), runDirectory, AwakeClock.WallLimit + ProcessBackstop)
+        var request = new ModelRunRequest(_prompt.Render(job, runDirectory, allowedTools, attachmentPath), runDirectory, AwakeClock.WallLimit + ProcessBackstop)
         {
             LimitReached = stop.Token,
             MaxTurns = maxTurns,
             Model = fields.Model,
             RequireModel = fields.Model is not null,
             AllowedTools = allowedTools,
+            // Spec 62 slice 7 (AC-12, Q9): only the built-in tools the rules name, plus the session tools, are offered, and no MCP server
+            // loads when no rule names one. A job without rules runs as before: the runtime's tools, the project's MCP servers.
+            Tools = allowedTools.Count > 0 ? JobToolSet.Offered(allowedTools) : null,
             MaxBudgetUsd = policy.MaxBudgetUsd,
-            Isolation = ModelSessionIsolation.None,
+            Isolation = allowedTools.Count > 0 && !JobToolSet.NamesMcp(allowedTools) ? ModelSessionIsolation.NoMcp : ModelSessionIsolation.None,
             PreToolUseHook = new ModelHookCommand(hookExecutable, hookArgs),
             // Founding spec §6 Invocation (amended by deliverable 12, D5): a job run is unattended — the memory and context writers do nothing.
             // Deliverable 18: the run also learns which job it is and in which project, so `zyggy ask` can name it. Spec 61 slice 3: its end
@@ -311,7 +372,9 @@ public sealed partial class JobRunner
             ? $"timeout after {(int)AwakeClock.WallLimit.TotalHours} h (asleep {AwakeClock.Format(awake.Asleep)})"
             : $"timeout after {minutes} min";
         var asleepLine = awake.Asleep > TimeSpan.Zero ? $"asleep {AwakeClock.Format(awake.Asleep)} during the run" : null;
-        var reply = Map(id, result, timeoutLine, started, fields.Model) with { MaxTurns = maxTurns };
+        // Spec 62 §2: the summary with its cut line, and report.md when the whole text fits jobs.fetchMaxBytes.
+        var text = ReportSummary.Cut(ReportSummary.ExtractWhole(result), id, policy.FetchMaxBytes);
+        var reply = Map(id, result, text, timeoutLine, started, fields.Model) with { MaxTurns = maxTurns };
         if (withdrawn.IsCancellationRequested && result.Outcome != ModelRunOutcome.Succeeded)
         {
             // Spec 61 slice 5: failed / withdrawn with the text the model had produced; the worktree below is finished as for a failed run
@@ -321,7 +384,7 @@ public sealed partial class JobRunner
             {
                 Status = ReportStatus.Failed,
                 Reason = RunFailureReasonWire.ToWire(RunFailureReason.Withdrawn),
-                Body = Encoding.UTF8.GetBytes(ReportSummary.Extract(result) + "\n"),
+                Body = Encoding.UTF8.GetBytes(text.Summary + "\n"),
             };
         }
 
@@ -338,6 +401,11 @@ public sealed partial class JobRunner
             var named = string.IsNullOrEmpty(fields.Branch) ? null : fields.Branch;
             var outcome = await worktrees.FinishAsync(project, runDirectory, id, baseSha, identity, reply.Status, named, description, defaultBranch, fields.Base, baseMissing, fields.JobType, review, ct)
                 .ConfigureAwait(false);
+            if (outcome.KeptWhy is { } keptWhy)
+            {
+                // Spec 62 §1.3: a folder Finish kept is listed for zyggy status, as Prepare and the clean-up list theirs.
+                LeftoverWorktrees.RecordKept(nodeDir, job.Header.Tenant, new KeptWorktree(id, runDirectory, keptWhy));
+            }
 
             // Spec 64 row 4: where the run started comes first among the branch lines, also when nothing was pushed.
             if (baseLine is not null)
@@ -362,6 +430,120 @@ public sealed partial class JobRunner
         reply = WithBlocked(id, reply, blockedFile, hasResultLines);
         LogFinished(id, reply, result);
         return reply;
+    }
+
+    // Spec 62 §8 (AC-19): the clone source, the root, the name in a fresh scan and the target folder, refused before any process; a
+    // name the snapshot lacks gets the same one more look as a §6 miss, so a project made since the last scan is never cloned over.
+    private async Task<JobReply> ProjectAddAsync(string id, JobFields fields, NodePolicy policy, DateTimeOffset started, CancellationToken ct)
+    {
+        var checkedOut = ProjectAddPreFlight.Check(fields, _registry, policy.DevRoots, policy.CloneFrom);
+        if (checkedOut is PreFlightResult.Ok && RescanOnMiss is { } rescan)
+        {
+            LogRescanOnMiss(id);
+            await rescan(started, ct).ConfigureAwait(false);
+            checkedOut = ProjectAddPreFlight.Check(fields, _registry, policy.DevRoots, policy.CloneFrom);
+        }
+
+        if (checkedOut is PreFlightResult.Rejected rejected)
+        {
+            var reason = RunFailureReasonWire.ToWire(rejected.Reason);
+            LogRejected(id, reason, rejected.Check);
+            return Reply(ReportStatus.Rejected, reason, $"{reason}: {rejected.Check}\n", started);
+        }
+
+        // No project lock (there is no project yet), but one node-wide lock per target folder: a second clone into it is refused locked.
+        var target = ((PreFlightResult.Ok)checkedOut).ProjectPath;
+        var key = OperatingSystem.IsWindows() ? target.ToUpperInvariant() : target;
+        if (!_adding.TryAdd(key, 0))
+        {
+            LogLocked(id, target);
+            return Reply(ReportStatus.Failed, RunFailureReasonWire.ToWire(RunFailureReason.Locked), $"locked: {target}\n", started);
+        }
+
+        try
+        {
+            return await CloneAsync(id, fields, target, started, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _adding.TryRemove(key, out _);
+        }
+    }
+
+    // Spec 62 §8: git clone into the root (the folder did not exist at pre-flight), an empty .claude/ when the repository has none —
+    // never committed —, then a scan that publishes it. A clone that fails or is cancelled removes the folder it made, the only deletion.
+    private async Task<JobReply> CloneAsync(string id, JobFields fields, string target, DateTimeOffset started, CancellationToken ct)
+    {
+        var gitError = RunFailureReasonWire.ToWire(RunFailureReason.GitError);
+        if (Directory.Exists(target) || File.Exists(target))
+        {
+            var unsupported = RunFailureReasonWire.ToWire(RunFailureReason.SchemaUnsupported);
+            LogRejected(id, unsupported, ProjectAddPreFlight.ExistsCheck);
+            return Reply(ReportStatus.Rejected, unsupported, $"{unsupported}: {ProjectAddPreFlight.ExistsCheck}\n", started);
+        }
+
+        var root = Path.GetDirectoryName(target)!;
+        var minutes = (int)CloneTimeout.TotalMinutes;
+        LogCloneStarted(id, fields.Project, minutes);
+        var cloned = false;
+        try
+        {
+            var result = await _git.CloneAsync(root, fields.CloneUrl!, Path.GetFileName(target), CloneTimeout, ct).ConfigureAwait(false);
+            if (!result.Succeeded)
+            {
+                var line = result.ExitCode is null && string.IsNullOrWhiteSpace(result.Stderr)
+                    ? $"timed out after {minutes} min"
+                    : WorktreeRun.ErrorLine(result.Stderr) ?? "git clone failed";
+                LogCloneFailed(id, fields.Project);
+                return Reply(ReportStatus.Failed, gitError, $"{gitError}: clone ({line})\n", started);
+            }
+
+            cloned = true;
+        }
+        finally
+        {
+            if (!cloned)
+            {
+                RemoveTree(target);
+            }
+        }
+
+        Directory.CreateDirectory(Path.Combine(target, ".claude"));
+        if (RescanAfterAdd is { } rescan)
+        {
+            await rescan(ct).ConfigureAwait(false);
+        }
+
+        LogCloned(id, fields.Project, target);
+        return Reply(ReportStatus.Done, null, $"project {fields.Project} at {target}{(RescanAfterAdd is null ? string.Empty : ", published")}\n", started);
+    }
+
+    // A half-made clone: git's object files are read-only on Windows, so the attributes are cleared first; a folder that cannot be removed
+    // stays (logged by the caller's report), never anything outside it.
+    private static void RemoveTree(string path)
+    {
+        if (!Directory.Exists(path))
+        {
+            return;
+        }
+
+        try
+        {
+            foreach (var file in Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories))
+            {
+                File.SetAttributes(file, FileAttributes.Normal);
+            }
+
+            Directory.Delete(path, recursive: true);
+        }
+        catch (IOException)
+        {
+            // left in place; the next project_add of the name is refused exists, and the owner sees the folder
+        }
+        catch (UnauthorizedAccessException)
+        {
+            // as above
+        }
     }
 
     // Spec 59 Failure modes: the path's shape first (schema_unsupported: fetch_path), then fetch origin, the blob's size against
@@ -510,6 +692,15 @@ public sealed partial class JobRunner
     private static string? FirstLine(string text) =>
         text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault();
 
+    [LoggerMessage(Level = LogLevel.Information, Message = "job {Id}: project_add {Project}: clone started (timeout {Minutes} min)")]
+    private partial void LogCloneStarted(string id, string project, int minutes);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "job {Id}: project_add {Project}: clone failed; the folder it made is removed")]
+    private partial void LogCloneFailed(string id, string project);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "job {Id}: project_add {Project}: cloned at {Path}")]
+    private partial void LogCloned(string id, string project, string path);
+
     [LoggerMessage(Level = LogLevel.Information, Message = "job {Id}: fetched {Path} at {Revision} ({Bytes} bytes)")]
     private partial void LogFetched(string id, string path, string revision, int bytes);
 
@@ -603,13 +794,18 @@ public sealed partial class JobRunner
             return reply;
         }
 
-        var line = $"blocked: {lines.Length} tool call(s) outside this job's rules (first: {FirstRefusal(lines[0])})\n";
+        // Spec 62 AC-14: the count per tool and rule, most first (a tie keeps the first seen first), at most five.
+        var counts = lines.Select(Refusal).GroupBy(r => r, StringComparer.Ordinal)
+            .OrderByDescending(g => g.Count())
+            .Take(MaxBlockedKinds)
+            .Select(g => string.Create(CultureInfo.InvariantCulture, $"{g.Key} ×{g.Count()}"));
+        var line = $"blocked: {lines.Length} tool call(s) outside this job's rules ({string.Join(", ", counts)})\n";
         var body = Encoding.UTF8.GetString(reply.Body.Span) + (hasResultLines ? string.Empty : "\n") + line;
         return reply with { Body = Encoding.UTF8.GetBytes(body) };
     }
 
     // A blocked-calls line is "<tool>: <rule> (<detail>)"; the report names the tool and the rule, never the detail (it may quote a path or command).
-    private static string FirstRefusal(string line)
+    private static string Refusal(string line)
     {
         foreach (var rule in BlockedRules)
         {
@@ -626,9 +822,9 @@ public sealed partial class JobRunner
 
     // The spec's Report mapping table: done with the summary; timeout with the partial text; model_unavailable for a job's model that did
     // not run (spec 50); claude_error for every other failure.
-    private JobReply Map(string id, ModelRunResult result, string timeoutLine, DateTimeOffset started, string? asked)
+    private JobReply Map(string id, ModelRunResult result, ReportText text, string timeoutLine, DateTimeOffset started, string? asked)
     {
-        var summary = ReportSummary.Extract(result);
+        var summary = text.Summary;
         JobReply reply;
         if (result.Outcome == ModelRunOutcome.Succeeded)
         {
@@ -658,12 +854,10 @@ public sealed partial class JobRunner
             reply = Reply(ReportStatus.Failed, RunFailureReasonWire.ToWire(RunFailureReason.ClaudeError), $"claude_error: {result.FailureDetail ?? "unknown"}\n\n{summary}\n", started);
         }
 
-        // Spec 59 (AC-3): a REPORT longer than the summary travels whole as report.md.
-        var whole = ReportSummary.ExtractWhole(result);
-        var attachment = whole.Length > ReportSummary.MaxCharacters ? new ReportAttachment("report.md", Encoding.UTF8.GetBytes(whole)) : null;
+        // Spec 59 (AC-3): a REPORT longer than the summary travels whole as report.md; spec 62 §2: unless it is above jobs.fetchMaxBytes.
         return reply with
         {
-            Attachment = attachment,
+            Attachment = text.Attachment,
             CostUsd = result.CostUsd,
             NumTurns = result.NumTurns,
             Model = result.Model,
@@ -672,6 +866,60 @@ public sealed partial class JobRunner
             CacheWriteTokens = Clamp(result.CacheWriteTokens),
             CacheReadTokens = Clamp(result.CacheReadTokens),
         };
+    }
+
+    // Spec 62 §7: the job's file from jobs/claimed/<id>.att of the bus checkout, its SHA-256 against the signed file_sha256, then a copy at
+    // <nodeDir>/inbox/<tenant>/<id>/<file_name>. The path of the copy, or why there is none (for the log; never the file's content).
+    private async Task<(string? Path, string? Why)> PlaceAttachmentAsync(Envelope.Envelope job, string fileName, string sha256, string nodeDir, CancellationToken ct)
+    {
+        if (_options.BusCheckout is not { } checkout)
+        {
+            return (null, "no bus checkout");
+        }
+
+        var claimed = BusPaths.EnvelopeFile(BusPaths.Claimed(job.Header.Tenant, job.Header.To), job.Header.Id);
+        var source = BusPaths.Resolve(checkout, BusPaths.AttachmentFile(new BusFile(claimed, job.Header.Id)));
+        if (!File.Exists(source))
+        {
+            return (null, "missing");
+        }
+
+        var bytes = await File.ReadAllBytesAsync(source, ct).ConfigureAwait(false);
+        if (!string.Equals(Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes)), sha256, StringComparison.Ordinal))
+        {
+            return (null, "hash differs");
+        }
+
+        var folder = TranscriptPaths.InboxFor(nodeDir, job.Header.Tenant, job.Header.Id);
+        Directory.CreateDirectory(folder);
+        var target = Path.Join(folder, fileName);
+        await File.WriteAllBytesAsync(target, bytes, ct).ConfigureAwait(false);
+        return (target, null);
+    }
+
+    // Spec 62 §7: a job's inbox folder goes with its transcript, after the retention; never the running job's own.
+    private void SweepInbox(string inboxDirectory, EnvelopeId running)
+    {
+        if (!Directory.Exists(inboxDirectory))
+        {
+            return;
+        }
+
+        var cutoff = (_clock.GetUtcNow() - _options.TranscriptRetention).UtcDateTime;
+        foreach (var folder in Directory.EnumerateDirectories(inboxDirectory))
+        {
+            try
+            {
+                if (Path.GetFileName(folder) != running.Value && Directory.GetLastWriteTimeUtc(folder) < cutoff)
+                {
+                    Directory.Delete(folder, recursive: true);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // A file another process still holds is swept at a later run.
+            }
+        }
     }
 
     // §6: transcripts are kept for the retention; this tenant's directory only, once per run, on the injected clock.
@@ -752,6 +1000,9 @@ public sealed partial class JobRunner
     [LoggerMessage(Level = LogLevel.Information, Message = "job {Id}: finished {Status}{Reason} in {Seconds} s (cost {Cost} USD, turns {Turns})")]
     private partial void LogFinished(string id, string status, string reason, long seconds, string cost, string turns);
 
+    [LoggerMessage(Level = LogLevel.Information, Message = "job {Id}: project name not in the last scan, rescanning")]
+    private partial void LogRescanOnMiss(string id);
+
     [LoggerMessage(Level = LogLevel.Warning, Message = "job {Id}: rejected at pre-flight: {Reason} ({Check})")]
     private partial void LogRejected(string id, string reason, string check);
 
@@ -796,4 +1047,7 @@ public sealed partial class JobRunner
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "job {Id}: worktree git step failed: {Step}")]
     private partial void LogWorktreeFailed(string id, string step);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "job {Id}: rejected: schema_unsupported (attachment {Why})")]
+    private partial void LogAttachmentRefused(string id, string why);
 }

@@ -236,10 +236,15 @@ public static partial class NodeConfigurationReader
         if (!TryArchive(root, out ArchiveSettings archive, out failure)
             || !TryDiscovery(root, out DiscoverySettings discovery, out failure)
             || !TrySweep(root, machine, out SweepSettings sweep, out failure)
+            || !TryReminders(root, machine, out ReminderSettings reminders, out failure)
+            || !TryFollowUps(root, machine, out FollowUpSettings followUps, out failure)
             || !TrySupervision(root, machine, discovery, out SupervisionSettings supervision, out failure)
+            || !TryRecall(root, machine, out IReadOnlyList<string> recallReach, out failure)
+            || !TryProblems(root, machine, out IReadOnlyList<string> problemsAllowedTools, out failure)
             || !TryAgentCore(root, out AgentCoreSettings agentCore, out failure)
             || !TryCommands(root, out IReadOnlyDictionary<string, Policy.NodeCommand> commands, out failure)
-            || !TryJobs(root, out int fetchMaxBytes, out failure))
+            || !TryJobs(root, out int fetchMaxBytes, out int attachMaxBytes, out failure)
+            || !TryProjects(root, out IReadOnlyList<string> cloneFrom, out failure))
         {
             return failure;
         }
@@ -262,11 +267,52 @@ public static partial class NodeConfigurationReader
             Discovery = discovery,
             Sweep = sweep,
             Supervision = supervision,
+            RecallReach = recallReach,
+            ProblemsAllowedTools = problemsAllowedTools,
             AgentCore = agentCore,
             Commands = commands,
             FetchMaxBytes = fetchMaxBytes,
+            AttachMaxBytes = attachMaxBytes,
+            CloneFrom = cloneFrom,
             Outlook = OutlookSection(root),
+            Reminders = reminders,
+            FollowUps = followUps,
         });
+    }
+
+    /// <summary>
+    /// The <c>projects</c> section (spec 62 §8): absent or <c>null</c> means no clone source; <c>cloneFrom</c> a list of non-blank URL
+    /// prefixes, absent or <c>null</c> meaning none. Unknown keys inside the section are ignored.
+    /// </summary>
+    private static bool TryProjects(JsonElement root, out IReadOnlyList<string> cloneFrom, out NodeConfigurationResult failure)
+    {
+        cloneFrom = [];
+        failure = null!;
+        if (!root.TryGetProperty("projects", out JsonElement section) || section.ValueKind == JsonValueKind.Null)
+        {
+            return true;
+        }
+
+        if (section.ValueKind != JsonValueKind.Object)
+        {
+            failure = Invalid("projects", "must be an object");
+            return false;
+        }
+
+        if (!section.TryGetProperty("cloneFrom", out JsonElement list) || list.ValueKind == JsonValueKind.Null)
+        {
+            return true;
+        }
+
+        if (list.ValueKind != JsonValueKind.Array
+            || list.EnumerateArray().Any(item => item.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(item.GetString())))
+        {
+            failure = Invalid("projects.cloneFrom", "must be a list of URL prefixes");
+            return false;
+        }
+
+        cloneFrom = [.. list.EnumerateArray().Select(item => item.GetString()!)];
+        return true;
     }
 
     /// <summary>
@@ -278,11 +324,13 @@ public static partial class NodeConfigurationReader
 
     /// <summary>
     /// The <c>jobs</c> section (spec 59): absent or <c>null</c> means the defaults; <c>fetchMaxBytes</c> a positive integer, absent or
-    /// <c>null</c> meaning 1,048,576. Unknown keys inside the section are ignored.
+    /// <c>null</c> meaning 1,048,576; <c>attachMaxBytes</c> (spec 62 §7) an integer from 1 to 26,214,400, absent or <c>null</c> meaning
+    /// 1,048,576. Unknown keys inside the section are ignored.
     /// </summary>
-    private static bool TryJobs(JsonElement root, out int fetchMaxBytes, out NodeConfigurationResult failure)
+    private static bool TryJobs(JsonElement root, out int fetchMaxBytes, out int attachMaxBytes, out NodeConfigurationResult failure)
     {
         fetchMaxBytes = Policy.NodePolicy.DefaultFetchMaxBytes;
+        attachMaxBytes = NodeConfiguration.DefaultAttachMaxBytes;
         failure = null!;
         if (!root.TryGetProperty("jobs", out JsonElement section) || section.ValueKind == JsonValueKind.Null)
         {
@@ -295,18 +343,26 @@ public static partial class NodeConfigurationReader
             return false;
         }
 
-        if (!section.TryGetProperty("fetchMaxBytes", out JsonElement value) || value.ValueKind == JsonValueKind.Null)
+        return TryBytes(section, "fetchMaxBytes", int.MaxValue, "must be a positive integer", ref fetchMaxBytes, out failure)
+            && TryBytes(section, "attachMaxBytes", NodeConfiguration.MaxAttachMaxBytes, "must be an integer from 1 to 26214400", ref attachMaxBytes, out failure);
+    }
+
+    // One byte cap of the jobs section: absent or null keeps the default; otherwise an integer from 1 to maximum.
+    private static bool TryBytes(JsonElement section, string key, int maximum, string rule, ref int bytes, out NodeConfigurationResult failure)
+    {
+        failure = null!;
+        if (!section.TryGetProperty(key, out JsonElement value) || value.ValueKind == JsonValueKind.Null)
         {
             return true;
         }
 
-        if (value.ValueKind != JsonValueKind.Number || !value.TryGetInt32(out int bytes) || bytes < 1)
+        if (value.ValueKind != JsonValueKind.Number || !value.TryGetInt32(out int read) || read < 1 || read > maximum)
         {
-            failure = Invalid("jobs.fetchMaxBytes", "must be a positive integer");
+            failure = Invalid("jobs." + key, rule);
             return false;
         }
 
-        fetchMaxBytes = bytes;
+        bytes = read;
         return true;
     }
 
@@ -638,6 +694,76 @@ public static partial class NodeConfigurationReader
     }
 
     /// <summary>
+    /// <c>recall.reach</c> (deliverable 48): read only on Central — elsewhere the default is kept. Each entry a folder relative to the memory
+    /// principal, with no <c>..</c> segment, that is not the principal itself and does not lie in <c>inbox/</c>, <c>auto/</c>, <c>.dream/</c>
+    /// or <c>archive/</c>. A folder that does not exist yet is accepted; links are judged at start against the principal.
+    /// </summary>
+    private static bool TryRecall(JsonElement root, MachineName machine, out IReadOnlyList<string> reach, out NodeConfigurationResult failure)
+    {
+        reach = NodeConfiguration.DefaultRecallReach;
+        failure = null!;
+        if (machine != MachineName.Central
+            || !root.TryGetProperty("recall", out JsonElement section) || section.ValueKind == JsonValueKind.Null
+            || (section.ValueKind == JsonValueKind.Object && (!section.TryGetProperty("reach", out JsonElement list) || list.ValueKind == JsonValueKind.Null)))
+        {
+            return true;
+        }
+
+        const string Rule = "must be a list of folders relative to the principal, never inbox/, auto/, .dream/ or archive/";
+        if (section.ValueKind != JsonValueKind.Object
+            || section.GetProperty("reach") is not { ValueKind: JsonValueKind.Array } entries
+            || entries.EnumerateArray().Any(e => e.ValueKind != JsonValueKind.String || !IsReachEntry(e.GetString()!)))
+        {
+            failure = Invalid("recall.reach", Rule);
+            return false;
+        }
+
+        reach = [.. entries.EnumerateArray().Select(e => e.GetString()!)];
+        return true;
+    }
+
+    /// <summary>
+    /// <c>problems.allowedTools</c> (deliverable 48): read only on Central — elsewhere the default is kept. A list of tool rules, each
+    /// 1–128 characters without a control character (the limits of an <c>allowed_tools</c> item, <see cref="Bus.JobRequest.MaxToolLength"/>).
+    /// </summary>
+    private static bool TryProblems(JsonElement root, MachineName machine, out IReadOnlyList<string> allowedTools, out NodeConfigurationResult failure)
+    {
+        allowedTools = NodeConfiguration.DefaultProblemsAllowedTools;
+        failure = null!;
+        if (machine != MachineName.Central
+            || !root.TryGetProperty("problems", out JsonElement section) || section.ValueKind == JsonValueKind.Null
+            || (section.ValueKind == JsonValueKind.Object && (!section.TryGetProperty("allowedTools", out JsonElement list) || list.ValueKind == JsonValueKind.Null)))
+        {
+            return true;
+        }
+
+        if (section.ValueKind != JsonValueKind.Object
+            || section.GetProperty("allowedTools") is not { ValueKind: JsonValueKind.Array } entries
+            || entries.EnumerateArray().Any(e => e.ValueKind != JsonValueKind.String || !IsToolRule(e.GetString()!)))
+        {
+            failure = Invalid("problems.allowedTools", "must be a list of tool rules (1-128 characters, no control character)");
+            return false;
+        }
+
+        allowedTools = [.. entries.EnumerateArray().Select(e => e.GetString()!)];
+        return true;
+    }
+
+    private static bool IsToolRule(string rule) => rule.Length is > 0 and <= Bus.JobRequest.MaxToolLength && !rule.Any(char.IsControl);
+
+    private static bool IsReachEntry(string entry)
+    {
+        string[] segments = [.. entry.Split('/', '\\', StringSplitOptions.RemoveEmptyEntries).Where(s => s != ".")];
+        return !Path.IsPathRooted(entry)
+            && !(entry.Length > 1 && entry[1] == ':')
+            && segments.Length > 0
+            && !segments.Contains("..", StringComparer.Ordinal)
+            && !NeverInReach.Contains(segments[0], StringComparer.Ordinal);
+    }
+
+    private static readonly string[] NeverInReach = ["inbox", "auto", ".dream", "archive"];
+
+    /// <summary>
     /// The <c>sweep</c> section (spec 17): read only when <paramref name="machine"/> is Central — elsewhere it is ignored and the default
     /// kept. Absent or <c>null</c> means the default; <c>intervalMinutes</c> an integer 1–1440. Unknown keys inside the section are ignored.
     /// </summary>
@@ -662,6 +788,94 @@ public static partial class NodeConfigurationReader
         }
 
         sweep = new SweepSettings(interval);
+        return true;
+    }
+
+    /// <summary>
+    /// The <c>reminders</c> section (spec 46 Configuration): read only when <paramref name="machine"/> is Central — elsewhere it is ignored
+    /// and the default kept. Absent or <c>null</c> means the default; <c>enabled</c> true or false, <c>dayNotifyAt</c> a local time
+    /// <c>HH:MM</c>. Unknown keys inside the section are ignored.
+    /// </summary>
+    private static bool TryReminders(JsonElement root, MachineName machine, out ReminderSettings reminders, out NodeConfigurationResult failure)
+    {
+        reminders = new ReminderSettings();
+        failure = null!;
+        if (machine != MachineName.Central || !root.TryGetProperty("reminders", out JsonElement section) || section.ValueKind == JsonValueKind.Null)
+        {
+            return true;
+        }
+
+        if (section.ValueKind != JsonValueKind.Object)
+        {
+            failure = Invalid("reminders", "must be an object");
+            return false;
+        }
+
+        bool enabled = reminders.Enabled;
+        if (section.TryGetProperty("enabled", out JsonElement enabledElement) && enabledElement.ValueKind != JsonValueKind.Null)
+        {
+            if (enabledElement.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+            {
+                failure = Invalid("reminders.enabled", "must be true or false");
+                return false;
+            }
+
+            enabled = enabledElement.GetBoolean();
+        }
+
+        TimeOnly dayNotifyAt = reminders.DayNotifyAt;
+        if (section.TryGetProperty("dayNotifyAt", out JsonElement timeElement) && timeElement.ValueKind != JsonValueKind.Null
+            && (timeElement.ValueKind != JsonValueKind.String
+                || !TimeOnly.TryParseExact(timeElement.GetString(), "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out dayNotifyAt)))
+        {
+            failure = Invalid("reminders.dayNotifyAt", "must be a local time HH:MM");
+            return false;
+        }
+
+        reminders = new ReminderSettings { Enabled = enabled, DayNotifyAt = dayNotifyAt };
+        return true;
+    }
+
+    /// <summary>
+    /// The <c>followups</c> section (spec 46 Configuration): read only when <paramref name="machine"/> is Central — elsewhere it is ignored
+    /// and the default kept. Absent or <c>null</c> means the default; <c>enabled</c> true or false, <c>locateWindowMinutes</c> 1–60,
+    /// <c>bounceWindowHours</c> 1–168, <c>maxReplyDays</c> 1–365. Unknown keys inside the section are ignored.
+    /// </summary>
+    private static bool TryFollowUps(JsonElement root, MachineName machine, out FollowUpSettings followUps, out NodeConfigurationResult failure)
+    {
+        followUps = new FollowUpSettings();
+        failure = null!;
+        if (machine != MachineName.Central || !root.TryGetProperty("followups", out JsonElement section) || section.ValueKind == JsonValueKind.Null)
+        {
+            return true;
+        }
+
+        if (section.ValueKind != JsonValueKind.Object)
+        {
+            failure = Invalid("followups", "must be an object");
+            return false;
+        }
+
+        bool enabled = followUps.Enabled;
+        if (section.TryGetProperty("enabled", out JsonElement enabledElement) && enabledElement.ValueKind != JsonValueKind.Null)
+        {
+            if (enabledElement.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+            {
+                failure = Invalid("followups.enabled", "must be true or false");
+                return false;
+            }
+
+            enabled = enabledElement.GetBoolean();
+        }
+
+        if (!TryRangedInt(section, "followups", "locateWindowMinutes", 1, 60, followUps.LocateWindowMinutes, out int locate, out failure)
+            || !TryRangedInt(section, "followups", "bounceWindowHours", 1, 168, followUps.BounceWindowHours, out int bounce, out failure)
+            || !TryRangedInt(section, "followups", "maxReplyDays", 1, 365, followUps.MaxReplyDays, out int maxReply, out failure))
+        {
+            return false;
+        }
+
+        followUps = new FollowUpSettings { Enabled = enabled, LocateWindowMinutes = locate, BounceWindowHours = bounce, MaxReplyDays = maxReply };
         return true;
     }
 
