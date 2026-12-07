@@ -4,6 +4,8 @@ using Zyggy.Core.Bus;
 using Zyggy.Core.Configuration;
 using Zyggy.Core.Envelope;
 using Zyggy.Core.Registry;
+using Zyggy.Core.Tenancy;
+using Zyggy.Core.Tests.Infrastructure;
 using Zyggy.Integration.Cli;
 using Zyggy.Integration.Infrastructure;
 
@@ -201,7 +203,7 @@ public sealed class MandateBranchTests : IAsyncLifetime
         var ct = TestContext.Current.CancellationToken;
         string? main = await _project.ResolveAsync(_project.OriginDir, "refs/heads/main", ct);
         await using ServiceProvider laptop = await LaptopAsync(ct);
-        string job = await SubmitAsync(await GrantAsync(ct, "main"), "main", ct);
+        string job = await SubmitAsync(await SeedMandateAsync("main", ct), "main", ct); // spec 64 AC-5 refuses this grant; seeded signed
 
         // Act
         await ProcessAsync(laptop, ct);
@@ -311,6 +313,27 @@ public sealed class MandateBranchTests : IAsyncLifetime
         var (exit, console) = await _harness.RunAsync(args, central, extraEnvironment: health, ct: ct);
         exit.Should().Be(0, console.Stderr);
         return console.Stdout.Split(' ', 3)[1];
+    }
+
+    // A mandate on the default branch cannot be granted (spec 64 AC-5); a mandate granted before that check is seeded signed on the bus.
+    private async Task<string> SeedMandateAsync(string branch, CancellationToken ct)
+    {
+        DateTimeOffset granted = DateTimeOffset.UtcNow.AddHours(-1);
+        EnvelopeId id = EnvelopeId.New(granted);
+        var fields = new MandateFields(
+            Project,
+            "Build the shop",
+            ["Read", "Edit"],
+            5,
+            granted.AddDays(3),
+            Spec: "_specs/12-shop.md",
+            SpecCommit: "0123456789abcdef0123456789abcdef01234567",
+            Branches: [branch]);
+        Model mandate = Model.CreateMandate(new EnvelopeHeader(CliHarness.Acme, id, MachineName.Central, CliHarness.HomeLaptop, granted), fields);
+        EnvelopeResult signed = await new EnvelopeSigner(_harness.Store).SignAsync(mandate, TestKeys.Acme1, ct);
+        signed.IsAccepted.Should().BeTrue(signed.Rejection?.ToString());
+        await _harness.Bus.SeedRawFileAsync(BusPaths.EnvelopeFile(BusPaths.Mandates(CliHarness.Acme), id), EnvelopeWriter.Serialize(signed.Envelope!), "acme mandate " + id.Value + " central→home-laptop", ct);
+        return id.Value;
     }
 
     private async Task<string> SubmitAsync(string mandate, string baseBranch, CancellationToken ct, string kind = "build")
