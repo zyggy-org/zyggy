@@ -47,7 +47,7 @@ public sealed partial class BusInventory
                     (_, Envelope.Envelope? job) = await SummariseAsync(path, jobId, ct).ConfigureAwait(false);
                     if (job?.Job is { } fields && fields.Mandate == id && job.Header.Id == jobId)
                     {
-                        jobs.Add(new MandateJobEntry(jobId, job.Header.Created, fields.Step));
+                        jobs.Add(new MandateJobEntry(jobId, job.Header.Created, fields.Step, fields.JobType));
                     }
                 }
             }
@@ -74,7 +74,7 @@ public sealed partial class BusInventory
                     && fields.Reason == RunFailureReasonWire.ToWire(RunFailureReason.ClaudeError)
                     && report.BodyText.StartsWith(UsageLimitBody, StringComparison.Ordinal);
                 bool modelStarted = fields.Model is not null || fields.NumTurns is not null;
-                reports.Add(new MandateReportEntry(reportId, job, report.Header.Created, fields.Status, fields.Reason, fields.Step, usageLimit, modelStarted));
+                reports.Add(new MandateReportEntry(reportId, job, report.Header.Created, fields.Status, fields.Reason, fields.Step, usageLimit, modelStarted, fields.JobType));
             }
         }
 

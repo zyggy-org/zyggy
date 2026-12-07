@@ -49,6 +49,12 @@ public enum MandateJobKind
 
     /// <summary><c>deploy</c>: needs the grant <see cref="MandateGrant.Deploy"/>.</summary>
     Deploy,
+
+    /// <summary>
+    /// <c>review</c> (spec 64 Behavior 3): run the project's review agents on the mandate's branch. Needs no grant; its tools are always
+    /// the fixed review ceiling <c>Read, Grep, Glob, Agent, Skill, Write(artifacts/**)</c>, the one accepted exception to "the mandate is the ceiling".
+    /// </summary>
+    Review,
 }
 
 /// <summary>

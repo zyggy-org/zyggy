@@ -226,9 +226,9 @@ public sealed class MandateGrantTests : IAsyncLifetime
     private BusInventory Inventory(MachineName me) =>
         new(Repository(me), _checkout.Root, new EnvelopeSigner(_store), _clock, new RecordingLogger<BusInventory>());
 
-    // Spec 59 AC-6: a branch the origin does not have is refused when Central holds a checkout of the project.
+    // Spec 64 AC-5 (was spec 59 AC-6's refusal): a branch the origin of Central's checkout lacks is granted, with one note naming it.
     [Fact]
-    public async Task GrantAsync_BranchAbsentOnTheOriginOfALocalCheckout_RefusedBranches_NothingWritten()
+    public async Task GrantAsync_BranchAbsentOnTheOriginOfALocalCheckout_Published_NoteNamesTheBranch()
     {
         // Arrange
         _processes.On("ls-remote", RecordingProcessRunner.Fail(2, ""));
@@ -237,14 +237,11 @@ public sealed class MandateGrantTests : IAsyncLifetime
         AskDecideResult result = await Granter(Central, LocalCalizr).GrantAsync(HomeLaptop, Fields(), TestContext.Current.CancellationToken);
 
         // Assert
-        new { Result = result, Commits = _processes.CallsOf("commit").Count() }.Should().BeEquivalentTo(new
-        {
-            Result = new AskDecideRefused("branches", "'feature/12-booking-pool' does not exist on the origin of calizr"),
-            Commits = 0,
-        });
+        result.Should().BeOfType<AskDecidePublished>().Which.Notes.Should()
+            .Equal("feature/12-booking-pool is not on the origin of calizr yet: the first build step that pushes creates it from the default branch");
     }
 
-    // Spec 59 AC-6: the check asks the origin of the local checkout for exactly the branch.
+    // Spec 59 AC-6, spec 64 AC-5: the check asks the origin of the local checkout for exactly the branch; present, it publishes without a note.
     [Fact]
     public async Task GrantAsync_LocalCheckout_AsksItsOriginForTheBranch_AndPublishesWhenPresent()
     {
@@ -255,8 +252,51 @@ public sealed class MandateGrantTests : IAsyncLifetime
         AskDecideResult result = await Granter(Central, LocalCalizr).GrantAsync(HomeLaptop, Fields(), TestContext.Current.CancellationToken);
 
         // Assert
-        new { Published = result is AskDecidePublished, Asked = _processes.CallsOf("ls-remote").Select(c => string.Join(' ', c.Arguments)).ToList() }
-            .Should().BeEquivalentTo(new { Published = true, Asked = AskedForTheBranch });
+        new { Notes = (result as AskDecidePublished)?.Notes, Asked = _processes.CallsOf("ls-remote").Select(c => string.Join(' ', c.Arguments)).ToList() }
+            .Should().BeEquivalentTo(new { Notes = Array.Empty<string>(), Asked = AskedForTheBranch });
+    }
+
+    // Spec 64 AC-5 (Q5): a protected name is refused before anything is signed, with or without a checkout of the project, also when the
+    // origin has it; letter case ignored.
+    [Theory]
+    [InlineData("main", false)]
+    [InlineData("Master", false)]
+    [InlineData("dev", false)]
+    [InlineData("Release/2", false)]
+    [InlineData("main", true)]
+    public async Task GrantAsync_ProtectedBranch_RefusedMandateBranches_NothingWritten(string branch, bool localCheckout)
+    {
+        // Arrange
+        _processes.On("ls-remote", RecordingProcessRunner.Ok("abc\trefs/heads/" + branch + "\n"));
+
+        // Act
+        AskDecideResult result = await Granter(Central, localCheckout ? LocalCalizr : _ => null)
+            .GrantAsync(HomeLaptop, Fields() with { Branches = ["feature/ok", branch] }, TestContext.Current.CancellationToken);
+
+        // Assert
+        new { Result = result, Commits = _processes.CallsOf("commit").Count() }.Should().BeEquivalentTo(new
+        {
+            Result = new AskDecideRefused(MandateGranter.ProtectedBranchField, branch + " is a protected branch"),
+            Commits = 0,
+        });
+    }
+
+    // Spec 64 AC-5: the project's default branch, as git in Central's checkout names it, is protected; without a checkout it is not known.
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public async Task GrantAsync_TheProjectsDefaultBranch_RefusedOnlyWhenCentralHoldsTheProject(bool localCheckout, bool refused)
+    {
+        // Arrange
+        _processes.On("symbolic-ref", RecordingProcessRunner.Ok("origin/Trunk\n"));
+        _processes.On("ls-remote", RecordingProcessRunner.Ok("abc\trefs/heads/trunk\n"));
+
+        // Act
+        AskDecideResult result = await Granter(Central, localCheckout ? LocalCalizr : _ => null)
+            .GrantAsync(HomeLaptop, Fields() with { Branches = ["trunk"] }, TestContext.Current.CancellationToken);
+
+        // Assert
+        (result is AskDecideRefused { Field: MandateGranter.ProtectedBranchField, Detail: "trunk is a protected branch" }).Should().Be(refused, result.ToString());
     }
 
     // Spec 59 AC-6 (Q5): Central without the project sends; the node's report is the safety net.

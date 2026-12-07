@@ -179,19 +179,28 @@ internal static class DecideCommand
             DecisionTarget? target = await services.GetRequiredService<BusInventory>().FindDecidableAsync(replyTo, ct);
             if (target is null)
             {
-                await io.Error.WriteLineAsync("zyggy: decide: nothing on the bus has that id");
+                await io.Error.WriteLineAsync("zyggy: decide: nothing on the bus has that id (no question, job, report or mandate, and no report answers a job with that id)");
                 return ExitCodes.NotFound;
             }
 
+            if (target.ReportsFrom.Count > 1)
+            {
+                await io.Error.WriteLineAsync("zyggy: decide: reports from " + string.Join(", ", target.ReportsFrom.Select(m => m.Value)) + " answer job " + replyTo.Value + ": reply to one report id");
+                return ExitCodes.NotFound;
+            }
+
+            // Spec 64: a job that has reported is answered through its newest report, which names the machine.
+            string resolved = target.Report is { } report ? "  (report " + report.Value + " of job " + replyTo.Value + ")" : string.Empty;
+            replyTo = target.Report ?? replyTo;
             var request = new DecisionRequest(replyTo, target.Machine, kind, basis, given.Text, given.Undo, mandate, target.Project, given.Step, given.Evidence.Length > 0 ? given.Evidence : null);
             AskDecideResult result = await services.GetRequiredService<DecisionWriter>().DecideAsync(request, target.Question, ct);
             switch (result)
             {
                 case AskDecidePublished { Pushed: true } published:
-                    await io.Out.WriteLineAsync("decided " + published.Id.Value + "  central→" + target.Machine.Value);
+                    await io.Out.WriteLineAsync("decided " + published.Id.Value + "  central→" + target.Machine.Value + resolved);
                     return ExitCodes.Ok;
                 case AskDecidePublished deferred:
-                    await io.Out.WriteLineAsync("decided " + deferred.Id.Value + "  central→" + target.Machine.Value + "  (not pushed yet)");
+                    await io.Out.WriteLineAsync("decided " + deferred.Id.Value + "  central→" + target.Machine.Value + resolved + "  (not pushed yet)");
                     return ExitCodes.PushDeferred;
                 case AskDecideRefused { Field: "machine" } machine:
                     await io.Error.WriteLineAsync("zyggy: refused: " + machine.Detail);

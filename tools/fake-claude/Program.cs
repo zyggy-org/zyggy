@@ -1,6 +1,6 @@
 // fake-claude: stands in for the `claude` CLI in integration tests (tools/fake-claude/README.md).
 // 0. `auth status` (spec 07): answer from ZYGGY_FAKE_CLAUDE_AUTH and exit — no capture, no scenario.
-// 1. argument capture (optional) → 2. stdin capture (optional) → 2a. tool calls through PreToolUse hooks (optional) → 2b. file edits (optional) → 2c. git commands (optional) → 3. delay (optional) → 4. resolve scenario
+// 1. argument capture (optional) → 2. stdin capture (optional) → 2a. tool calls through PreToolUse hooks (optional) → 2b. file edits (optional) → 2c. commit (optional) → 2d. git commands (optional) → 3. delay (optional) → 4. resolve scenario
 // → 5. stream its bytes unchanged → 5b. linger (optional, the "partial output then hang" case) → 6. exit (ZYGGY_FAKE_CLAUDE_EXIT, default 0).
 // Arguments are never parsed or validated, except the two words `auth status` and, for tool calls, the JSON of `--settings`; stdin is read only when ZYGGY_FAKE_CLAUDE_STDIN_CAPTURE is set.
 using System.Diagnostics;
@@ -119,7 +119,14 @@ if (!string.IsNullOrEmpty(toolCallsText))
             && toolInput["file_path"]?.GetValue<string>() is { } readPath
             && File.Exists(Path.GetFullPath(Path.Combine(Environment.CurrentDirectory, readPath))))
         {
-            readTexts.Add(File.ReadAllText(Path.GetFullPath(Path.Combine(Environment.CurrentDirectory, readPath))).ReplaceLineEndings(" ").Trim());
+            var readText = File.ReadAllText(Path.GetFullPath(Path.Combine(Environment.CurrentDirectory, readPath)));
+            readTexts.Add(readText.ReplaceLineEndings(" ").Trim());
+
+            // Spec 64 slice 5: what the run found when it read, kept for the test (the worktree is gone once the run ends).
+            if (Environment.GetEnvironmentVariable("ZYGGY_FAKE_CLAUDE_READ_LOG") is { Length: > 0 } readLog)
+            {
+                File.AppendAllText(readLog, "== " + readPath + "\n" + readText);
+            }
         }
 
         // The hook's verdict is logged before a verb runs: the verb's own effect (a decision on the bus) is what a test waits for,
@@ -169,7 +176,22 @@ if (!string.IsNullOrEmpty(editsText))
     }
 }
 
-// 2c. git (spec 62 slice 2): the model running git in its working directory after its edits — committing, switching branch.
+// 2c. commit (spec 64 slice 5): the model committing in its working directory directly, past every hook (git add -A, git commit).
+var commitMessage = Environment.GetEnvironmentVariable("ZYGGY_FAKE_CLAUDE_COMMIT");
+if (!string.IsNullOrEmpty(commitMessage))
+{
+    foreach (string[] gitArgs in (string[][])[["add", "-A"], ["-c", "user.name=fake-claude", "-c", "user.email=fake-claude@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "--no-verify", "-m", commitMessage]])
+    {
+        var (commitExit, commitError) = RunGit([.. gitArgs]);
+        if (commitExit != 0)
+        {
+            Console.Error.WriteLine($"fake-claude: invalid ZYGGY_FAKE_CLAUDE_COMMIT '{commitMessage}': git {(gitArgs[0] == "add" ? "add" : "commit")}: {(commitExit == -1 ? "did not start: " : string.Empty)}{commitError.Trim()}");
+            return 5;
+        }
+    }
+}
+
+// 2d. git (spec 62 slice 2): the model running git in its working directory after its edits — committing, switching branch.
 var gitText = Environment.GetEnvironmentVariable("ZYGGY_FAKE_CLAUDE_GIT");
 if (!string.IsNullOrEmpty(gitText))
 {
@@ -350,7 +372,7 @@ static void RunZyggy(string zyggy, List<string> zyggyArgs)
     }
 }
 
-// One scripted git command in the fake's own working directory and environment; git's exit code and stderr.
+// One scripted git command in the fake's own working directory and environment; git's exit code and stderr (-1 when it did not start).
 static (int Exit, string Error) RunGit(List<string> gitArgs)
 {
     var info = new ProcessStartInfo("git")

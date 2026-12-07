@@ -233,6 +233,7 @@ public sealed class MandateSubmitTests : IAsyncLifetime
     [InlineData(MandateJobKind.Merge)]
     [InlineData(MandateJobKind.Release)]
     [InlineData(MandateJobKind.Deploy)]
+    [InlineData(MandateJobKind.Review)]
     public void Render_EveryKind_FillsEachPlaceholder_EndsWithOneNewline(MandateJobKind kind)
     {
         // Act
@@ -250,6 +251,19 @@ public sealed class MandateSubmitTests : IAsyncLifetime
 
         // Assert
         body.Should().Contain(Spec).And.Contain(SpecCommit).And.Contain(MandateId.Value);
+    }
+
+    // Spec 64 AC-9: the review template names the spec, its commit, the diff files and both reviewers; a placeholder inside the step
+    // label stays as text (one pass).
+    [Fact]
+    public void Render_Review_NamesSpecCommitDiffAndReviewers_StepPlaceholderNotExpanded()
+    {
+        // Act
+        string body = MandateJobTemplates.Render(MandateJobKind.Review, Spec, SpecCommit, "final {{spec}}", null);
+
+        // Assert
+        new[] { Spec, SpecCommit, "artifacts/review.diff", "artifacts/review.base", "spec-reviewer", "security-review", "Step: final {{spec}}." }
+            .Should().OnlyContain(s => body.Contains(s, StringComparison.Ordinal), body);
     }
 
     private static MandateFields Fields() => new(
@@ -288,9 +302,9 @@ public sealed class MandateSubmitTests : IAsyncLifetime
     private JobSubmitter Submitter() =>
         new(Repository(), new EnvelopeSigner(_store), TestKeys.Acme1, _clock, new RecordingLogger<JobSubmitter>());
 
-    // Spec 59 AC-6: a base the origin does not have is refused when Central holds a checkout of the project.
+    // Spec 64 AC-6 (was spec 59 AC-6's refusal): a base the origin of Central's checkout lacks is submitted, with the note naming it.
     [Fact]
-    public async Task SubmitAsync_BaseAbsentOnTheOriginOfALocalCheckout_RefusedBase_NothingWritten()
+    public async Task SubmitAsync_BaseAbsentOnTheOriginOfALocalCheckout_Submitted_NoteNamesTheBranch()
     {
         // Arrange
         var ct = TestContext.Current.CancellationToken;
@@ -302,11 +316,11 @@ public sealed class MandateSubmitTests : IAsyncLifetime
         MandateSubmitOutcome outcome = await Submission(LocalCalizr).SubmitAsync(new MandateJobRequest(HomeLaptop, MandateId, MandateJobKind.Build, "slice 2", Base: Branch), ct);
 
         // Assert
-        new { outcome.Verdict, outcome.Result, Jobs = _checkout.FilesUnder(BusPaths.Jobs(Acme, HomeLaptop)).Count }.Should().BeEquivalentTo(new
+        new { Submitted = outcome.Result is Submitted, outcome.Notes, Jobs = _checkout.FilesUnder(BusPaths.Jobs(Acme, HomeLaptop)).Count }.Should().BeEquivalentTo(new
         {
-            Verdict = new MandateVerdict(MandateLimit.Base, "'" + Branch + "' does not exist on the origin of calizr"),
-            Result = (SubmitResult?)null,
-            Jobs = 0,
+            Submitted = true,
+            Notes = new[] { Branch + " is not on the origin of calizr yet: the first build step that pushes creates it from the default branch" },
+            Jobs = 1,
         });
     }
 
@@ -418,6 +432,105 @@ public sealed class MandateSubmitTests : IAsyncLifetime
         // Assert
         new { Field = (outcome.Result as SubmitRefused)?.Field, Jobs = _checkout.FilesUnder(BusPaths.Jobs(Acme, HomeLaptop)).Count }
             .Should().BeEquivalentTo(new { Field = "capability", Jobs = 0 });
+    }
+
+    // Spec 64 AC-7: without --base, a mandate with one branch gives the job that branch as its base, and the outcome says it was defaulted.
+    [Fact]
+    public async Task SubmitAsync_NoBaseOneBranch_JobCarriesTheBranch_OutcomeSaysDefaulted()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await DropMandateAsync(Fields(), HomeLaptop, ct);
+        DropRegistry(HomeLaptop, supervision: true);
+
+        // Act
+        MandateSubmitOutcome outcome = await Submission().SubmitAsync(new MandateJobRequest(HomeLaptop, MandateId, MandateJobKind.Build, "slice 2"), ct);
+
+        // Assert
+        var submitted = outcome.Result.Should().BeOfType<Submitted>().Subject;
+        JobFields job = (await new EnvelopeSigner(_store).ParseAndVerifyAsync(_checkout.Read(submitted.RelativePath), Acme, ct)).Envelope!.Job!;
+        new { job.Base, outcome.DefaultedBase }.Should().BeEquivalentTo(new { Base = (string?)Branch, DefaultedBase = (string?)Branch });
+    }
+
+    // Spec 64 AC-7: a mandate without branches adds no base.
+    [Fact]
+    public async Task SubmitAsync_NoBaseNoBranch_JobWithoutBase_NotDefaulted()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await DropMandateAsync(Fields() with { Branches = [] }, HomeLaptop, ct);
+        DropRegistry(HomeLaptop, supervision: true);
+
+        // Act
+        MandateSubmitOutcome outcome = await Submission().SubmitAsync(new MandateJobRequest(HomeLaptop, MandateId, MandateJobKind.Build, "slice 2"), ct);
+
+        // Assert
+        var submitted = outcome.Result.Should().BeOfType<Submitted>().Subject;
+        JobFields job = (await new EnvelopeSigner(_store).ParseAndVerifyAsync(_checkout.Read(submitted.RelativePath), Acme, ct)).Envelope!.Job!;
+        new { job.Base, outcome.DefaultedBase }.Should().BeEquivalentTo(new { Base = (string?)null, DefaultedBase = (string?)null });
+    }
+
+    // Spec 64 AC-7: two branches without --base: refused with limit branches, the detail names them in the mandate's order; nothing written.
+    [Fact]
+    public async Task SubmitAsync_NoBaseTwoBranches_RefusedBranches_DetailNamesThem_NothingWritten()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await DropMandateAsync(Fields() with { Branches = [Branch, "feature/13-other"] }, HomeLaptop, ct);
+        DropRegistry(HomeLaptop, supervision: true);
+
+        // Act
+        MandateSubmitOutcome outcome = await Submission().SubmitAsync(new MandateJobRequest(HomeLaptop, MandateId, MandateJobKind.Build, "slice 2"), ct);
+
+        // Assert
+        new { outcome.Verdict.Limit, outcome.Verdict.Detail, outcome.Result, Jobs = _checkout.FilesUnder(BusPaths.Jobs(Acme, HomeLaptop)).Count }
+            .Should().BeEquivalentTo(new
+            {
+                Limit = (MandateLimit?)MandateLimit.Base,
+                Detail = "the mandate has 2 branches, give --base, one of " + Branch + ", feature/13-other",
+                Result = (SubmitResult?)null,
+                Jobs = 0,
+            });
+    }
+
+    // Spec 64 AC-7: a given --base is kept and not reported as defaulted; a session task takes no default.
+    [Theory]
+    [InlineData(Branch, false, Branch)]
+    [InlineData(null, true, null)]
+    public async Task SubmitAsync_BaseGivenOrSession_NoDefaultAdded(string? given, bool session, string? expected)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await DropMandateAsync(Fields() with { Sessions = true }, HomeLaptop, ct);
+        DropRegistry(HomeLaptop, supervision: true);
+
+        // Act
+        MandateSubmitOutcome outcome = await Submission().SubmitAsync(new MandateJobRequest(HomeLaptop, MandateId, MandateJobKind.Build, "slice 2", Base: given, Session: session), ct);
+
+        // Assert
+        var submitted = outcome.Result.Should().BeOfType<Submitted>().Subject;
+        JobFields job = (await new EnvelopeSigner(_store).ParseAndVerifyAsync(_checkout.Read(submitted.RelativePath), Acme, ct)).Envelope!.Job!;
+        new { job.Base, outcome.DefaultedBase }.Should().BeEquivalentTo(new { Base = expected, DefaultedBase = (string?)null });
+    }
+
+    // Spec 64 AC-7: a --continue job starts from the continued job's branch and takes no default base.
+    [Fact]
+    public async Task SubmitAsync_ContinueWithoutBase_NoDefaultAdded()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await DropMandateAsync(Fields(), HomeLaptop, ct);
+        DropRegistry(HomeLaptop, supervision: true);
+        MandateSubmitOutcome first = await Submission().SubmitAsync(new MandateJobRequest(HomeLaptop, MandateId, MandateJobKind.Build, "slice 2", Base: Branch), ct);
+        EnvelopeId earlier = first.Result.Should().BeOfType<Submitted>().Subject.Id;
+
+        // Act
+        MandateSubmitOutcome outcome = await Submission().SubmitAsync(new MandateJobRequest(HomeLaptop, MandateId, MandateJobKind.Build, "slice 2", Continue: earlier), ct);
+
+        // Assert
+        var submitted = outcome.Result.Should().BeOfType<Submitted>().Subject;
+        JobFields job = (await new EnvelopeSigner(_store).ParseAndVerifyAsync(_checkout.Read(submitted.RelativePath), Acme, ct)).Envelope!.Job!;
+        new { job.Base, job.Continue, outcome.DefaultedBase }.Should().BeEquivalentTo(new { Base = (string?)null, Continue = (EnvelopeId?)earlier, DefaultedBase = (string?)null });
     }
 
     private string? LocalCalizr(string project) => project == "calizr" ? Path.Combine(_checkout.Root, "calizr") : null;

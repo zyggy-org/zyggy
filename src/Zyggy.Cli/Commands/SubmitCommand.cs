@@ -32,12 +32,12 @@ internal static class SubmitCommand
         var description = new Option<string?>("--description") { Description = "One line saying what the branch holds after the job: the node's commit subject and a report line." };
         var body = new Argument<string?>("body") { Description = "The job's instructions; read from standard input when absent.", Arity = ArgumentArity.ZeroOrOne };
         var mandate = new Option<string?>("--mandate") { Description = "Central: submit under this mandate; the body is the kind's shipped template, the project and tools are the mandate's." };
-        var kind = new Option<string?>("--kind") { Description = "With --mandate: brief, build, verify, correct, merge, release or deploy." };
+        var kind = new Option<string?>("--kind") { Description = "With --mandate: brief, build, verify, correct, merge, release, deploy or review (review carries the fixed review tool list, not the mandate's)." };
         var step = new Option<string?>("--step") { Description = "With --mandate: the step label (1-60 lowercase letters, digits, spaces or hyphens)." };
         var reference = new Option<string?>("--ref") { Description = "With --mandate: the id the template names (the verify report for --kind correct). With --fetch: the branch to read (the project's default branch when absent)." };
         var fetch = new Option<string?>("--fetch") { Description = "A fetch job: the node reads this repository-relative file at origin/<--ref> and attaches it to its report; no model runs." };
         var commandName = new Option<string?>("--command") { Description = "A command job: the node runs the argv this name has in its own node.json commands, in the project folder, without a shell; no model runs." };
-        var baseBranch = new Option<string?>("--base") { Description = "With --mandate: the branch the job starts from and pushes back to; one of the mandate's branches." };
+        var baseBranch = new Option<string?>("--base") { Description = "With --mandate: the branch the job starts from and pushes back to; one of the mandate's branches. Without it a mandate with one branch gives that branch (not with --session or --continue); a mandate with two or more needs it." };
         var session = new Option<bool>("--session") { Description = "With --mandate: deliver the task into a live session (the mandate must allow sessions)." };
         var maxTurns = new Option<int?>("--max-turns") { Description = "A model job's own turn limit (at least 1); the node lowers it to its claude.maxTurns and says so." };
         var continueFrom = new Option<string?>("--continue") { Description = "With --worktree: start from branch zyggy/<job-id> of this earlier job on the project's origin (also under a mandate, same step)." };
@@ -332,7 +332,7 @@ internal static class SubmitCommand
             || (given.Continue is not null && !EnvelopeId.TryParse(given.Continue, out continueFrom))
             || given.MaxTurns is < 1)
         {
-            await io.Error.WriteLineAsync("zyggy: submit: under a mandate give --to <machine>, --mandate <id>, --kind brief|build|verify|correct|merge|release|deploy and --step <label>; --ref and --continue take an id, --max-turns at least 1");
+            await io.Error.WriteLineAsync("zyggy: submit: under a mandate give --to <machine>, --mandate <id>, --kind brief|build|verify|correct|merge|release|deploy|review and --step <label>; --ref and --continue take an id, --max-turns at least 1");
             return ExitCodes.Usage;
         }
 
@@ -399,6 +399,18 @@ internal static class SubmitCommand
         if (outcome.Result is Submitted or SubmitDeferred)
         {
             await io.Out.WriteLineAsync(ModelChoice.ForMandate(table, kind, given.Session).Line);
+
+            // Spec 64 AC-7: without --base the job went to the mandate's one branch; say so.
+            if (outcome.DefaultedBase is { } defaulted)
+            {
+                await io.Out.WriteLineAsync("  base: " + defaulted + " (the mandate's branch)");
+            }
+
+            // Spec 64 AC-6: a --base the origin of Central's checkout lacks is submitted; the note goes to stderr, once.
+            foreach (string note in outcome.Notes)
+            {
+                await io.Error.WriteLineAsync("  note: " + note);
+            }
         }
 
         return exit;

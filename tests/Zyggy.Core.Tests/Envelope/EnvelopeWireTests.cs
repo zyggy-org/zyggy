@@ -196,6 +196,27 @@ public sealed class EnvelopeWireTests
         EnvelopeWire.TryFromWire("OneDrive", out ItemRoute _).Should().BeFalse();
     }
 
+    // Spec 64 Behavior 3: every mandate job kind, review included, has its wire string both ways; nothing else maps to review.
+    [Theory]
+    [InlineData(MandateJobKind.Brief, "brief")]
+    [InlineData(MandateJobKind.Build, "build")]
+    [InlineData(MandateJobKind.Verify, "verify")]
+    [InlineData(MandateJobKind.Correct, "correct")]
+    [InlineData(MandateJobKind.Merge, "merge")]
+    [InlineData(MandateJobKind.Release, "release")]
+    [InlineData(MandateJobKind.Deploy, "deploy")]
+    [InlineData(MandateJobKind.Review, "review")]
+    public void MandateJobKind_EveryMember_WireAndBack(MandateJobKind member, string wire)
+    {
+        // Act
+        (string Text, bool Ok, MandateJobKind Back) result = (EnvelopeWire.ToWire(member), EnvelopeWire.TryFromWire(wire, out MandateJobKind back), back);
+
+        // Assert
+        result.Should().Be((wire, true, member));
+        Enum.GetValues<MandateJobKind>().Should().HaveCount(8);
+        EnvelopeWire.TryFromWire("Review", out MandateJobKind _).Should().BeFalse();
+    }
+
     [Fact]
     public void EveryMember_HasATestRow()
     {

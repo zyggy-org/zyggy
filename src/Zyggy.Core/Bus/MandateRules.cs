@@ -97,7 +97,11 @@ public enum MandateLimit
 /// <param name="Id">The job's id.</param>
 /// <param name="Created">When it was created: its <c>created</c> while the file exists, the time in its id once only its report is left.</param>
 /// <param name="Step">Its step.</param>
-public sealed record MandateJobEntry(EnvelopeId Id, DateTimeOffset Created, string? Step);
+/// <param name="JobType">Its <c>job_type</c> (the kind's wire name), from the job file or copied on its report; <see langword="null"/> when it has none.</param>
+/// <param name="ModelStarted">
+/// <see langword="false"/> when its only trace is a report without <c>model</c> and <c>num_turns</c>: a failure before the model started.
+/// </param>
+public sealed record MandateJobEntry(EnvelopeId Id, DateTimeOffset Created, string? Step, string? JobType = null, bool ModelStarted = true);
 
 /// <summary>A verified report that carries the mandate's id.</summary>
 /// <param name="Id">The report's id.</param>
@@ -111,7 +115,9 @@ public sealed record MandateJobEntry(EnvelopeId Id, DateTimeOffset Created, stri
 /// <see langword="true"/> when the report carries <c>model</c> or <c>num_turns</c> (spec 59, Q5): the model ran. A report with neither
 /// is a failure before the model started (a missing base, a refused branch, an unknown project) and does not count toward the pause.
 /// </param>
-public sealed record MandateReportEntry(EnvelopeId Id, EnvelopeId Job, DateTimeOffset Created, ReportStatus Status, string? Reason, string? Step, bool UsageLimit, bool ModelStarted);
+/// <param name="JobType">The <c>job_type</c> copied from its job; <see langword="null"/> when it carries none.</param>
+public sealed record MandateReportEntry(
+    EnvelopeId Id, EnvelopeId Job, DateTimeOffset Created, ReportStatus Status, string? Reason, string? Step, bool UsageLimit, bool ModelStarted, string? JobType = null);
 
 /// <summary>
 /// Everything a bus checkout says about one mandate (deliverable 18): the file, the open jobs and the reports that carry its id, and
@@ -142,10 +148,24 @@ public sealed record MandateLedger(
     public IReadOnlyList<MandateJobEntry> Counted { get; } =
     [
         .. OpenJobs
-            .Concat(Reports.Where(r => r.Status != ReportStatus.Rejected).Select(r => new MandateJobEntry(r.Job, r.Job.Timestamp, r.Step)))
+            .Concat(Reports.Where(r => r.Status != ReportStatus.Rejected).Select(r => new MandateJobEntry(r.Job, r.Job.Timestamp, r.Step, r.JobType, r.ModelStarted)))
             .GroupBy(j => j.Id)
             .Select(g => g.First())
             .OrderBy(j => j.Id.Value, StringComparer.Ordinal),
+    ];
+
+    /// <summary>
+    /// The counted jobs of <paramref name="step"/> that count toward <c>max_jobs_per_step</c> (spec 64, Behavior 4): every counted job
+    /// of the step except a <c>brief</c> and a reported run whose model did not start (the pause's own predicate). <c>max_jobs</c> and
+    /// the hourly cap still count both. A job without <c>job_type</c> counts.
+    /// </summary>
+    /// <param name="step">The step label.</param>
+    /// <returns>The jobs, oldest first.</returns>
+    public IReadOnlyList<MandateJobEntry> CountedForStep(string? step) =>
+    [
+        .. Counted.Where(j => string.Equals(j.Step, step, StringComparison.Ordinal)
+            && j.ModelStarted
+            && !string.Equals(j.JobType, EnvelopeWire.ToWire(MandateJobKind.Brief), StringComparison.Ordinal)),
     ];
 
     /// <summary>
@@ -269,7 +289,7 @@ public static class MandateRules
 
         Envelope.Envelope mandate = ledger.Mandate!;
         MandateFields fields = mandate.Mandate!;
-        if (Scope(ledger, submit.To, submit.Project, submit.Tools, submit.Base, submit.Step, submit.Continue, self: null) is { } scope)
+        if (Scope(ledger, submit.To, submit.Project, submit.Tools, submit.Kind == MandateJobKind.Review, submit.Base, submit.Step, submit.Continue, self: null) is { } scope)
         {
             return scope;
         }
@@ -279,9 +299,9 @@ public static class MandateRules
             return Refused(MandateLimit.HourlyCap, "the mandate allows " + fields.MaxJobsPerHour + " job(s) an hour");
         }
 
-        if (ledger.Counted.Count(j => j.Step == submit.Step) >= fields.MaxJobsPerStep)
+        if (StepCap(ledger, submit.Step, self: null) is { } stepCap)
         {
-            return Refused(MandateLimit.StepCap, "step '" + submit.Step + "' has had its " + fields.MaxJobsPerStep + " job(s)");
+            return stepCap;
         }
 
         if (GrantFor(submit.Kind) is { } needed && !fields.Grants.Contains(needed))
@@ -328,7 +348,7 @@ public static class MandateRules
             return standing;
         }
 
-        if (Scope(ledger, me, fields.Project, fields.AllowedTools ?? [], fields.Base, fields.Step, fields.Continue, job.Header.Id) is { } scope)
+        if (Scope(ledger, me, fields.Project, fields.AllowedTools ?? [], ReviewCeiling.IsReview(fields.JobType), fields.Base, fields.Step, fields.Continue, job.Header.Id) is { } scope)
         {
             return scope;
         }
@@ -337,6 +357,11 @@ public static class MandateRules
         if (ledger.Counted.Count(j => j.Id != job.Header.Id) >= max)
         {
             return Refused(MandateLimit.TotalCap, "the mandate's " + max + " job(s) are used");
+        }
+
+        if (StepCap(ledger, fields.Step, job.Header.Id) is { } stepCap)
+        {
+            return stepCap;
         }
 
         return fields.Worktree || fields.Deliver == JobDelivery.Session
@@ -359,11 +384,14 @@ public static class MandateRules
 
     // The mandate's scope: machine, project, tools, base, and (spec 59 slice 6 tightening, Central 2026-11-21) the job a continue names,
     // which must be a counted job of this mandate with the same step — never the job itself, another step's, another mandate's or none's.
+    // Spec 64 Behavior 3 (Q6a): a review job's tools are exactly the fixed review ceiling instead of a subset of allowed_tools — the one
+    // accepted exception, for kind review only (Central's kind, the node's job_type); every other job stays inside allowed_tools.
     private static MandateVerdict? Scope(
         MandateLedger ledger,
         MachineName machine,
         string project,
         IReadOnlyList<string> tools,
+        bool review,
         string? baseBranch,
         string? step,
         EnvelopeId? continueFrom,
@@ -386,7 +414,14 @@ public static class MandateRules
             return Refused(MandateLimit.Tool, "a job under a mandate names its tools");
         }
 
-        if (tools.FirstOrDefault(t => !fields.AllowedTools.Contains(t, StringComparer.Ordinal)) is { } outside)
+        if (review)
+        {
+            if (!ReviewCeiling.Matches(tools))
+            {
+                return Refused(MandateLimit.Tool, "a review job carries the review ceiling");
+            }
+        }
+        else if (tools.FirstOrDefault(t => !fields.AllowedTools.Contains(t, StringComparer.Ordinal)) is { } outside)
         {
             return Refused(MandateLimit.Tool, "'" + outside + "' is not in the mandate's allowed_tools");
         }
@@ -400,6 +435,32 @@ public static class MandateRules
             || (continueFrom != self && ledger.Counted.Any(j => j.Id == continueFrom && string.Equals(j.Step, step, StringComparison.Ordinal)))
             ? null
             : Refused(MandateLimit.Continue, "continue: " + continueFrom.Value + " is not a job of this mandate's step '" + step + "'");
+    }
+
+    // Spec 64 Behavior 4: the step cap, the same count on both ends (the node leaves the job under check out of its own count); the
+    // refusal names the counts per kind: build, verify, correct, review first, then the other kinds, then the jobs without job_type.
+    private static MandateVerdict? StepCap(MandateLedger ledger, string? step, EnvelopeId? self)
+    {
+        int max = ledger.Mandate!.Mandate!.MaxJobsPerStep;
+        MandateJobEntry[] counted = [.. ledger.CountedForStep(step).Where(j => j.Id != self)];
+        if (counted.Length < max)
+        {
+            return null;
+        }
+
+        string[] order =
+        [
+            .. new[] { MandateJobKind.Build, MandateJobKind.Verify, MandateJobKind.Correct, MandateJobKind.Review, MandateJobKind.Merge, MandateJobKind.Release, MandateJobKind.Deploy }
+                .Select(EnvelopeWire.ToWire),
+        ];
+        IEnumerable<string> perKind = counted
+            .GroupBy(j => j.JobType ?? "without job_type")
+            .OrderBy(g => Array.IndexOf(order, g.Key) is var i and >= 0 ? i : order.Length)
+            .ThenBy(g => g.Key, StringComparer.Ordinal)
+            .Select(g => g.Key + " " + g.Count().ToString(System.Globalization.CultureInfo.InvariantCulture));
+        return Refused(
+            MandateLimit.StepCap,
+            "step '" + step + "' has had its " + max + " job(s): " + string.Join(", ", perKind) + " (brief and runs that failed before the model are not counted)");
     }
 
     private static MandateGrant? GrantFor(MandateJobKind kind) => kind switch
