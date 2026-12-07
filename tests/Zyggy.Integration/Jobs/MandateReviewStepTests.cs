@@ -131,7 +131,8 @@ public sealed class MandateReviewStepTests : IAsyncLifetime
         {
             report.Report!.Status,
             Log = await File.ReadAllTextAsync(ToolLog, ct),
-            Blocked = report.BodyText.Split('\n').Count(l => l.StartsWith("blocked: 1 tool call(s) outside this job's rules (first: " + tool + ": ", StringComparison.Ordinal)),
+            // Spec 62 slice 7: the blocked line counts per tool, "(<tool>: <rule> ×<n>)".
+            Blocked = report.BodyText.Split('\n').Count(l => l.StartsWith("blocked: 1 tool call(s) outside this job's rules (" + tool + ": ", StringComparison.Ordinal)),
             OutsideWritten = File.Exists(Outside),
         }.Should().BeEquivalentTo(
             new
@@ -255,7 +256,8 @@ public sealed class MandateReviewStepTests : IAsyncLifetime
             "mandate", "grant", "--to", "home-laptop", "--project", Project, "--goal", "Build the shop", "--spec", "_specs/12-shop.md", "--spec-commit", "0123456789abcdef0123456789abcdef01234567",
             "--branch", Feature, "--allowed-tools", "Read,Edit", "--max-jobs", "5", "--expires", "3d",
         ];
-        var (granted, grantConsole) = await _harness.RunAsync(grant, _harness.CentralNodeJson, ct: ct);
+        (string central, Dictionary<string, string?> health) = _harness.SupervisedCentral(); // spec 63 slice 3: a grant needs a supervisor that can run
+        var (granted, grantConsole) = await _harness.RunAsync(grant, central, extraEnvironment: health, ct: ct);
         granted.Should().Be(0, grantConsole.Stderr);
         string mandate = grantConsole.Stdout.Split(' ', 3)[1];
 

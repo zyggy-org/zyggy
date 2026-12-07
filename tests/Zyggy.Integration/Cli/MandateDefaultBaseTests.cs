@@ -152,6 +152,7 @@ public sealed class MandateDefaultBaseTests : IAsyncLifetime
 
     private async Task<string> GrantAsync(string[] branches, CancellationToken ct, bool sessions = false)
     {
+        (string central, Dictionary<string, string?> health) = _harness.SupervisedCentral(); // spec 63 slice 3: a grant needs a supervisor that can run
         var (exit, console) = await _harness.RunAsync(
             [
                 "mandate", "grant", "--to", "home-laptop", "--project", "shop", "--goal", "Build the booking pool",
@@ -160,7 +161,8 @@ public sealed class MandateDefaultBaseTests : IAsyncLifetime
                 "--allowed-tools", "Read,Edit,Bash(dotnet test *)", "--max-jobs", "5", "--expires", "3d",
                 .. sessions ? SessionsFlag : [],
             ],
-            _centralJson,
+            central,
+            extraEnvironment: health,
             more: Clock,
             ct: ct);
         exit.Should().Be(0, console.Stderr);

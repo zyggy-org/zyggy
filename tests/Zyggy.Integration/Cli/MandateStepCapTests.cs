@@ -86,13 +86,15 @@ public sealed class MandateStepCapTests : IAsyncLifetime
 
     private async Task<string> GrantAsync(CancellationToken ct)
     {
+        (string central, Dictionary<string, string?> health) = _harness.SupervisedCentral(); // spec 63 slice 3: a grant needs a supervisor that can run
         var (exit, console) = await _harness.RunAsync(
             [
                 "mandate", "grant", "--to", "home-laptop", "--project", "shop", "--goal", "Build the booking pool",
                 "--spec", "_specs/12-booking-pool.md", "--spec-commit", "0123456789abcdef0123456789abcdef01234567",
                 "--allowed-tools", "Read,Edit", "--max-jobs", "20", "--max-jobs-per-step", "4", "--expires", "3d",
             ],
-            _centralJson,
+            central,
+            extraEnvironment: health,
             more: Clock,
             ct: ct);
         exit.Should().Be(0, console.Stderr);

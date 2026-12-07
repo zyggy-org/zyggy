@@ -120,13 +120,15 @@ public sealed class MandateReviewSubmitTests : IAsyncLifetime
 
     private async Task<string> GrantAsync(string tools, CancellationToken ct)
     {
+        (string central, Dictionary<string, string?> health) = _harness.SupervisedCentral(); // spec 63 slice 3: a grant needs a supervisor that can run
         var (exit, console) = await _harness.RunAsync(
             [
                 "mandate", "grant", "--to", "home-laptop", "--project", "shop", "--goal", "Build the booking pool",
                 "--spec", Spec, "--spec-commit", SpecCommit,
                 "--allowed-tools", tools, "--max-jobs", "5", "--expires", "3d",
             ],
-            _centralJson,
+            central,
+            extraEnvironment: health,
             more: Clock,
             ct: ct);
         exit.Should().Be(0, console.Stderr);

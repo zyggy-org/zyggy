@@ -30,13 +30,18 @@ public sealed class MandateGrantBranchTests : IAsyncLifetime
 
     private string _centralJson = null!;
 
+    private Dictionary<string, string?> _health = null!;
+
     private static string MissingNote => "  note: " + Missing + " is not on the origin of shop yet: the first build step that pushes creates it from the default branch\n";
 
     public async ValueTask InitializeAsync()
     {
         _harness = await CliHarness.CreateAsync(CancellationToken.None);
         _project = await WorktreeProject.CreateAsync(_harness.Bus, CancellationToken.None);
-        _centralJson = _harness.WriteNodeJson(CliHarness.Central, _harness.Bus.SenderDir, "central-holding-shop", devRoots: [_project.Root]);
+        // Spec 63 slice 3: a grant needs a supervisor that can run — Central supervises in the project it holds, its health answers ok.
+        _centralJson = _harness.WriteNodeJson(
+            CliHarness.Central, _harness.Bus.SenderDir, "central-holding-shop", devRoots: [_project.Root], extraTopLevelJson: "\"supervision\": { \"project\": \"shop\" }");
+        _health = _harness.SupervisedCentral().Environment;
         var registry = new RegistryDocument(CliHarness.Acme, CliHarness.HomeLaptop, RegistryOs.Windows, T.AddMinutes(-1), null, null, [])
         {
             Capabilities = [RegistryDocument.SupervisionCapability],
@@ -126,6 +131,7 @@ public sealed class MandateGrantBranchTests : IAsyncLifetime
                 "--branch", branch, "--allowed-tools", "Read,Edit,Bash(dotnet test *)", "--max-jobs", "3", "--expires", "3d",
             ],
             _centralJson,
+            extraEnvironment: _health,
             more: Clock,
             ct: ct);
 }
