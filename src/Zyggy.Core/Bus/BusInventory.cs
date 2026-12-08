@@ -159,7 +159,29 @@ public sealed partial class BusInventory
             AttachedBytes = File.Exists(newestAttachment) ? new FileInfo(newestAttachment).Length : null,
             JobEnvelope = jobEnvelope?.Type == EnvelopeType.Job ? jobEnvelope : null,
             Withdrawals = PendingWithdrawalsOf(id),
+            Progress = state == TraceState.Claimed && where is not null ? await ProgressOfAsync(id, where, ct).ConfigureAwait(false) : null,
         };
+    }
+
+    /// <summary>Deliverable 65: the newest verified <c>progress</c> record about <paramref name="id"/> in <paramref name="holder"/>'s <c>progress/</c> folder.</summary>
+    private async Task<Envelope.Envelope?> ProgressOfAsync(EnvelopeId id, MachineName holder, CancellationToken ct)
+    {
+        foreach ((string path, EnvelopeId file) in Envelopes(BusPaths.Progress(_me.Tenant, holder)).OrderByDescending(f => f.Id.Value, StringComparer.Ordinal))
+        {
+            byte[] bytes = await File.ReadAllBytesAsync(BusPaths.Resolve(_root, path), ct).ConfigureAwait(false);
+            if (EnvelopeParser.PeekHeader(bytes)?.InReplyTo != id)
+            {
+                continue;
+            }
+
+            EnvelopeResult result = await _signer.ParseAndVerifyAsync(bytes, _me.Tenant, ct).ConfigureAwait(false);
+            if (result.IsAccepted && result.Envelope!.Type == EnvelopeType.Progress)
+            {
+                return result.Envelope;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>Spec 61 slice 5: every withdrawal in any machine's <c>withdrawals/</c> whose <c>in_reply_to</c> is <paramref name="id"/>, oldest first.</summary>

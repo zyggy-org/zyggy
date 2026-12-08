@@ -127,6 +127,12 @@ public sealed partial class BusListener : IDisposable
     /// <summary>Gets the signal that stops a withdrawn job's live run (spec 61 slice 5); <see langword="null"/> when the handler is not the job runner.</summary>
     internal RunWithdrawals? Withdrawals { get; init; }
 
+    /// <summary>
+    /// Gets the live runs' facts whose progress records this node publishes (deliverable 65); <see langword="null"/> when the handler is not the
+    /// job runner.
+    /// </summary>
+    internal RunProgress? Progress { get; init; }
+
     /// <summary>Gets the owner record beside the listen lock (spec 61 §4); <see langword="null"/> when the composition writes none.</summary>
     internal ListenerOwner? Owner { get; init; }
 
@@ -429,8 +435,36 @@ public sealed partial class BusListener : IDisposable
             }
         }
 
+        await PublishProgressAsync(ct).ConfigureAwait(false);
         Publish();
         return handled;
+    }
+
+    /// <summary>
+    /// Deliverable 65 (BR-3, BR-5): writes the progress record of every live run that is due, each replacing the job's previous one. A record
+    /// that could not be written stays due and is tried again at the next pass; nothing here touches a run, its report or its worktree.
+    /// </summary>
+    private async Task PublishProgressAsync(CancellationToken ct)
+    {
+        if (Progress is null)
+        {
+            return;
+        }
+
+        foreach (DueRecord due in Progress.Due())
+        {
+            try
+            {
+                if (await _bus.PublishProgressAsync(due.Job, due.Fields, _signWith, ct).ConfigureAwait(false) is Pushed or Deferred)
+                {
+                    Progress.Published(due.Job, due.Fields);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or BusBusyException)
+            {
+                // the record stays due; the next pass tries again (BR-5)
+            }
+        }
     }
 
     /// <summary>
@@ -568,6 +602,8 @@ public sealed partial class BusListener : IDisposable
                     _pullErrorLogged = false;
                 }
 
+                // Deliverable 65: every due tick publishes the live runs' records that are due, also when the branch did not move.
+                await PublishProgressAsync(ct).ConfigureAwait(false);
                 if (!transition.Pull || pulledThisTick)
                 {
                     continue;

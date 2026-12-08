@@ -421,6 +421,43 @@ public sealed class BusAuditorTests : IAsyncLifetime
         (entry.Outcome, entry.Field, entry.Detail).Should().Be((AuditOutcome.TypeFolderMismatch, "type", "context in withdrawals/"));
     }
 
+    // Spec 65 AC-22: a valid record of the machine whose progress/ it sits in is ok; another type there, a record written by another
+    // machine, and one not addressed to Central are each a failure.
+    [Theory]
+    [InlineData("valid", "ok")]
+    [InlineData("context", "type_folder_mismatch")]
+    [InlineData("other writer", "writer_mismatch")]
+    [InlineData("not to central", "invalid_field")]
+    public async Task Judge_FileInProgressFolder_OkOnlyForAValidRecordOfThatMachine(string file, string outcome)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var id = EnvelopeId.New(T);
+        byte[] bytes = file switch
+        {
+            "valid" => await ProgressRecord(id, WorkLaptop, ct),
+            "context" => await Context(id, ct),
+            "other writer" => await ProgressRecord(id, HomeLaptop, ct),
+            _ => EnvelopeText.From(await ProgressRecord(id, WorkLaptop, ct)).WithValue("to", "home-laptop").ToBytes(),
+        };
+        _checkout.Drop(BusPaths.EnvelopeFile(BusPaths.Progress(Acme, WorkLaptop), id), bytes);
+
+        // Act
+        AuditReport report = await Auditor().RunAsync(null, ct);
+
+        // Assert
+        AuditWire.ToWire(report.Entries.Should().ContainSingle().Subject.Outcome).Should().Be(outcome);
+    }
+
+    private async Task<byte[]> ProgressRecord(EnvelopeId id, MachineName from, CancellationToken ct)
+    {
+        var header = new EnvelopeHeader(Acme, id, from, Central, T, InReplyTo: EnvelopeId.New(T.AddMinutes(-5)));
+        var fields = new ProgressFields(1, T.AddMinutes(-4), 4, 60, 3, 60, T.AddMinutes(-1), 0);
+        EnvelopeResult signed = await new EnvelopeSigner(_both).SignAsync(Model.CreateProgress(header, fields), TestKeys.Acme1, ct);
+        signed.IsAccepted.Should().BeTrue(signed.Rejection?.ToString());
+        return EnvelopeWriter.Serialize(signed.Envelope!);
+    }
+
     private async Task<byte[]> Withdrawal(EnvelopeId id, MachineName to, CancellationToken ct)
     {
         var header = new EnvelopeHeader(Acme, id, Central, to, T, InReplyTo: EnvelopeId.New(T.AddMinutes(-5)));

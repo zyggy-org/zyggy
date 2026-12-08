@@ -17,6 +17,9 @@ public sealed class EnvelopeWireTests
 
         // Spec 61 AC-12: the withdrawal of a claimed job.
         { EnvelopeType.Withdrawal, "withdrawal" },
+
+        // Spec 65 AC-22: the live record of a running job.
+        { EnvelopeType.Progress, "progress" },
     };
 
     public static TheoryData<EnvelopePriority, string> Priorities => new()

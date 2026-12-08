@@ -133,7 +133,17 @@ public static class BusPaths
     /// <exception cref="ArgumentNullException">Thrown when an argument is null.</exception>
     public static string Withdrawals(TenantId tenant, MachineName machine) => Node(tenant, machine) + "/withdrawals";
 
-    /// <summary>Returns the folder of the mandates in force: <c>tenants/&lt;org&gt;/mandates</c> (deliverable 18), written by Central only.</summary>
+    /// <summary>
+    /// Returns a machine's progress records for Central: <c>tenants/&lt;org&gt;/nodes/&lt;machine&gt;/progress</c> (deliverable 65), one live file per
+    /// job the machine runs, written only by that machine.
+    /// </summary>
+    /// <param name="tenant">The tenant.</param>
+    /// <param name="machine">The machine that runs the jobs.</param>
+    /// <returns>The repository-relative path.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when an argument is null.</exception>
+    public static string Progress(TenantId tenant, MachineName machine) => Node(tenant, machine) + "/progress";
+
+    /// <summary>Returns the folder of the mandates in force:<c>tenants/&lt;org&gt;/mandates</c> (deliverable 18), written by Central only.</summary>
     /// <param name="tenant">The tenant.</param>
     /// <returns>The repository-relative path.</returns>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="tenant"/> is null.</exception>
@@ -329,6 +339,9 @@ public static class BusPaths
                 break;
             case "withdrawals":
                 folder = BusFolder.Withdrawals;
+                break;
+            case "progress":
+                folder = BusFolder.Progress;
                 break;
             case "jobs":
                 folder = BusFolder.Jobs;

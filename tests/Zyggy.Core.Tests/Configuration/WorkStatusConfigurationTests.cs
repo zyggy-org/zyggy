@@ -90,6 +90,10 @@ public sealed class WorkStatusConfigurationTests : IDisposable
     [InlineData("{ \"statusMinutes\": 121 }", "supervision.statusMinutes", "supervision.statusMinutes: must be an integer from 1 to 120")]
     [InlineData("{ \"detail\": \"names\" }", "supervision.detail", "supervision.detail: must be full or fixed")]
     [InlineData("{ \"enabled\": \"yes\" }", "supervision.enabled", "supervision.enabled: must be true or false")]
+
+    // Spec 65 AC-7: progressMinutes outside 1–10 refuses the node's start, naming the key.
+    [InlineData("{ \"progressMinutes\": 0 }", "supervision.progressMinutes", "supervision.progressMinutes: must be an integer from 1 to 10")]
+    [InlineData("{ \"progressMinutes\": 11 }", "supervision.progressMinutes", "supervision.progressMinutes: must be an integer from 1 to 10")]
     public void Read_SupervisionInvalid_FieldNamed(string section, string field, string message)
     {
         // Act
@@ -99,6 +103,20 @@ public sealed class WorkStatusConfigurationTests : IDisposable
         result.Error.Should().Be(NodeConfigurationError.InvalidField);
         result.Field.Should().Be(field);
         result.ToString().Should().Be(message);
+    }
+
+    // Spec 65 AC-7: progressMinutes absent means 2; 1 and 10 are read as written.
+    [Theory]
+    [InlineData("", 2)]
+    [InlineData("\"supervision\": { \"progressMinutes\": 1 },", 1)]
+    [InlineData("\"supervision\": { \"progressMinutes\": 10 },", 10)]
+    public void Read_SupervisionProgressMinutes_DefaultTwoWithinOneToTen(string extra, int minutes)
+    {
+        // Act
+        NodeConfigurationResult result = Read(extra);
+
+        // Assert
+        (result.IsOk, result.Configuration?.Supervision.ProgressMinutes).Should().Be((true, minutes), result.ToString());
     }
 
     [Fact]

@@ -32,4 +32,10 @@ public enum EnvelopeType
     /// id, <c>to</c> the machine that claimed it; the body is empty or one line of 1–200 characters, data only.
     /// </summary>
     Withdrawal,
+
+    /// <summary>
+    /// <c>progress</c>: one live record of a running job, written by the machine that runs it into its own <c>progress/</c> folder, addressed
+    /// to Central, <c>in_reply_to</c> the job (deliverable 65). Its facts are counts, times and a tool name; its body is data only.
+    /// </summary>
+    Progress,
 }

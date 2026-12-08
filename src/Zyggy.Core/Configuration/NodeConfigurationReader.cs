@@ -659,6 +659,12 @@ public static partial class NodeConfigurationReader
             return false;
         }
 
+        // Deliverable 65 (BR-3): the least minutes between two progress records of a running job whose facts moved.
+        if (!TryRangedInt(section, "supervision", "progressMinutes", 1, 10, supervision.ProgressMinutes, out int progressMinutes, out failure))
+        {
+            return false;
+        }
+
         // Slice 11: the folders a supervisor run may read while it answers a work machine; Central cannot answer one without them.
         var outboundPaths = new List<string>();
         if (section.TryGetProperty("outboundPaths", out JsonElement outboundElement) && outboundElement.ValueKind != JsonValueKind.Null)
@@ -679,7 +685,7 @@ public static partial class NodeConfigurationReader
             return false;
         }
 
-        supervision = new SupervisionSettings(enabled, statusMinutes, detail) { Project = project, RunsPerHour = runsPerHour };
+        supervision = new SupervisionSettings(enabled, statusMinutes, detail) { Project = project, RunsPerHour = runsPerHour, ProgressMinutes = progressMinutes };
         if (workMachines.Count > 0)
         {
             supervision = supervision with { WorkMachines = workMachines };

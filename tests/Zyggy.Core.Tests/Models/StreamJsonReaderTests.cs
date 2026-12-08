@@ -5,6 +5,76 @@ namespace Zyggy.Core.Tests.Models;
 
 public sealed class StreamJsonReaderTests
 {
+    private static readonly DateTimeOffset T0 = new(2026, 12, 7, 10, 0, 0, TimeSpan.Zero);
+
+    // Spec 65 AC-2: the facts of a running stream, one row per case. Three answered calls and Bash in flight: turn 4, Bash since its line;
+    // Bash answered too: turn 5, no tool; a 70-character name and a name with a blank are published as "other".
+    public static TheoryData<string, string[], int, string?, int?> Streams => new()
+    {
+        { "Bash in flight", [Use("a", "Read"), Answer("a"), Use("b", "Grep"), Answer("b"), Use("c", "Glob"), Answer("c"), Use("d", "Bash")], 4, "Bash", 6 },
+        { "Bash answered", [Use("a", "Read"), Answer("a"), Use("b", "Grep"), Answer("b"), Use("c", "Glob"), Answer("c"), Use("d", "Bash"), Answer("d")], 5, null, null },
+        { "long name", [Use("a", new string('x', 70))], 1, "other", 0 },
+        { "name with a blank", [Answer("z"), Use("a", "Bash rm")], 2, "other", 1 },
+        { "the oldest call open stays shown", [Use("a", "Bash"), Use("b", "Read"), Answer("b")], 2, "Bash", 0 },
+    };
+
+    // Spec 65 AC-2: turns are user events + 1, the tool in flight is a tool_use not yet answered with the time of its line, and the last
+    // activity is the time of the last line of any kind.
+    [Theory]
+    [MemberData(nameof(Streams))]
+    public void Accept_StreamWithToolCalls_FactsAsObserved(string because, string[] lines, int turns, string? tool, int? sinceLine)
+    {
+        // Arrange
+        var reader = new StreamJsonReader(1024 * 1024);
+
+        // Act
+        for (int i = 0; i < lines.Length; i++)
+        {
+            reader.Accept(lines[i], T0.AddSeconds(i));
+        }
+
+        // Assert
+        reader.Facts.Should().Be(
+            new StreamFacts(turns, T0.AddSeconds(lines.Length - 1), tool, sinceLine is { } n ? T0.AddSeconds(n) : null), because);
+    }
+
+    // Spec 65 AC-2 (Q7): the one real capture gives turn 4, as its result's num_turns; a line that is not JSON still counts as activity.
+    [Fact]
+    public void Accept_DoneCaptureThenNoise_TurnFourActiveAtTheLastLine()
+    {
+        // Arrange
+        var reader = new StreamJsonReader(1024 * 1024);
+        string[] capture = File.ReadAllLines(Path.Combine(RepoRoot.Find(), "tools", "fake-claude", "scenarios", "done.jsonl"));
+
+        // Act
+        foreach (string line in capture)
+        {
+            reader.Accept(line, T0);
+        }
+
+        reader.Accept("not json", T0.AddMinutes(1));
+
+        // Assert
+        reader.Facts.Should().Be(new StreamFacts(4, T0.AddMinutes(1), null, null));
+    }
+
+    // Spec 65 AC-2: before any line there are no facts.
+    [Fact]
+    public void Facts_NoLineYet_Null()
+    {
+        // Act
+        var reader = new StreamJsonReader(1024 * 1024);
+
+        // Assert
+        reader.Facts.Should().BeNull();
+    }
+
+    private static string Use(string id, string name) =>
+        $$$"""{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"{{{id}}}","name":"{{{name}}}","input":{}}]}}""";
+
+    private static string Answer(string id) =>
+        $$$"""{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"{{{id}}}","content":"ok"}]}}""";
+
     [Fact]
     public void Accept_ResultSuccess_ReadsTotalCostTurnsDurationTokensStructuredOutputAndModelFromInit()
     {

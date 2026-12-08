@@ -74,4 +74,10 @@ public sealed record ModelRunRequest(string Prompt, string WorkingDirectory, Tim
     /// exception. <see cref="CancellationToken.None"/> (the default) leaves <see cref="Timeout"/> as the only limit.
     /// </summary>
     internal CancellationToken LimitReached { get; init; }
+
+    /// <summary>
+    /// Called with the stream's observed facts after every standard-output line of the session (deliverable 65): turns so far, the time of
+    /// the last line, the tool call in flight. Never model text. <see langword="null"/> (the default) observes nothing.
+    /// </summary>
+    internal Action<StreamFacts>? OnStreamFacts { get; init; }
 }

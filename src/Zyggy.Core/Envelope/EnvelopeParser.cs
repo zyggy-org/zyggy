@@ -155,7 +155,7 @@ public static class EnvelopeParser
 
             if (!EnvelopeWire.TryFromWire(typeText, out EnvelopeType type))
             {
-                return Fail<Envelope>(FieldReader.Invalid("type", "must be job, report, context, item, status, question, decision, mandate or withdrawal"));
+                return Fail<Envelope>(FieldReader.Invalid("type", "must be job, report, context, item, status, question, decision, mandate, withdrawal or progress"));
             }
 
             // 5. key_id
@@ -193,8 +193,10 @@ public static class EnvelopeParser
             QuestionFields? question = null;
             DecisionFields? decision = null;
             MandateFields? mandate = null;
+            ProgressFields? progress = null;
             bool ok = type switch
             {
+                EnvelopeType.Progress => ReadProgress(out progress, header, body),
                 EnvelopeType.Job => ReadJob(out job),
                 EnvelopeType.Report => ReadReport(out report),
                 EnvelopeType.Item => ReadItem(out item, body),
@@ -214,7 +216,7 @@ public static class EnvelopeParser
             string? signature = signed ? ReadSignature() : null;
             return signed && signature is null
                 ? null
-                : new Envelope(schema, type, header, job, report, context, item, status, question, decision, mandate, keyId, signature, map, body);
+                : new Envelope(schema, type, header, job, report, context, item, status, question, decision, mandate, keyId, signature, map, body) { Progress = progress };
         }
 
         private EnvelopeHeader? ReadHeader(TenantId tenant, EnvelopeType type)
@@ -236,7 +238,7 @@ public static class EnvelopeParser
                 return null;
             }
 
-            if (!Text("in_reply_to", type is EnvelopeType.Report or EnvelopeType.Decision or EnvelopeType.Withdrawal, out string? inReplyToText))
+            if (!Text("in_reply_to", type is EnvelopeType.Report or EnvelopeType.Decision or EnvelopeType.Withdrawal or EnvelopeType.Progress, out string? inReplyToText))
             {
                 return null;
             }
@@ -1020,6 +1022,64 @@ public static class EnvelopeParser
             string text = System.Text.Encoding.UTF8.GetString(body.Span);
             string line = text.EndsWith("\r\n", StringComparison.Ordinal) ? text[..^2] : text.EndsWith('\n') ? text[..^1] : text;
             return IsLine(line, SupervisionLimits.LineMax) || Reject(FieldReader.Invalid("body", "must be empty or one line of 1 to 200 characters"));
+        }
+
+        // Deliverable 65 (BR-1, BR-4): a progress record goes to Central and replies to the job (in_reply_to, checked with the header); its
+        // facts are counts and times, a tool name of [A-Za-z0-9_]{1,64} with its tool_since or neither; the body is at most 25 lines of at
+        // most 260 characters, data only.
+        private bool ReadProgress(out ProgressFields? progress, EnvelopeHeader header, ReadOnlyMemory<byte> body)
+        {
+            progress = null;
+            if (header.To != MachineName.Central)
+            {
+                return Reject(FieldReader.Invalid("to", "must be central"));
+            }
+
+            if (!MandatoryInt("seq", 1, out int seq)
+                || !Timestamp("started", true, out DateTimeOffset? started)
+                || !MandatoryInt("elapsed_minutes", 0, out int elapsed)
+                || !MandatoryInt("limit_minutes", 1, out int limit)
+                || !MandatoryInt("turns", 0, out int turns)
+                || !MandatoryInt("max_turns", 1, out int maxTurns)
+                || !Timestamp("last_activity", true, out DateTimeOffset? lastActivity)
+                || !MandatoryInt("blocked", 0, out int blocked)
+                || !MandatoryInt("decided_total", 0, out int decidedTotal)
+                || !Text("tool", false, out string? tool)
+                || !Timestamp("tool_since", false, out DateTimeOffset? toolSince)
+                || !Int("lines_withheld", 0, out int? withheld))
+            {
+                return false;
+            }
+
+            if (tool is not null && !ProgressRules.IsToolName(tool))
+            {
+                return Reject(FieldReader.Invalid("tool", "must be 1 to 64 letters, digits or underscores"));
+            }
+
+            if (tool is null != toolSince is null)
+            {
+                return Reject(FieldReader.Invalid(tool is null ? "tool_since" : "tool", "tool and tool_since come together"));
+            }
+
+            if (!ProgressRules.IsBody(System.Text.Encoding.UTF8.GetString(body.Span)))
+            {
+                return Reject(FieldReader.Invalid("body", "must be at most 25 lines of at most 260 characters"));
+            }
+
+            progress = new ProgressFields(seq, started!.Value, elapsed, limit, turns, maxTurns, lastActivity!.Value, blocked, decidedTotal, tool, toolSince, withheld);
+            return true;
+        }
+
+        private bool MandatoryInt(string key, int minimum, out int value)
+        {
+            value = 0;
+            if (!Text(key, true, out _) || !Int(key, minimum, out int? parsed))
+            {
+                return false;
+            }
+
+            value = parsed!.Value;
+            return true;
         }
 
         private static bool IsRegistryName(string text) =>

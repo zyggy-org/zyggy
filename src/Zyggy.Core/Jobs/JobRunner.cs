@@ -57,6 +57,7 @@ public sealed partial class JobRunner
     private readonly ILogger<JobRunner> _log;
     private readonly JobPrompt _prompt = new();
     private readonly RunWithdrawals? _withdrawals;
+    private readonly RunProgress? _progress;
 
     internal JobRunner(
         IModelRunner model,
@@ -67,10 +68,12 @@ public sealed partial class JobRunner
         IOptions<JobRunnerOptions> options,
         TimeProvider clock,
         ILogger<JobRunner> log,
-        RunWithdrawals? withdrawals = null)
+        RunWithdrawals? withdrawals = null,
+        RunProgress? progress = null)
     {
         ArgumentNullException.ThrowIfNull(options);
         _withdrawals = withdrawals;
+        _progress = progress;
         _model = model ?? throw new ArgumentNullException(nameof(model));
         _policy = policy ?? throw new ArgumentNullException(nameof(policy));
         _git = git ?? throw new ArgumentNullException(nameof(git));
@@ -343,9 +346,14 @@ public sealed partial class JobRunner
         // Spec 59 slice 6 (AC-9): the job's own turn limit, never above the node's; a lowered value is said in the report body.
         var maxTurns = Math.Min(fields.MaxTurns ?? policy.MaxTurns, policy.MaxTurns);
         var loweredLine = fields.MaxTurns > policy.MaxTurns ? string.Create(CultureInfo.InvariantCulture, $"max_turns lowered to {maxTurns}") : null;
+
+        // Deliverable 65: the run's observed facts feed this node's progress record of the job while it runs (never model text).
+        var limitMinutes = Math.Max(1, (int)Math.Ceiling(timeout.TotalMinutes));
+        using var progress = _progress?.Start(job.Header.Id, new RunLimits(started, limitMinutes, maxTurns, blockedFile, () => awake.Awake));
         var request = new ModelRunRequest(_prompt.Render(job, runDirectory, allowedTools, attachmentPath), runDirectory, AwakeClock.WallLimit + ProcessBackstop)
         {
             LimitReached = stop.Token,
+            OnStreamFacts = _progress is null ? null : facts => _progress.Observe(job.Header.Id, facts),
             MaxTurns = maxTurns,
             Model = fields.Model,
             RequireModel = fields.Model is not null,

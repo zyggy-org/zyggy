@@ -132,7 +132,13 @@ internal sealed partial class ClaudeCodeCliRunner(
                 OnStdoutLine = line =>
                 {
                     transcript?.Write(line);
-                    reader.Accept(line);
+                    reader.Accept(line, clock.GetUtcNow());
+
+                    // Deliverable 65: the facts of the stream so far, for the node's progress record; never the line itself.
+                    if (request.OnStreamFacts is { } observe && reader.Facts is { } facts)
+                    {
+                        observe(facts);
+                    }
                     if (!mismatch && request.RequireModel && request.Model is { } asked && reader.Model is { } ran && !Envelope.JobModelRules.IsSameModel(asked, ran))
                     {
                         mismatch = true;

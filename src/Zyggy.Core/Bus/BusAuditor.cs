@@ -185,6 +185,9 @@ public sealed partial class BusAuditor
 
             // Deliverable 61: only withdrawals sit in a machine's withdrawals/, each addressed to that machine.
             BusFolder.Withdrawals => EnvelopeType.Withdrawal,
+
+            // Deliverable 65: only progress records sit in a machine's progress/ (the parser already refuses one not addressed to Central).
+            BusFolder.Progress => EnvelopeType.Progress,
             _ => null,
         };
         if (expected is { } type && envelope.Type != type)
@@ -196,7 +199,7 @@ public sealed partial class BusAuditor
         {
             switch (location.Folder)
             {
-                case BusFolder.Reports or BusFolder.Context or BusFolder.Items or BusFolder.Status or BusFolder.Questions when envelope.Header.From != machine:
+                case BusFolder.Reports or BusFolder.Context or BusFolder.Items or BusFolder.Status or BusFolder.Questions or BusFolder.Progress when envelope.Header.From != machine:
                     return new AuditEntry(path, AuditOutcome.WriterMismatch, "from", "from " + envelope.Header.From.Value + " in " + machine.Value + "'s folder");
 
                 // Deliverable 18: only Central decides, so a decision sits in Central's folder and nowhere else (the parser already refuses one not from Central).
