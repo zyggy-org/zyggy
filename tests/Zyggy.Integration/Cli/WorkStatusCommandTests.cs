@@ -311,7 +311,7 @@ public sealed class WorkStatusCommandTests : IAsyncLifetime
         // Assert
         exit.Should().Be(0, console.Stderr);
         console.Stdout.Should().Contain("session cccc3333").And.NotContain("aaaa1111").And.NotContain("bbbb2222");
-        console.Stdout.Should().Contain("2 status file(s) not shown");
+        console.Stdout.Should().Contain("2 status or progress file(s) not shown");
     }
 
     [Fact]

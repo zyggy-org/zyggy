@@ -9,20 +9,26 @@ namespace Zyggy.Core.Bus;
 /// <summary>Deliverable 65: the live progress record of a job this node runs.</summary>
 public sealed partial class BusRepository
 {
+    /// <summary>BR-2: a node removes its own <c>progress/</c> files older than this, whatever job they name.</summary>
+    internal static readonly TimeSpan ProgressMaxAge = TimeSpan.FromHours(24);
+
     /// <summary>
     /// Deliverable 65 (BR-1, BR-2): signs a progress record of <paramref name="job"/> with <paramref name="fields"/>, from this node to Central,
     /// and adds it to this node's own <c>nodes/&lt;me&gt;/progress/</c> folder; the same commit <c>&lt;tenant&gt; progress &lt;id&gt; &lt;me&gt;→central</c>
-    /// removes the job's previous record, so the folder never holds two files of one job.
+    /// removes the job's previous record, so the folder never holds two files of one job, and this node's files of jobs not in
+    /// <paramref name="running"/> and files older than 24 hours (the prune of BR-2).
     /// </summary>
     /// <param name="job">The job the record is about, its <c>in_reply_to</c>.</param>
     /// <param name="fields">The observed facts.</param>
+    /// <param name="running">The jobs with a live run on this node; their records are kept unless older than 24 hours.</param>
     /// <param name="signWith">The key this node signs with.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>The write outcome; <see cref="WriteFailed"/> with stage <c>sign</c> or <c>secret-store</c> when the record could not be signed.</returns>
-    internal async Task<WriteOutcome> PublishProgressAsync(EnvelopeId job, ProgressFields fields, KeyId signWith, CancellationToken ct)
+    internal async Task<WriteOutcome> PublishProgressAsync(EnvelopeId job, ProgressFields fields, IReadOnlyCollection<EnvelopeId> running, KeyId signWith, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(job);
         ArgumentNullException.ThrowIfNull(fields);
+        ArgumentNullException.ThrowIfNull(running);
         ArgumentNullException.ThrowIfNull(signWith);
         DateTimeOffset now = DateTimeOffset.FromUnixTimeSeconds(_clock.GetUtcNow().ToUnixTimeSeconds());
         var header = new EnvelopeHeader(_me.Tenant, EnvelopeId.New(now), _me.Machine, MachineName.Central, now, EnvelopePriority.Normal, job);
@@ -45,14 +51,7 @@ public sealed partial class BusRepository
         byte[] bytes = EnvelopeWriter.Serialize(signed);
         string path = BusPaths.EnvelopeFile(BusPaths.Progress(_me.Tenant, _me.Machine), header.Id);
         AssertMayWrite(path, BusFolder.Progress);
-        IReadOnlyList<string> replaced = [.. (await ListFolderAsync(BusPaths.Progress(_me.Tenant, _me.Machine), ct).ConfigureAwait(false))
-            .Where(f => RepliesTo(f, job))
-            .Select(f => f.RelativePath)];
-        foreach (string old in replaced)
-        {
-            AssertMayWrite(old, BusFolder.Progress);
-        }
-
+        IReadOnlyList<string> replaced = await ProgressFilesToRemoveAsync(f => f.InReplyTo == job || IsStale(f, running), ct).ConfigureAwait(false);
         return await WriteAsync(
             Subject("progress", header.Id, _me.Machine.Value, MachineName.Central.Value),
             [path, .. replaced],
@@ -67,8 +66,71 @@ public sealed partial class BusRepository
             ct).ConfigureAwait(false);
     }
 
-    // A file of this node's progress/ whose header names the job; read leniently, only this node writes the folder.
-    private bool RepliesTo(BusFile file, EnvelopeId job) =>
-        BusPaths.TryParse(file.RelativePath, out _)
-        && EnvelopeParser.PeekHeader(File.ReadAllBytes(BusPaths.Resolve(_checkoutRoot, file.RelativePath)))?.InReplyTo == job;
+    /// <summary>
+    /// Deliverable 65 (BR-2): removes this node's own <c>progress/</c> files of jobs not in <paramref name="running"/> and files older than
+    /// 24 hours, in one commit <c>&lt;tenant&gt; progress-prune &lt;id&gt; &lt;me&gt;→central</c>; another machine's files are never touched.
+    /// </summary>
+    /// <param name="running">The jobs with a live run on this node.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The write outcome, or <see langword="null"/> when there was nothing to remove (nothing is written).</returns>
+    internal async Task<WriteOutcome?> PruneProgressAsync(IReadOnlyCollection<EnvelopeId> running, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(running);
+        IReadOnlyList<string> stale = await ProgressFilesToRemoveAsync(f => IsStale(f, running), ct).ConfigureAwait(false);
+        if (stale.Count == 0)
+        {
+            return null;
+        }
+
+        return await WriteAsync(
+            Subject("progress-prune", EnvelopeId.New(_clock.GetUtcNow()), _me.Machine.Value, MachineName.Central.Value),
+            stale,
+            async token =>
+            {
+                string[] present = [.. stale.Where(p => File.Exists(BusPaths.Resolve(_checkoutRoot, p)))];
+                return present.Length == 0 ? null : Failure("rm", await _git.RemoveAsync(_checkoutRoot, present, token).ConfigureAwait(false));
+            },
+            ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Deliverable 65 (BR-2): inside a write, removes this node's own records about <paramref name="job"/> (the report's commit), adding their
+    /// paths to the commit's <paramref name="paths"/>; nothing when there is none.
+    /// </summary>
+    private async Task<WriteFailed?> RemoveProgressOfAsync(EnvelopeId job, List<string> paths, CancellationToken ct)
+    {
+        IReadOnlyList<string> records = await ProgressFilesToRemoveAsync(f => f.InReplyTo == job, ct).ConfigureAwait(false);
+        if (records.Count == 0)
+        {
+            return null;
+        }
+
+        paths.AddRange(records);
+        return Failure("rm", await _git.RemoveAsync(_checkoutRoot, records, ct).ConfigureAwait(false));
+    }
+
+    // BR-2: a file of a job this node does not run, or older than 24 hours (its created, or its file name's time when unreadable).
+    private bool IsStale(ProgressFile file, IReadOnlyCollection<EnvelopeId> running) =>
+        file.InReplyTo is null || !running.Contains(file.InReplyTo) || _clock.GetUtcNow() - file.Created > ProgressMaxAge;
+
+    // This node's own progress/ files that match, read leniently: only this node writes the folder.
+    private async Task<IReadOnlyList<string>> ProgressFilesToRemoveAsync(Func<ProgressFile, bool> match, CancellationToken ct)
+    {
+        var paths = new List<string>();
+        foreach (BusFile file in await ListFolderAsync(BusPaths.Progress(_me.Tenant, _me.Machine), ct).ConfigureAwait(false))
+        {
+            PeekedHeader? peeked = BusPaths.TryParse(file.RelativePath, out _)
+                ? EnvelopeParser.PeekHeader(await File.ReadAllBytesAsync(BusPaths.Resolve(_checkoutRoot, file.RelativePath), ct).ConfigureAwait(false))
+                : null;
+            if (match(new ProgressFile(peeked?.InReplyTo, peeked?.Created ?? file.Id.Timestamp)))
+            {
+                AssertMayWrite(file.RelativePath, BusFolder.Progress);
+                paths.Add(file.RelativePath);
+            }
+        }
+
+        return paths;
+    }
+
+    private sealed record ProgressFile(EnvelopeId? InReplyTo, DateTimeOffset Created);
 }

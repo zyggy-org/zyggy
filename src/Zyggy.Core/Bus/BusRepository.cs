@@ -396,7 +396,8 @@ public sealed partial class BusRepository
     /// removes the answered job's file wherever it is — <c>jobs/claimed/</c>, or <c>jobs/</c> when Central re-queued it — in the same
     /// commit; when the file is nowhere (answered by Central meanwhile) the report is committed alone. Slice 2 correction: with
     /// <paramref name="jobFingerprint"/>, a file there that does not verify or is not that job (another <see cref="JobFingerprint"/>) is left in
-    /// place for intake to refuse, and the report is committed alone.
+    /// place for intake to refuse, and the report is committed alone. Deliverable 65 (BR-2): this node's progress record of the job is
+    /// removed in the same commit.
     /// </summary>
     /// <param name="signed">The signed report.</param>
     /// <param name="bytes">Its serialized bytes.</param>
@@ -446,6 +447,12 @@ public sealed partial class BusRepository
                 if (await StampRunningAsync(running, paths, token).ConfigureAwait(false) is { } stampFailed)
                 {
                     return stampFailed;
+                }
+
+                // Deliverable 65 (BR-2): the job's progress record leaves the bus in its report's commit.
+                if (await RemoveProgressOfAsync(job, paths, token).ConfigureAwait(false) is { } progressFailed)
+                {
+                    return progressFailed;
                 }
 
                 if (withdrawal is not null && File.Exists(BusPaths.Resolve(_checkoutRoot, withdrawal)))

@@ -57,5 +57,5 @@ public sealed record MachineWork(MachineName Machine, IReadOnlyList<WorkSession>
 /// <summary>The board <c>zyggy work</c> prints (deliverable 18).</summary>
 /// <param name="At">The reader's clock.</param>
 /// <param name="Machines">The machines that have a session, an open job, an open question or a report, in name order.</param>
-/// <param name="StatusesNotShown">Status files left out because their signature or the writer rule failed.</param>
+/// <param name="StatusesNotShown">Status and progress files left out because their signature or the writer rule failed (deliverable 65, BR-6).</param>
 public sealed record WorkBoard(DateTimeOffset At, IReadOnlyList<MachineWork> Machines, int StatusesNotShown);

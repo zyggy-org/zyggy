@@ -166,7 +166,7 @@ internal static class WorkCommand
 
         if (board.StatusesNotShown > 0)
         {
-            sb.Append(board.StatusesNotShown.ToString(CultureInfo.InvariantCulture)).Append(" status file(s) not shown: the signature or the writer rule failed\n");
+            sb.Append(board.StatusesNotShown.ToString(CultureInfo.InvariantCulture)).Append(" status or progress file(s) not shown: the signature or the writer rule failed\n");
         }
 
         return sb.ToString();

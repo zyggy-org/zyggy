@@ -13,7 +13,7 @@ public sealed partial class BusInventory
     /// <summary>
     /// What every machine of the tenant is doing: the sessions whose status verifies and was written by the folder's machine to
     /// Central (waiting for Central while an open question names them), the open questions, the jobs without a report, and the
-    /// newest report. A status that fails is counted, never shown.
+    /// newest report. A status that fails is counted, never shown, and so is a progress file that is not accepted (deliverable 65, BR-6).
     /// </summary>
     /// <param name="workMachines">Machines whose statuses are returned with the four fixed fields only (founding spec §8).</param>
     /// <param name="ct">Cancellation token.</param>
@@ -82,6 +82,7 @@ public sealed partial class BusInventory
                 }
             }
 
+            notShown += await ProgressNotShownAsync(machine, ct).ConfigureAwait(false);
             EnvelopeSummary? lastReport = await LastReportAsync(machine, archived, ct).ConfigureAwait(false);
             if (sessions.Count > 0 || jobs.Count > 0 || questions.Count > 0 || lastReport is not null)
             {
@@ -90,6 +91,27 @@ public sealed partial class BusInventory
         }
 
         return new WorkBoard(now, machines, notShown);
+    }
+
+    /// <summary>
+    /// Deliverable 65 (BR-6): how many files of <paramref name="machine"/>'s <c>progress/</c> are not accepted: one that does not verify, is
+    /// not a <c>progress</c> envelope, is not named after its id, was written by another machine, or is about a job <paramref name="machine"/>
+    /// does not hold claimed.
+    /// </summary>
+    private async Task<int> ProgressNotShownAsync(MachineName machine, CancellationToken ct)
+    {
+        HashSet<EnvelopeId> claimed = [.. Envelopes(BusPaths.Claimed(_me.Tenant, machine)).Select(e => e.Id)];
+        int notShown = 0;
+        foreach ((string path, EnvelopeId id) in Envelopes(BusPaths.Progress(_me.Tenant, machine)))
+        {
+            byte[] bytes = await File.ReadAllBytesAsync(BusPaths.Resolve(_root, path), ct).ConfigureAwait(false);
+            if (await AcceptedProgressAsync(bytes, id, machine, ct).ConfigureAwait(false) is not { Header.InReplyTo: { } job } || !claimed.Contains(job))
+            {
+                notShown++;
+            }
+        }
+
+        return notShown;
     }
 
     /// <summary>

@@ -73,6 +73,10 @@ internal sealed class RunProgress
         }
     }
 
+    /// <summary>The jobs with a live model run on this node, registered or not yet observed; their records survive the prune of BR-2.</summary>
+    /// <returns>The jobs' ids.</returns>
+    public IReadOnlyCollection<EnvelopeId> Live() => [.. _runs.Values.Select(r => r.Job)];
+
     /// <summary>The records due now, one per live run at most, in no particular order.</summary>
     /// <returns>The due records; empty when supervision is disabled.</returns>
     public IReadOnlyList<DueRecord> Due()
