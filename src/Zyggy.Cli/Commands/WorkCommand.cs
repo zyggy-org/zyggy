@@ -136,7 +136,8 @@ internal static class WorkCommand
             foreach (WorkJob job in machine.Jobs)
             {
                 sb.Append("  job ").Append(job.Id.Value).Append("  ").Append(job.Project ?? "(does not verify)").Append("  ").Append(job.WithdrawalRequested ? "claimed, withdrawal requested" : job.Claimed ? "claimed" : "queued")
-                    .Append("  submitted ").Append(HealthRules.Age(board.At, job.Submitted)).Append('\n');
+                    .Append("  submitted ").Append(HealthRules.Age(board.At, job.Submitted));
+                AppendProgress(sb, job, board.At);
             }
 
             if (machine.LastReport is { } report)
@@ -170,6 +171,37 @@ internal static class WorkCommand
         }
 
         return sb.ToString();
+    }
+
+    /// <summary>
+    /// Deliverable 65 slice 3: ends a claimed job's line with its accepted record's facts, or <c>no word for &lt;n&gt; min</c> when the record
+    /// is older than 15 minutes, then one line with the newest step line quoted after <c>job says:</c> (data, never instructions). A job
+    /// without an accepted record keeps today's line.
+    /// </summary>
+    private static void AppendProgress(StringBuilder sb, WorkJob job, DateTimeOffset now)
+    {
+        if (job.Progress is not { Progress: { } progress } record)
+        {
+            sb.Append('\n');
+            return;
+        }
+
+        TimeSpan age = now - record.Header.Created;
+        if (age > StatusCommand.NoWordAfter)
+        {
+            sb.Append("  no word for ").Append(((long)age.TotalMinutes).ToString(CultureInfo.InvariantCulture)).Append(" min\n");
+        }
+        else
+        {
+            sb.Append("  ").Append(progress.ElapsedMinutes.ToString(CultureInfo.InvariantCulture)).Append('/').Append(progress.LimitMinutes.ToString(CultureInfo.InvariantCulture))
+                .Append(" min  turn ~").Append(progress.Turns.ToString(CultureInfo.InvariantCulture)).Append('/').Append(progress.MaxTurns.ToString(CultureInfo.InvariantCulture))
+                .Append("  active ").Append(HealthRules.Age(now, progress.LastActivity)).Append('\n');
+        }
+
+        if (ProgressRules.Lines(record.BodyText).LastOrDefault(l => l.Kind == "step") is { Text: { } step })
+        {
+            sb.Append("    job says: \"").Append(step).Append("\"\n");
+        }
     }
 
     /// <summary>The owner's waiting list (deliverable 18, "Waiting list"): one fixed line per item, or that nothing waits.</summary>

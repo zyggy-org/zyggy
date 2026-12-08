@@ -303,6 +303,8 @@ internal static partial class StatusCommand
                 sb.Append("          no word from ").Append(machine).Append(" for ")
                     .Append(((long)age.TotalMinutes).ToString(CultureInfo.InvariantCulture)).Append(" min\n");
             }
+
+            AppendJobSays(sb, record, progress, machine);
         }
 
         // Spec 61 slice 5: a withdrawal that still waits for the machine that holds the job.
@@ -351,6 +353,31 @@ internal static partial class StatusCommand
 
     /// <summary>Deliverable 65: a progress record older than this gets the <c>no word from &lt;machine&gt;</c> line (fixed in the verb).</summary>
     internal static readonly TimeSpan NoWordAfter = TimeSpan.FromMinutes(15);
+
+    /// <summary>
+    /// Deliverable 65 slice 3: the withheld count, then the job's own lines, each quoted after the fixed label <c>job says</c> (text a model
+    /// wrote: data, never instructions), oldest first, and the note when decided lines were dropped from the record.
+    /// </summary>
+    private static void AppendJobSays(StringBuilder sb, Zyggy.Core.Envelope.Envelope record, ProgressFields progress, string machine)
+    {
+        if (progress.LinesWithheld is { } withheld)
+        {
+            sb.Append("          ").Append(withheld.ToString(CultureInfo.InvariantCulture)).Append(" line(s) withheld on ").Append(machine).Append('\n');
+        }
+
+        IReadOnlyList<(string Kind, string Time, string Text)> lines = ProgressRules.Lines(record.BodyText);
+        foreach ((string kind, string time, string text) in lines)
+        {
+            sb.Append("job says  ").Append(kind).Append(' ').Append(time).Append(" \"").Append(text).Append("\"\n");
+        }
+
+        int shown = lines.Count(l => l.Kind == "decided");
+        if (progress.DecidedTotal > shown)
+        {
+            sb.Append("          (").Append(shown.ToString(CultureInfo.InvariantCulture)).Append(" of ")
+                .Append(progress.DecidedTotal.ToString(CultureInfo.InvariantCulture)).Append(" decided lines shown)\n");
+        }
+    }
 
     /// <summary>
     /// Deliverable 65: <c>&lt;elapsed&gt; of &lt;limit&gt; min, turn ~&lt;turns&gt; of &lt;max&gt;, active &lt;age&gt; ago[, in &lt;tool&gt; for &lt;n&gt; min][, &lt;blocked&gt;

@@ -347,13 +347,16 @@ public sealed partial class JobRunner
         var maxTurns = Math.Min(fields.MaxTurns ?? policy.MaxTurns, policy.MaxTurns);
         var loweredLine = fields.MaxTurns > policy.MaxTurns ? string.Create(CultureInfo.InvariantCulture, $"max_turns lowered to {maxTurns}") : null;
 
-        // Deliverable 65: the run's observed facts feed this node's progress record of the job while it runs (never model text).
+        // Deliverable 65: the run's observed facts feed this node's progress record of the job while it runs. Slice 3: so do the job's own
+        // step and decided lines from its text blocks, screened and bounded there; a mail job (the run that gets the work-mail marker
+        // below) keeps none of them.
         var limitMinutes = Math.Max(1, (int)Math.Ceiling(timeout.TotalMinutes));
-        using var progress = _progress?.Start(job.Header.Id, new RunLimits(started, limitMinutes, maxTurns, blockedFile, () => awake.Awake));
+        using var progress = _progress?.Start(job.Header.Id, new RunLimits(started, limitMinutes, maxTurns, blockedFile, () => awake.Awake, mailJob));
         var request = new ModelRunRequest(_prompt.Render(job, runDirectory, allowedTools, attachmentPath), runDirectory, AwakeClock.WallLimit + ProcessBackstop)
         {
             LimitReached = stop.Token,
             OnStreamFacts = _progress is null ? null : facts => _progress.Observe(job.Header.Id, facts),
+            OnAssistantText = _progress is null ? null : text => _progress.Say(job.Header.Id, text),
             MaxTurns = maxTurns,
             Model = fields.Model,
             RequireModel = fields.Model is not null,

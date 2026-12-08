@@ -41,6 +41,12 @@ public sealed record WorkJob(EnvelopeId Id, string? Project, bool Claimed, DateT
 {
     /// <summary>Gets a value indicating whether a withdrawal of this claimed job waits in its machine's <c>withdrawals/</c> (spec 61 slice 5).</summary>
     internal bool WithdrawalRequested { get; init; }
+
+    /// <summary>
+    /// Gets the claimed job's newest accepted progress record (deliverable 65 slice 3, BR-6): its facts and the job's own lines, which are
+    /// data; <see langword="null"/> for a queued job or one whose holder published none that is accepted.
+    /// </summary>
+    internal Zyggy.Core.Envelope.Envelope? Progress { get; init; }
 }
 
 /// <summary>What one machine is doing: its live sessions, its open jobs and its newest report.</summary>

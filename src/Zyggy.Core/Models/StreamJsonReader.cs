@@ -70,10 +70,17 @@ internal sealed class StreamJsonReader(int maxBytes)
     /// <summary>Gets the facts of the stream so far (deliverable 65); <see langword="null"/> before the first line read with its time.</summary>
     public StreamFacts? Facts { get; private set; }
 
+    /// <summary>
+    /// Gets the <c>text</c> blocks of the assistant event of the last line read by <see cref="Accept(string, DateTimeOffset)"/>, whole and in
+    /// order (deliverable 65 slice 3); empty for any other line. Never a tool result, a tool input or thinking.
+    /// </summary>
+    public IReadOnlyList<string> LineTexts { get; private set; } = [];
+
     /// <summary>Reads one line received at <paramref name="at"/>: as <see cref="Accept(string)"/>, and the facts of deliverable 65.</summary>
     public void Accept(string line, DateTimeOffset at)
     {
         _at = at;
+        LineTexts = [];
         Accept(line);
         (string Id, string Name, DateTimeOffset Since)? oldest = _open.Count == 0 ? null : _open[0];
         Facts = new StreamFacts(_userEvents + 1, at, oldest is { } open ? Envelope.ProgressRules.PublishedTool(open.Name) : null, oldest?.Since);
@@ -180,6 +187,7 @@ internal sealed class StreamJsonReader(int maxBytes)
             return;
         }
 
+        LineTexts = texts;
         var text = string.Join('\n', texts);
         LastAssistantText = text.Length > MaxAssistantTextLength ? text[..MaxAssistantTextLength] : text;
     }

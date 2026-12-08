@@ -139,6 +139,16 @@ internal sealed partial class ClaudeCodeCliRunner(
                     {
                         observe(facts);
                     }
+
+                    // Deliverable 65 slice 3: the text blocks of an assistant event, where the job's own lines are read; nothing else.
+                    if (request.OnAssistantText is { } say)
+                    {
+                        foreach (var text in reader.LineTexts)
+                        {
+                            say(text);
+                        }
+                    }
+
                     if (!mismatch && request.RequireModel && request.Model is { } asked && reader.Model is { } ran && !Envelope.JobModelRules.IsSameModel(asked, ran))
                     {
                         mismatch = true;

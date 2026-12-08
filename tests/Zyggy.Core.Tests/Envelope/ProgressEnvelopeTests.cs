@@ -57,6 +57,7 @@ public sealed class ProgressEnvelopeTests
     [Theory]
     [InlineData("progress")]
     [InlineData("progress-tool")]
+    [InlineData("progress-lines")]
     public async Task ProgressGolden_CanonicalBytesAndSignatureEqualTheFiles_AndVerify(string name)
     {
         // Arrange
@@ -89,6 +90,44 @@ public sealed class ProgressEnvelopeTests
         // Assert
         EnvelopeWriter.Serialize(signed.Envelope!).Should().Equal(Golden.Md(name));
     }
+
+    // AC-22 (slice 3): the record with the job's lines reads back to decided_total, lines_withheld and its body, data only.
+    [Fact]
+    public void Parse_ProgressLinesGolden_DecidedTotalWithheldAndBody()
+    {
+        // Act
+        EnvelopeResult result = EnvelopeParser.Parse(Golden.Md("progress-lines"), Acme);
+
+        // Assert
+        result.IsAccepted.Should().BeTrue(result.Rejection?.ToString());
+        new { result.Envelope!.Progress, result.Envelope.BodyText }.Should().BeEquivalentTo(new
+        {
+            Progress = new ProgressFields(4, At(10, 3, 0), 15, 60, 9, 60, At(10, 17, 45), 0, 1, LinesWithheld: 2),
+            BodyText = LinesBody,
+        });
+    }
+
+    // AC-22 (slice 3): the factory signs the same fields and body to the golden's exact bytes.
+    [Fact]
+    public async Task CreateProgress_LinesGoldenFields_SignsToTheGoldenBytes()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var signer = new EnvelopeSigner(await TestKeys.StoreWithBothAsync(ct));
+        var fields = new ProgressFields(4, At(10, 3, 0), 15, 60, 9, 60, At(10, 17, 45), 0, 1, LinesWithheld: 2);
+
+        // Act
+        EnvelopeResult signed = await signer.SignAsync(
+            Model.CreateProgress(Header("01M9A00000SSSSSSSSSSSSSSSS", At(10, 18, 0)), fields, System.Text.Encoding.UTF8.GetBytes(LinesBody)), TestKeys.Acme1, ct);
+
+        // Assert
+        EnvelopeWriter.Serialize(signed.Envelope!).Should().Equal(Golden.Md("progress-lines"));
+    }
+
+    private const string LinesBody =
+        "step 10:12Z slice 2: writing the scaffold script tests\n"
+        + "decided 10:14Z which folder -> tests/unit, because the spec names it\n"
+        + "step 10:17Z suite red on 3 tests, fixing\n";
 
     // BR-1: each rule of the form refuses its dangerous variant, naming the field.
     [Theory]

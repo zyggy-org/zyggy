@@ -20,14 +20,16 @@ public sealed partial class BusRepository
     /// </summary>
     /// <param name="job">The job the record is about, its <c>in_reply_to</c>.</param>
     /// <param name="fields">The observed facts.</param>
+    /// <param name="body">The job's kept lines, already screened and bounded (slice 3), or empty.</param>
     /// <param name="running">The jobs with a live run on this node; their records are kept unless older than 24 hours.</param>
     /// <param name="signWith">The key this node signs with.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>The write outcome; <see cref="WriteFailed"/> with stage <c>sign</c> or <c>secret-store</c> when the record could not be signed.</returns>
-    internal async Task<WriteOutcome> PublishProgressAsync(EnvelopeId job, ProgressFields fields, IReadOnlyCollection<EnvelopeId> running, KeyId signWith, CancellationToken ct)
+    internal async Task<WriteOutcome> PublishProgressAsync(EnvelopeId job, ProgressFields fields, string body, IReadOnlyCollection<EnvelopeId> running, KeyId signWith, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(job);
         ArgumentNullException.ThrowIfNull(fields);
+        ArgumentNullException.ThrowIfNull(body);
         ArgumentNullException.ThrowIfNull(running);
         ArgumentNullException.ThrowIfNull(signWith);
         DateTimeOffset now = DateTimeOffset.FromUnixTimeSeconds(_clock.GetUtcNow().ToUnixTimeSeconds());
@@ -35,7 +37,7 @@ public sealed partial class BusRepository
         Model signed;
         try
         {
-            EnvelopeResult result = await _signer.SignAsync(Model.CreateProgress(header, fields), signWith, ct).ConfigureAwait(false);
+            EnvelopeResult result = await _signer.SignAsync(Model.CreateProgress(header, fields, System.Text.Encoding.UTF8.GetBytes(body)), signWith, ct).ConfigureAwait(false);
             if (!result.IsAccepted)
             {
                 return new WriteFailed("sign", result.Rejection!.Detail);

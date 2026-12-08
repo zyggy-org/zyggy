@@ -48,11 +48,16 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton<RunWithdrawals>();
 
         // Deliverable 65: the live runs' facts the runner feeds and the listener publishes, one per node, under supervision.enabled and
-        // supervision.progressMinutes of the registered node.json (the defaults without one).
+        // supervision.progressMinutes of the registered node.json (the defaults without one). Slice 3: the job's lines pass the registered
+        // secret patterns (the Node host calls AddSecretPatterns); without them no line is kept.
         services.TryAddSingleton(sp =>
         {
             SupervisionSettings? supervision = sp.GetService<NodeConfiguration>()?.Supervision;
-            return new RunProgress(sp.GetRequiredService<TimeProvider>(), supervision?.Enabled ?? true, supervision?.ProgressMinutes ?? 2);
+            return new RunProgress(
+                sp.GetRequiredService<TimeProvider>(),
+                supervision?.Enabled ?? true,
+                supervision?.ProgressMinutes ?? 2,
+                sp.GetService<Memory.SecretPatterns>());
         });
         services.AddSingleton(sp =>
         {

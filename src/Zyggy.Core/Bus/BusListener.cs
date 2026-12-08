@@ -459,7 +459,7 @@ public sealed partial class BusListener : IDisposable
             string? failedAt;
             try
             {
-                WriteOutcome outcome = await _bus.PublishProgressAsync(due.Job, due.Fields, Progress.Live(), _signWith, ct).ConfigureAwait(false);
+                WriteOutcome outcome = await _bus.PublishProgressAsync(due.Job, due.Fields, due.Body, Progress.Live(), _signWith, ct).ConfigureAwait(false);
                 failedAt = outcome switch
                 {
                     Pushed => null,
@@ -479,7 +479,7 @@ public sealed partial class BusListener : IDisposable
 
             if (failedAt is null)
             {
-                Progress.Published(due.Job, due.Fields);
+                Progress.Published(due.Job, due.Fields, due.Body);
                 _progressFailing.TryRemove(due.Job.Value, out _);
             }
             else if (_progressFailing.TryAdd(due.Job.Value, 0))

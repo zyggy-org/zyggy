@@ -52,6 +52,31 @@ internal static class ProgressRules
     /// <summary>The name a tool in flight is published as: its own when it is a tool name, otherwise <see cref="OtherTool"/>.</summary>
     public static string PublishedTool(string? name) => IsToolName(name) ? name! : OtherTool;
 
+    /// <summary>
+    /// Deliverable 65 slice 3: the job's lines of a record's body, oldest first, each as its kind (<c>step</c> or <c>decided</c>), its
+    /// <c>HH:mmZ</c> time and its text flattened again for printing (one line, a <c>"</c> as <c>'</c>), so the quotes a verb prints around it
+    /// cannot be closed from inside. A line of another shape is left out. Data only: nothing acts on a line.
+    /// </summary>
+    /// <param name="body">The record's body.</param>
+    /// <returns>The lines.</returns>
+    public static IReadOnlyList<(string Kind, string Time, string Text)> Lines(string body)
+    {
+        var lines = new List<(string, string, string)>();
+        foreach (string line in body.Split('\n'))
+        {
+            string[] parts = line.Split(' ', 3);
+            if (parts.Length == 3 && (parts[0] is "step" or "decided") && IsTime(parts[1]) && Jobs.ProgressLines.Flatten(parts[2]) is { Length: > 0 } text)
+            {
+                lines.Add((parts[0], parts[1], text));
+            }
+        }
+
+        return lines;
+    }
+
+    private static bool IsTime(string text) =>
+        text.Length == 6 && char.IsAsciiDigit(text[0]) && char.IsAsciiDigit(text[1]) && text[2] == ':' && char.IsAsciiDigit(text[3]) && char.IsAsciiDigit(text[4]) && text[5] == 'Z';
+
     /// <summary>Whether <paramref name="body"/> is empty or at most 25 lines of at most 260 characters, each ended by a line break.</summary>
     public static bool IsBody(string body)
     {

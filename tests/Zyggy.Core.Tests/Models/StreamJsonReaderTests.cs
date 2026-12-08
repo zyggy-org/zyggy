@@ -58,6 +58,30 @@ public sealed class StreamJsonReaderTests
         reader.Facts.Should().Be(new StreamFacts(4, T0.AddMinutes(1), null, null));
     }
 
+    // Spec 65 slice 3 (AC-9): the progress-lines scenario hands over only its text blocks, each whole; the markers in the thinking block,
+    // the tool input and the tool result are never among them.
+    [Fact]
+    public void Accept_ProgressLinesScenario_OnlyTextBlocksHandedOver()
+    {
+        // Arrange
+        var reader = new StreamJsonReader(1024 * 1024);
+        string[] scenario = File.ReadAllLines(Path.Combine(RepoRoot.Find(), "tools", "fake-claude", "scenarios", "progress-lines.jsonl"));
+        var texts = new List<string>();
+
+        // Act
+        foreach (string line in scenario)
+        {
+            reader.Accept(line, T0);
+            texts.AddRange(reader.LineTexts);
+        }
+
+        // Assert
+        texts.Should().Equal(
+            "ZYGGY-DECIDED: which folder -> tests/unit, because the spec names it",
+            "Read the README.\nZYGGY-STEP: slice 2: writing tests",
+            "## REPORT\n\n**summary**\n- Read the README.\n\n**files_changed**\n- none\n\n**open_questions**\n- none");
+    }
+
     // Spec 65 AC-2: before any line there are no facts.
     [Fact]
     public void Facts_NoLineYet_Null()

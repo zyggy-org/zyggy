@@ -2,7 +2,9 @@ using Microsoft.Extensions.Time.Testing;
 
 using Zyggy.Core.Envelope;
 using Zyggy.Core.Jobs;
+using Zyggy.Core.Memory;
 using Zyggy.Core.Models;
+using Zyggy.Core.Tests.Infrastructure;
 
 namespace Zyggy.Core.Tests.Jobs;
 
@@ -18,6 +20,9 @@ public sealed class RunProgressTests : IDisposable
 
     private static readonly StreamFacts Before = new(3, T0, "Bash", T0);
 
+    private static readonly SecretPatterns Patterns =
+        SecretPatterns.Load(Path.Combine(Golden.Directory, "secret-patterns", "secret-patterns.txt")).Patterns!;
+
     private readonly FakeTimeProvider _clock = new(T0);
 
     private readonly string _blocked = Path.Combine(Path.GetTempPath(), "zyggy-progress-" + Guid.NewGuid().ToString("N") + ".blocked");
@@ -32,18 +37,20 @@ public sealed class RunProgressTests : IDisposable
     [InlineData("tool", 2, true)]
     [InlineData("tool_since", 2, true)]
     [InlineData("blocked", 2, true)]
+    [InlineData("a kept line", 2, true)]
+    [InlineData("lines_withheld", 2, true)]
     [InlineData("nothing", 2, false)]
     [InlineData("nothing", 9, false)]
     [InlineData("nothing", 10, true)]
     public void Due_AfterAFirstRecord_OnlyWhenTheRateAllows(string moved, int minutes, bool due)
     {
         // Arrange
-        var progress = new RunProgress(_clock);
+        var progress = new RunProgress(_clock, patterns: Patterns);
         using IDisposable run = Started(progress);
         progress.Observe(Job, Before);
         progress.Published(Job, progress.Due().Single().Fields);
         _clock.Advance(TimeSpan.FromMinutes(minutes));
-        progress.Observe(Job, Moved(moved));
+        progress.Observe(Job, Moved(progress, moved));
 
         // Act
         IReadOnlyList<DueRecord> records = progress.Due();
@@ -125,14 +132,75 @@ public sealed class RunProgressTests : IDisposable
         records.Should().BeEmpty();
     }
 
+    // Slice 3: a run's lines reach its record only through the secret patterns; without patterns loaded every line is withheld.
+    [Fact]
+    public void Due_NoPatternsLoaded_LineWithheldNeverKept()
+    {
+        // Arrange
+        var progress = new RunProgress(_clock);
+        using IDisposable run = Started(progress);
+        progress.Observe(Job, Before);
+        progress.Say(Job, "ZYGGY-STEP: writing tests");
+
+        // Act
+        DueRecord record = progress.Due().Single();
+
+        // Assert
+        (record.Body, record.Fields.LinesWithheld).Should().Be((string.Empty, 1));
+    }
+
+    // Slice 3 (AC-10 c): a mail job's lines are never kept, whatever the patterns say; each counts as withheld.
+    [Fact]
+    public void Due_MailJob_FactsOnlyLinesWithheld()
+    {
+        // Arrange
+        var progress = new RunProgress(_clock, patterns: Patterns);
+        using IDisposable run = progress.Start(Job, new RunLimits(T0, 30, 60, _blocked, () => TimeSpan.Zero, MailJob: true));
+        progress.Observe(Job, Before);
+        progress.Say(Job, "ZYGGY-STEP: reading the inbox\nZYGGY-DECIDED: reply -> later, because");
+
+        // Act
+        DueRecord record = progress.Due().Single();
+
+        // Assert
+        (record.Body, record.Fields.DecidedTotal, record.Fields.LinesWithheld).Should().Be((string.Empty, 0, 2));
+    }
+
+    // Slice 3 (AC-8): a kept line reaches the record's body stamped with the clock's time; decided_total counts the decided line.
+    [Fact]
+    public void Due_PlainJobWithLines_BodyAndDecidedTotal()
+    {
+        // Arrange
+        var progress = new RunProgress(_clock, patterns: Patterns);
+        using IDisposable run = Started(progress);
+        progress.Observe(Job, Before);
+        progress.Say(Job, "ZYGGY-STEP: writing tests\nZYGGY-DECIDED: which -> this, because");
+
+        // Act
+        DueRecord record = progress.Due().Single();
+
+        // Assert
+        (record.Body, record.Fields.DecidedTotal, record.Fields.LinesWithheld).Should().Be(("step 10:00Z writing tests\ndecided 10:00Z which -> this, because\n", 1, (int?)null));
+    }
+
     private IDisposable Started(RunProgress progress) =>
         progress.Start(Job, new RunLimits(T0, 30, 60, _blocked, () => _clock.GetUtcNow() - T0));
 
-    private StreamFacts Moved(string fact)
+    private StreamFacts Moved(RunProgress progress, string fact)
     {
         if (fact is "blocked" or "every fact")
         {
             File.WriteAllText(_blocked, "Bash: not_allowed (rm)\n");
+        }
+
+        if (fact is "a kept line" or "every fact")
+        {
+            progress.Say(Job, "ZYGGY-STEP: writing tests");
+        }
+
+        if (fact is "lines_withheld")
+        {
+            progress.Say(Job, "ZYGGY-STEP: using ghp_" + new string('a', 36));
         }
 
         return fact switch

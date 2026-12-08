@@ -78,7 +78,13 @@ public sealed partial class BusInventory
                 foreach ((string path, EnvelopeId id) in Envelopes(folder).OrderBy(e => e.Id.Value, StringComparer.Ordinal))
                 {
                     (EnvelopeSummary summary, _) = await SummariseAsync(path, id, ct).ConfigureAwait(false);
-                    jobs.Add(new WorkJob(id, summary.Verified ? summary.Project : null, claimed, id.Timestamp) { WithdrawalRequested = claimed && withdrawn.Contains(id.Value) });
+
+                    // Deliverable 65 slice 3: a claimed job carries its holder's newest accepted record (BR-6), facts and lines.
+                    jobs.Add(new WorkJob(id, summary.Verified ? summary.Project : null, claimed, id.Timestamp)
+                    {
+                        WithdrawalRequested = claimed && withdrawn.Contains(id.Value),
+                        Progress = claimed ? await ProgressOfAsync(id, machine, ct).ConfigureAwait(false) : null,
+                    });
                 }
             }
 
