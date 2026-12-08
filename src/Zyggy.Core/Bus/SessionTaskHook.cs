@@ -71,6 +71,7 @@ public sealed partial class SessionTaskHook
     private readonly string _nodeDir;
     private readonly string _stateFile;
     private readonly string _arrivalsFile;
+    private readonly string _watchFile;
     private readonly TimeProvider _clock;
     private readonly ILogger<SessionTaskHook> _log;
 
@@ -96,6 +97,7 @@ public sealed partial class SessionTaskHook
         ArgumentNullException.ThrowIfNull(tenant);
         _stateFile = Path.Join(nodeDir, "work", tenant.Value, "session-task.json");
         _arrivalsFile = ReportArrivals.FileFor(nodeDir, tenant);
+        _watchFile = JobWatch.FileFor(nodeDir, tenant);
         _clock = clock ?? throw new ArgumentNullException(nameof(clock));
         _log = log ?? throw new ArgumentNullException(nameof(log));
     }
@@ -121,10 +123,9 @@ public sealed partial class SessionTaskHook
             return new SessionTaskOutcome(SessionTaskResult.Nothing);
         }
 
-        IReadOnlyList<ReportArrival> arrived = ReportArrivals.Take(_arrivalsFile);
-        return arrived.Count == 0
-            ? new SessionTaskOutcome(SessionTaskResult.Nothing)
-            : new SessionTaskOutcome(SessionTaskResult.Delivered, SessionTaskRules.StopJson(ReportArrivals.Frame(arrived)));
+        return Notice() is { } notice
+            ? new SessionTaskOutcome(SessionTaskResult.Delivered, SessionTaskRules.StopJson(notice))
+            : new SessionTaskOutcome(SessionTaskResult.Nothing);
     }
 
     /// <summary>
@@ -134,8 +135,8 @@ public sealed partial class SessionTaskHook
     /// </summary>
     /// <returns><see cref="SessionTaskResult.Delivered"/> with the answer, or <see cref="SessionTaskResult.Nothing"/>.</returns>
     public SessionTaskOutcome ReportsArrivedAtPrompt() =>
-        TakeArrivals() is { } arrived
-            ? new SessionTaskOutcome(SessionTaskResult.Delivered, SessionTaskRules.PromptJson(ReportArrivals.Frame(arrived)))
+        TakeNotice() is { } notice
+            ? new SessionTaskOutcome(SessionTaskResult.Delivered, SessionTaskRules.PromptJson(notice))
             : new SessionTaskOutcome(SessionTaskResult.Nothing);
 
     /// <summary>
@@ -151,9 +152,9 @@ public sealed partial class SessionTaskHook
         DateTimeOffset until = _clock.GetUtcNow() + timeout;
         while (true)
         {
-            if (TakeArrivals() is { } arrived)
+            if (TakeNotice() is { } notice)
             {
-                return ReportArrivals.Frame(arrived);
+                return notice;
             }
 
             TimeSpan left = until - _clock.GetUtcNow();
@@ -166,9 +167,22 @@ public sealed partial class SessionTaskHook
         }
     }
 
-    // The pending arrivals, taken; null when none wait, statuses are off or the owner stopped supervision.
-    private IReadOnlyList<ReportArrival>? TakeArrivals() =>
-        !_settings.Enabled || SupervisionSwitch.IsStopped(_nodeDir) || ReportArrivals.Take(_arrivalsFile) is not { Count: > 0 } arrived ? null : arrived;
+    // The pending notice, taken; null when nothing waits, statuses are off or the owner stopped supervision.
+    private string? TakeNotice() =>
+        !_settings.Enabled || SupervisionSwitch.IsStopped(_nodeDir) ? null : Notice();
+
+    // Deliverable 65 slice 4: the report arrivals' frame, then the frame of the events on work Central follows; null when neither waits.
+    private string? Notice()
+    {
+        IReadOnlyList<ReportArrival> arrived = ReportArrivals.Take(_arrivalsFile);
+        IReadOnlyList<WatchLine> watched = JobWatch.Take(_watchFile);
+        if (arrived.Count == 0 && watched.Count == 0)
+        {
+            return null;
+        }
+
+        return (arrived.Count > 0 ? ReportArrivals.Frame(arrived) : string.Empty) + (watched.Count > 0 ? JobWatch.Frame(watched) : string.Empty);
+    }
 
     /// <summary>The turn-end step: claims at most one task and returns the Stop-hook answer.</summary>
     /// <param name="hookJson">The Stop hook's JSON.</param>

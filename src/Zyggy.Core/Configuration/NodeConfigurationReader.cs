@@ -665,6 +665,13 @@ public static partial class NodeConfigurationReader
             return false;
         }
 
+        // Deliverable 65 slice 4: on Central, how old a running job's activity or record may be before its session is told it is silent.
+        int silentMinutes = supervision.SilentMinutes;
+        if (machine == MachineName.Central && !TryRangedInt(section, "supervision", "silentMinutes", 15, 120, supervision.SilentMinutes, out silentMinutes, out failure))
+        {
+            return false;
+        }
+
         // Slice 11: the folders a supervisor run may read while it answers a work machine; Central cannot answer one without them.
         var outboundPaths = new List<string>();
         if (section.TryGetProperty("outboundPaths", out JsonElement outboundElement) && outboundElement.ValueKind != JsonValueKind.Null)
@@ -685,7 +692,7 @@ public static partial class NodeConfigurationReader
             return false;
         }
 
-        supervision = new SupervisionSettings(enabled, statusMinutes, detail) { Project = project, RunsPerHour = runsPerHour, ProgressMinutes = progressMinutes };
+        supervision = new SupervisionSettings(enabled, statusMinutes, detail) { Project = project, RunsPerHour = runsPerHour, ProgressMinutes = progressMinutes, SilentMinutes = silentMinutes };
         if (workMachines.Count > 0)
         {
             supervision = supervision with { WorkMachines = workMachines };

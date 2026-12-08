@@ -156,10 +156,43 @@ public sealed class WorkStatusConfigurationTests : IDisposable
         result.ToString().Should().Be("discovery.intervalMinutes: must be an integer from 1 to 1440");
     }
 
-    private NodeConfigurationResult Read(string extra)
+    // Spec 65 AC-24: silentMinutes outside 15–120 refuses Central's start, naming the key.
+    [Theory]
+    [InlineData(14)]
+    [InlineData(121)]
+    public void Read_CentralSilentMinutesOutsideFifteenToOneTwenty_FieldNamed(int minutes)
+    {
+        // Act
+        NodeConfigurationResult result = Read("\"supervision\": { \"silentMinutes\": " + minutes.ToString(System.Globalization.CultureInfo.InvariantCulture) + " },", "central");
+
+        // Assert
+        (result.Error, result.Field, result.ToString()).Should().Be(
+            (NodeConfigurationError.InvalidField, "supervision.silentMinutes", "supervision.silentMinutes: must be an integer from 15 to 120"));
+    }
+
+    // Spec 65 AC-24: on Central absent means 15, and 15 and 120 are read as written; on another machine the key is ignored, also when out of range.
+    [Theory]
+    [InlineData("central", "", 15)]
+    [InlineData("central", "\"supervision\": { \"silentMinutes\": 15 },", 15)]
+    [InlineData("central", "\"supervision\": { \"silentMinutes\": 120 },", 120)]
+    [InlineData("home-laptop", "\"supervision\": { \"silentMinutes\": 60 },", 15)]
+    [InlineData("home-laptop", "\"supervision\": { \"silentMinutes\": 14 },", 15)]
+    public void Read_SilentMinutes_CentralReadsItOthersKeepFifteen(string machine, string extra, int minutes)
+    {
+        // Act
+        NodeConfigurationResult result = Read(extra, machine);
+
+        // Assert
+        (result.IsOk, result.Configuration?.Supervision.SilentMinutes).Should().Be((true, minutes), result.ToString());
+    }
+
+    private NodeConfigurationResult Read(string extra, string machine = "home-laptop")
     {
         string path = Path.Combine(_dir, "node.json");
-        File.WriteAllText(path, Minimal.Replace("{extra}", extra, StringComparison.Ordinal).Replace("{root}", _dir.Replace('\\', '/'), StringComparison.Ordinal));
+        File.WriteAllText(path, Minimal
+            .Replace("{extra}", extra, StringComparison.Ordinal)
+            .Replace("{root}", _dir.Replace('\\', '/'), StringComparison.Ordinal)
+            .Replace("\"machine\": \"home-laptop\"", "\"machine\": \"" + machine + "\"", StringComparison.Ordinal));
         return NodeConfigurationReader.Read(path);
     }
 }

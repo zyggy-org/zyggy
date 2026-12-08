@@ -171,6 +171,7 @@ public static class ServiceCollectionExtensions
                 {
                     RecallReach = node.RecallReach,
                     PrincipalDirectory = memory?.PrincipalDirectory,
+                    SilentMinutes = node.Supervision.SilentMinutes,
                 },
                 sp.GetRequiredService<TimeProvider>(),
                 log,

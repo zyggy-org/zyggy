@@ -41,8 +41,8 @@ internal static class WorkCommand
         var done = new Option<string?>("--done") { Description = "The session finished the session task with this id: write its report and remove the claim." };
         var failed = new Option<string?>("--failed") { Description = "The session could not finish the session task with this id: write a failed report (with --why) and remove the claim." };
         var why = new Option<string?>("--why") { Description = "With --failed: one line, at most 200 characters, why the task failed." };
-        var hook = new Option<string?>("--hook") { Description = "'prompt': Central's UserPromptSubmit hook — hands the session the reports that arrived since the last notice (on Central only)." };
-        var watch = new Option<bool>("--watch") { Description = "On Central: wait until a report arrival is pending, print the notice and exit 0 (taking it); exit 3 silently after --timeout." };
+        var hook = new Option<string?>("--hook") { Description = "'prompt': Central's UserPromptSubmit hook — hands the session the reports that arrived since the last notice and the events on work Central follows: a mandate job reported, a decision under a mandate, a job silent beyond supervision.silentMinutes, a job near a limit (on Central only)." };
+        var watch = new Option<bool>("--watch") { Description = "On Central: wait until a report arrival or an event on work Central follows (a mandate job reported, a decision under a mandate, a job silent or near a limit) is pending, print the notice and exit 0 (taking it); exit 3 silently after --timeout." };
         var timeout = new Option<string?>("--timeout") { Description = $"Minutes --watch waits, 1-{MaxWatchMinutes} (default {DefaultWatchMinutes})." };
         var command = new Command("work", "Show what every machine is doing: live sessions and open jobs. --session-start, --turn-end and --session-end are the laptop hooks that publish a session's status and deliver a session task; --step records the step a session is on; --done and --failed finish a session task; --hook prompt and --watch tell Central's session of arrived reports.")
         {
