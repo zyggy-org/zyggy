@@ -1,5 +1,6 @@
 ---
 name: explore
+model: haiku
 description: "Fast read-only codebase exploration and Q&A for Zyggy. Use when you need to find files, trace a behavior across Core/Node/Cli/Hub, understand how a bus operation or job run works, or answer questions about the codebase and the founding spec. Never modifies files."
 tools: Read, Glob, Grep
 ---
