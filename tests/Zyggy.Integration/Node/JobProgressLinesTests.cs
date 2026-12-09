@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -243,6 +244,42 @@ public sealed partial class JobProgressLinesTests : IAsyncLifetime
                 Quoted = true,
             },
             work.Stdout + "\n---\n" + status.Stdout);
+    }
+
+    // AC-9: a record that holds the newest 20 of 30 decided lines: `zyggy status --id` prints the 20 lines as quoted `job says` data, oldest
+    // first, and then `(20 of 30 decided lines shown)`.
+    [Fact]
+    public async Task StatusId_RecordWith20Of30DecidedLines_Prints20AndTheNote()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        SeededJob job = await SeedJobAsync(["Read"], claimed: true, ct);
+        string body = string.Concat(Enumerable.Range(11, 20).Select(i => string.Create(CultureInfo.InvariantCulture, $"decided 10:{i:00}Z question {i} -> answer, because reason\n")));
+        await SeedRecordAsync(job.Id, DateTimeOffset.UtcNow.AddMinutes(-1), body, decidedTotal: 30, ct: ct);
+
+        // Act
+        var (exit, status) = await _harness.RunAsync(["status", "--id", job.Id.Value], _harness.CentralNodeJson, extraEnvironment: CliHarness.HealthAt(CliHarness.ClosedHealthUrl()), ct: ct);
+
+        // Assert
+        string[] lines = status.Stdout.Split('\n');
+        string[] decided = [.. lines.Where(l => l.StartsWith("job says  decided ", StringComparison.Ordinal))];
+        new
+        {
+            Exit = exit,
+            Count = decided.Length,
+            First = decided.FirstOrDefault(),
+            Last = decided.LastOrDefault(),
+            Note = Array.IndexOf(lines, "          (20 of 30 decided lines shown)") == Array.IndexOf(lines, decided.LastOrDefault()) + 1,
+        }.Should().BeEquivalentTo(
+            new
+            {
+                Exit = 0,
+                Count = 20,
+                First = "job says  decided 10:11Z \"question 11 -> answer, because reason\"",
+                Last = "job says  decided 10:30Z \"question 30 -> answer, because reason\"",
+                Note = true,
+            },
+            status.Stdout);
     }
 
     [GeneratedRegex("^job says  step \\d\\d:\\d\\dZ \"slice 2: writing tests\"$", RegexOptions.Multiline)]

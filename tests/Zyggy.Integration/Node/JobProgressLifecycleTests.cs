@@ -32,6 +32,8 @@ public sealed class JobProgressLifecycleTests : IAsyncLifetime
 {
     private const string PublishFailed = "progress: publish failed for ";
 
+    private static readonly string[] OnlyX = ["src/x.txt"];
+
     private readonly HookedProcessRunner _hooks = TestHost.Hooks();
 
     private readonly RecordingLoggerProvider _log = new();
@@ -180,9 +182,14 @@ public sealed class JobProgressLifecycleTests : IAsyncLifetime
         }.Should().BeEquivalentTo(new { Own = 0, Other = 1 });
     }
 
-    // AC-23 (BR-7): a job that runs no model publishes no record, also with a pass during its run.
-    [Fact]
-    public async Task CommandJob_Run_ProgressFolderStaysEmpty()
+    // AC-23 (BR-7): a job that runs no model (command, fetch, project_add) and a session task publish no record, also with a pass while
+    // they are handled; each non-model job is answered by its report, the session task waits for a session and is not run.
+    [Theory]
+    [InlineData("command", 1, true)]
+    [InlineData("fetch", 1, true)]
+    [InlineData("project_add", 1, true)]
+    [InlineData("session", 0, false)]
+    public async Task NonModelJobOrSessionTask_Pass_ProgressFolderStaysEmpty(string row, int handledExpected, bool reportedExpected)
     {
         // Arrange
         var ct = TestContext.Current.CancellationToken;
@@ -193,8 +200,14 @@ public sealed class JobProgressLifecycleTests : IAsyncLifetime
         await using ServiceProvider node = BuildNode(new FakeTimeProvider(DateTimeOffset.UtcNow), configuration);
         BusListener listener = node.GetRequiredService<BusListener>();
         (await listener.StartAsync(ct)).Should().Be(BusStartupResult.Clean);
-        var fields = new JobFields(_project.Path, TimeoutMinutes: 2, Kind: JobKind.Command, Command: "inside");
-        SeededJob job = await Bus.SeedSignedJobAsync(CliHarness.Central, CliHarness.HomeLaptop, TestKeys.Acme1, _harness.Store, "command inside\n", fields: fields, ct: ct);
+        JobFields fields = row switch
+        {
+            "command" => new JobFields(_project.Path, TimeoutMinutes: 2, Kind: JobKind.Command, Command: "inside"),
+            "fetch" => new JobFields(_project.Path, TimeoutMinutes: 2, Kind: JobKind.Fetch, FetchPath: "README.md", FetchRef: "main"),
+            "project_add" => new JobFields("newproj", Kind: JobKind.ProjectAdd, CloneUrl: "https://example.invalid/acme/newproj.git"),
+            _ => new JobFields(_project.Path, AllowedTools: ["Read"], TimeoutMinutes: 60, Deliver: JobDelivery.Session),
+        };
+        SeededJob job = await Bus.SeedSignedJobAsync(CliHarness.Central, CliHarness.HomeLaptop, TestKeys.Acme1, _harness.Store, row + "\n", fields: fields, ct: ct);
         (await node.GetRequiredService<IBusProvider>().PullAsync(ct)).Succeeded.Should().BeTrue();
 
         // Act
@@ -204,13 +217,14 @@ public sealed class JobProgressLifecycleTests : IAsyncLifetime
         new
         {
             Handled = handled,
-            Reported = (await ReportOnMainAsync(job, ct)).Report.Report!.Status,
+            Reported = await HasReportOnMainAsync(job, ct),
             Files = (await ProgressFilesOnMainAsync(CliHarness.HomeLaptop, ct)).Count,
-        }.Should().BeEquivalentTo(new { Handled = 1, Reported = ReportStatus.Done, Files = 0 });
+        }.Should().BeEquivalentTo(new { Handled = handledExpected, Reported = reportedExpected, Files = 0 });
     }
 
-    // AC-5: with every push refused during two passes the run's report, status and cost are those of the run with a working remote;
-    // exactly one Warning `progress: publish failed` for the streak; the pass after the remote works again publishes the record.
+    // AC-5: with every push refused during two passes the run's report, status, cost and branch (a worktree job: the files it changed and
+    // its pushed zyggy/<id> branch) are those of the run with a working remote; exactly one Warning `progress: publish failed` for the
+    // streak; the pass after the remote works again publishes the record.
     [Theory]
     [InlineData(false, 0)]
     [InlineData(true, 1)]
@@ -219,8 +233,8 @@ public sealed class JobProgressLifecycleTests : IAsyncLifetime
         // Arrange
         var ct = TestContext.Current.CancellationToken;
         var rateClock = new FakeTimeProvider(DateTimeOffset.UtcNow);
-        SeededJob job = await SeedJobAsync(CliHarness.HomeLaptop, claimed: false, ct);
-        await using ServiceProvider node = BuildNode(rateClock);
+        SeededJob job = await SeedJobAsync(CliHarness.HomeLaptop, claimed: false, ct, worktree: true);
+        await using ServiceProvider node = BuildNode(rateClock, edits: "+src/x.txt\tx");
         BusListener listener = node.GetRequiredService<BusListener>();
         Task<int>? recovered = null;
         _hooks.BeforeRun = spec =>
@@ -255,6 +269,9 @@ public sealed class JobProgressLifecycleTests : IAsyncLifetime
             report.Report!.Status,
             report.Report.Reason,
             report.Report.CostUsd,
+            report.Report.FilesChanged,
+            BranchFile = await _project.OriginGitAsync(["show", "refs/heads/zyggy/" + job.Id.Value + ":src/x.txt"], ct),
+            BranchParent = await _project.ResolveAsync(_project.OriginDir, "refs/heads/zyggy/" + job.Id.Value + "^", ct),
             RecordAfterRecovery = recordAfterRecovery,
             Warnings = _log.AtLevel(LogLevel.Warning).Count(e => e.Message.StartsWith(PublishFailed + job.Id.Value + ": ", StringComparison.Ordinal)),
             RecordAfterReport = (await ProgressFilesOnMainAsync(CliHarness.HomeLaptop, ct)).Count,
@@ -263,6 +280,9 @@ public sealed class JobProgressLifecycleTests : IAsyncLifetime
             Status = ReportStatus.Done,
             Reason = (string?)null,
             CostUsd = 0.5442797500000001m,
+            FilesChanged = OnlyX,
+            BranchFile = "x",
+            BranchParent = await _project.ResolveAsync(_project.OriginDir, "refs/heads/main", ct),
             RecordAfterRecovery = 1,
             Warnings = warnings,
             RecordAfterReport = 0,
@@ -386,6 +406,20 @@ public sealed class JobProgressLifecycleTests : IAsyncLifetime
     private async Task<string> CommitOfAsync(string filter, string path, CancellationToken ct) =>
         (await Bus.RunGitAsync(Bus.BareDir, ["log", "--format=%H", "--diff-filter=" + filter, "main", "--", path], ct)).Trim();
 
+    private async Task<bool> HasReportOnMainAsync(SeededJob job, CancellationToken ct)
+    {
+        string output = await Bus.RunGitAsync(Bus.BareDir, ["ls-tree", "--name-only", "main", BusPaths.Reports(CliHarness.Acme, CliHarness.HomeLaptop) + "/"], ct);
+        foreach (string path in output.Split('\n', StringSplitOptions.RemoveEmptyEntries).Where(p => p.EndsWith(".md", StringComparison.Ordinal)))
+        {
+            if ((await _harness.ParseOnMainAsync(path, ct)).Header.InReplyTo == job.Id)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private async Task<(string Path, Model Report)> ReportOnMainAsync(SeededJob job, CancellationToken ct)
     {
         string output = await Bus.RunGitAsync(Bus.BareDir, ["ls-tree", "--name-only", "main", BusPaths.Reports(CliHarness.Acme, CliHarness.HomeLaptop) + "/"], ct);
@@ -403,7 +437,7 @@ public sealed class JobProgressLifecycleTests : IAsyncLifetime
     }
 
     // The production node composition for home-laptop with a recording logger; the rate's clock is the only thing the test chooses.
-    private ServiceProvider BuildNode(FakeTimeProvider rateClock, NodeConfiguration? configuration = null, int lingerMs = 20000)
+    private ServiceProvider BuildNode(FakeTimeProvider rateClock, NodeConfiguration? configuration = null, int lingerMs = 20000, string edits = "")
     {
         configuration ??= TestHost.NodeConfigurationFor(Bus, CliHarness.HomeLaptop);
         return TestHost.BuildRunnerListener(
@@ -420,6 +454,7 @@ public sealed class JobProgressLifecycleTests : IAsyncLifetime
                 {
                     ["ZYGGY_FAKE_CLAUDE_SCENARIO"] = "done",
                     ["ZYGGY_FAKE_CLAUDE_LINGER_MS"] = lingerMs.ToString(CultureInfo.InvariantCulture),
+                    ["ZYGGY_FAKE_CLAUDE_EDITS"] = edits,
                 };
             },
             hooks: _hooks,
@@ -428,9 +463,11 @@ public sealed class JobProgressLifecycleTests : IAsyncLifetime
     }
 
     // A job central → machine for the project: queued in jobs/, or already claimed by that machine.
-    private async Task<SeededJob> SeedJobAsync(MachineName machine, bool claimed, CancellationToken ct)
+    private async Task<SeededJob> SeedJobAsync(MachineName machine, bool claimed, CancellationToken ct, bool worktree = false)
     {
-        var fields = new JobFields(_project.Path, TimeoutMinutes: 30, AllowedTools: ["Read"]);
+        var fields = worktree
+            ? new JobFields(_project.Path, Worktree: true, TimeoutMinutes: 30, AllowedTools: ["Read", "Edit"])
+            : new JobFields(_project.Path, TimeoutMinutes: 30, AllowedTools: ["Read"]);
         SeededJob job = await Bus.SeedSignedJobAsync(CliHarness.Central, machine, TestKeys.Acme1, _harness.Store, "Read the README.\n", fields: fields, ct: ct);
         if (!claimed)
         {
