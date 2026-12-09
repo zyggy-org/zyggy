@@ -1,5 +1,6 @@
 ---
 name: spec-reviewer
+model: opus
 description: "Final review of a finished feature against its spec. Given a spec path and a diff range, reports each acceptance criterion as met or not met with its evidence, and whether each check would fail if the behavior were broken. Read-only; use after the last slice of a spec, with no context from the build session."
 tools: Read, Glob, Grep, Bash, Write
 ---

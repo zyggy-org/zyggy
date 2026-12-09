@@ -1,5 +1,6 @@
 ---
 name: spec-critic
+model: opus
 description: "Critical read of a spec before the user approves it. Given a spec path, checks that the slices are vertical and ordered, that every acceptance criterion has a check that can fail, that the diagram and the Scaffold agree with the behavior, and that the findings hold against the code. Read-only; use with no context from the interview."
 tools: Read, Glob, Grep, Bash, Write
 ---
