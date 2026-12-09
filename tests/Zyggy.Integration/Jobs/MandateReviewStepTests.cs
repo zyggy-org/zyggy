@@ -6,6 +6,7 @@ using Zyggy.Core.Bus;
 using Zyggy.Core.Configuration;
 using Zyggy.Core.Envelope;
 using Zyggy.Core.Jobs;
+using Zyggy.Core.Processes;
 using Zyggy.Core.Registry;
 using Zyggy.Integration.Cli;
 using Zyggy.Integration.Infrastructure;
@@ -202,6 +203,123 @@ public sealed class MandateReviewStepTests : IAsyncLifetime
             Worktree = Directory.Exists(TranscriptPaths.WorktreeFor(_project.NodeDir, CliHarness.Acme, EnvelopeId.Parse(job))),
         }.Should().BeEquivalentTo(new { Status = ReportStatus.Done, NodeWrites = new List<string>(), Refs = refsBefore, Worktree = false }, report.BodyText);
     }
+
+    // AC-19 (final review, point 1): the review's own forced remove fails, so its worktree is left behind; the next clean-up discards it
+    // without a commit or a push by the node: no ref moves, the folder and the local branch are gone.
+    [Fact]
+    public async Task CleanUp_ReviewWorktreeWhoseForcedRemoveFailed_DiscardedWithoutCommitOrPush()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        string refsBefore = await OriginRefsAsync(ct);
+        HookedProcessRunner hooks = TestHost.Hooks();
+        var failures = 0;
+        hooks.Override = spec => IsForcedRemove(spec) && Interlocked.Increment(ref failures) == 1
+            ? new ProcessResult(1, string.Empty, "fatal: cannot remove the worktree\n", false, false, false, TimeSpan.Zero)
+            : null;
+        await using ServiceProvider laptop = await LaptopAsync(EditsAndDirectCommit(), hooks, ct);
+        string job = await SubmitReviewAsync(ct);
+        await ProcessAsync(laptop, ct);
+
+        // Act
+        await laptop.GetRequiredService<BusListener>().ResumeClaimedAsync(ct);
+
+        // Assert
+        (await LeftBehindAsync(hooks, job, ct)).Should().BeEquivalentTo(Nothing(refsBefore));
+    }
+
+    // AC-19 (final review, point 1): the runner throws after the diff files are written (its review.base cannot be written), so Finish
+    // never runs; the next clean-up discards the review worktree without a commit or a push by the node.
+    [Fact]
+    public async Task CleanUp_ReviewWorktreeLeftByARunnerThatThrewAfterTheDiff_DiscardedWithoutCommitOrPush()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        string refsBefore = await OriginRefsAsync(ct);
+        HookedProcessRunner hooks = TestHost.Hooks();
+        hooks.BeforeRun = spec =>
+        {
+            if (spec.Arguments.FirstOrDefault(a => a.StartsWith("--output=", StringComparison.Ordinal)) is { } output)
+            {
+                // A folder where the node writes artifacts/review.base: the write throws after review.diff is on disk.
+                Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(output["--output=".Length..])!, "review.base"));
+            }
+
+            return Task.CompletedTask;
+        };
+        await using ServiceProvider laptop = await LaptopAsync(EditsAndDirectCommit(), hooks, ct);
+        string job = await SubmitReviewAsync(ct);
+        await ProcessAsync(laptop, ct);
+
+        // Act
+        await laptop.GetRequiredService<BusListener>().ResumeClaimedAsync(ct);
+
+        // Assert
+        (await LeftBehindAsync(hooks, job, ct)).Should().BeEquivalentTo(Nothing(refsBefore));
+    }
+
+    // AC-19 (final review, point 1): the node stops after the model changed files in the review worktree and before Finish; on restart
+    // the claimed job runs again over its leftover folder, which is discarded, never committed or pushed by the node.
+    [Fact]
+    public async Task Restart_ReviewStoppedAfterTheModel_LeftoverDiscardedWithoutCommitOrPush()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        string refsBefore = await OriginRefsAsync(ct);
+        HookedProcessRunner hooks = TestHost.Hooks();
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        hooks.BeforeRun = spec =>
+        {
+            if (IsForcedRemove(spec) && !stop.IsCancellationRequested)
+            {
+                // The node stops between the end of the model and the review's clean-up.
+                stop.Cancel();
+                throw new OperationCanceledException(stop.Token);
+            }
+
+            return Task.CompletedTask;
+        };
+        string job;
+        await using (ServiceProvider stopped = await LaptopAsync(new() { ["ZYGGY_FAKE_CLAUDE_EDITS"] = "+src/a.txt\tchanged\n+src/new.txt\tnew" }, hooks, ct))
+        {
+            job = await SubmitReviewAsync(ct);
+            (await stopped.GetRequiredService<IBusProvider>().PullAsync(ct)).Succeeded.Should().BeTrue();
+            Func<Task> run = () => stopped.GetRequiredService<BusListener>().ProcessOnceAsync(stop.Token);
+            await run.Should().ThrowAsync<OperationCanceledException>();
+        }
+
+        await using ServiceProvider restarted = await LaptopAsync(EditsAndDirectCommit(), hooks, ct);
+
+        // Act
+        await restarted.GetRequiredService<BusListener>().ResumeClaimedAsync(ct);
+
+        // Assert
+        (await LeftBehindAsync(hooks, job, ct)).Should().BeEquivalentTo(Nothing(refsBefore));
+    }
+
+    private static Dictionary<string, string> EditsAndDirectCommit() =>
+        new() { ["ZYGGY_FAKE_CLAUDE_EDITS"] = "+src/a.txt\tchanged\n+src/new.txt\tnew", ["ZYGGY_FAKE_CLAUDE_COMMIT"] = "direct" };
+
+    private static bool IsForcedRemove(ProcessSpec spec) =>
+        HookedProcessRunner.SubCommand(spec) == "worktree" && spec.Arguments.Contains("remove") && spec.Arguments.Contains("--force");
+
+    private static object Nothing(string refs) =>
+        new { NodeWrites = new List<string>(), Refs = refs, Worktree = false, LocalBranch = (string?)null };
+
+    private Task<string> OriginRefsAsync(CancellationToken ct) => _project.OriginGitAsync(["for-each-ref", "--format=%(refname) %(objectname)"], ct);
+
+    // What the node left of a review job: its commits and pushes in the project, the origin's refs, the worktree folder, the local branch.
+    private async Task<object> LeftBehindAsync(HookedProcessRunner hooks, string job, CancellationToken ct) => new
+    {
+        NodeWrites = hooks.Calls
+            .Where(c => c.WorkingDirectory.StartsWith(_project.Root, StringComparison.OrdinalIgnoreCase))
+            .Select(HookedProcessRunner.SubCommand)
+            .Where(s => s is "commit" or "push")
+            .ToList(),
+        Refs = await OriginRefsAsync(ct),
+        Worktree = Directory.Exists(TranscriptPaths.WorktreeFor(_project.NodeDir, CliHarness.Acme, EnvelopeId.Parse(job))),
+        LocalBranch = await _project.ResolveAsync(_project.Path, "refs/heads/zyggy/" + job, ct),
+    };
 
     private async Task<ServiceProvider> LaptopAsync(Dictionary<string, string> extra, HookedProcessRunner? hooks, CancellationToken ct)
     {

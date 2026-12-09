@@ -295,12 +295,37 @@ internal sealed class WorktreeRun(GitClient git)
             : "checked out " + (head.Succeeded ? head.Stdout.Trim() : "a detached HEAD") + ", not " + branch;
     }
 
+    /// <summary>Whether this run is a review run (spec 64 AC-19): its leftover from an earlier run of the same id is discarded, never committed.</summary>
+    public bool Review { get; init; }
+
+    /// <summary>
+    /// Removes a review run's worktree (forced: it may hold changes) and then its local branch (spec 64 AC-19); never commits or pushes.
+    /// <see langword="null"/> when the worktree is gone, else git's first line.
+    /// </summary>
+    public async Task<string?> DiscardAsync(string project, string worktree, string jobId, CancellationToken ct)
+    {
+        var removed = await git.RunAsync(project, ["worktree", "remove", "--force", worktree], null, ct).ConfigureAwait(false);
+        if (!removed.Succeeded)
+        {
+            return ErrorLine(removed.Stderr) ?? ErrorLine(removed.Stdout) ?? "git worktree remove failed";
+        }
+
+        await git.DeleteBranchAsync(project, BranchFor(jobId), ct).ConfigureAwait(false);
+        return null;
+    }
+
     private async Task<string?> RecoverAsync(string project, string worktree, string jobId, CancellationToken ct)
     {
         // A folder we cannot prove is this job's own worktree is never committed in or deleted: it is kept and listed.
         if (await NotOursAsync(project, worktree, jobId, ct).ConfigureAwait(false) is { } notOurs)
         {
             return notOurs;
+        }
+
+        // Spec 64 AC-19: a review run's leftover is discarded with its branch, so the new run starts from its base and nothing is committed.
+        if (Review)
+        {
+            return await DiscardAsync(project, worktree, jobId, ct).ConfigureAwait(false);
         }
 
         if (await CommitLeftoverAsync(worktree, jobId, retryOnce: false, ct).ConfigureAwait(false) is { } notCommitted)
@@ -351,13 +376,8 @@ internal sealed class WorktreeRun(GitClient git)
         var branch = BranchFor(jobId);
         if (review)
         {
-            var discarded = (await git.RunAsync(project, ["worktree", "remove", "--force", worktree], null, ct).ConfigureAwait(false)).Succeeded;
-            if (discarded)
-            {
-                await git.DeleteBranchAsync(project, branch, ct).ConfigureAwait(false);
-            }
-
-            return new WorktreeOutcome([], null, null, null) { RemoveFailed = !discarded };
+            var notDiscarded = await DiscardAsync(project, worktree, jobId, ct).ConfigureAwait(false);
+            return new WorktreeOutcome([], null, null, null) { RemoveFailed = notDiscarded is not null };
         }
 
         // Spec 62 §1.1: a worktree the model left on another branch, or detached, is kept whole and listed — nothing is committed,

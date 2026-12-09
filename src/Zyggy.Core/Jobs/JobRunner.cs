@@ -261,14 +261,20 @@ public sealed partial class JobRunner
         string? defaultBranch = null;
         var baseMissing = false;
         string? baseLine = null;
-        // Spec 61 §5: a recovered leftover is committed with the node's identity, as Finish commits.
-        var worktrees = new WorktreeRun(_git) { Recovery = new GitIdentity("zyggy (" + job.Header.To.Value + ")", job.Header.To.Value + "@zyggy.org") };
-
         // Spec 64 Behavior 3 (Q4): a mandate job whose signed job_type is review gets the diff files and is never committed or pushed.
         var review = fields.Mandate is not null && ReviewCeiling.IsReview(fields.JobType);
+
+        // Spec 61 §5: a recovered leftover is committed with the node's identity, as Finish commits; a review run's is discarded (spec 64 AC-19).
+        var worktrees = new WorktreeRun(_git) { Recovery = new GitIdentity("zyggy (" + job.Header.To.Value + ")", job.Header.To.Value + "@zyggy.org"), Review = review };
         if (fields.Worktree)
         {
             runDirectory = TranscriptPaths.WorktreeFor(nodeDir, job.Header.Tenant, job.Header.Id);
+            if (review)
+            {
+                // Spec 64 AC-19: marked before the worktree exists, so whatever ends the run, the leftover clean-up discards it.
+                LeftoverWorktrees.MarkReview(nodeDir, job.Header.Tenant, id);
+            }
+
             // Spec 64 Q4: for a job with base (a mandate job) job_type is the kind the missing-base rows read.
             var prepared = await worktrees.PrepareAsync(project, runDirectory, id, fields.Base, fields.JobType, RegistryDefaultOf(fields), NamedBranchOf(job, fields), fields.Continue?.Value, ct)
                 .ConfigureAwait(false);
@@ -278,6 +284,12 @@ public sealed partial class JobRunner
             }
 
             // Spec 53: a refusal before the model travels the path of pre-flight's rejection (report in reports/, claimed file removed).
+            if (review && prepared is PrepareResult.Refused or PrepareResult.Failed { KeptAt: null })
+            {
+                // No worktree of this run is left: the review mark goes with it.
+                LeftoverWorktrees.ClearReview(nodeDir, job.Header.Tenant, id);
+            }
+
             if (prepared is PrepareResult.Refused refused)
             {
                 var branchRefused = RunFailureReasonWire.ToWire(RunFailureReason.BranchRefused);
@@ -412,6 +424,11 @@ public sealed partial class JobRunner
             var named = string.IsNullOrEmpty(fields.Branch) ? null : fields.Branch;
             var outcome = await worktrees.FinishAsync(project, runDirectory, id, baseSha, identity, reply.Status, named, description, defaultBranch, fields.Base, baseMissing, fields.JobType, review, ct)
                 .ConfigureAwait(false);
+            if (review && !outcome.RemoveFailed)
+            {
+                LeftoverWorktrees.ClearReview(nodeDir, job.Header.Tenant, id);
+            }
+
             if (outcome.KeptWhy is { } keptWhy)
             {
                 // Spec 62 §1.3: a folder Finish kept is listed for zyggy status, as Prepare and the clean-up list theirs.
