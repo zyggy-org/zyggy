@@ -1754,7 +1754,11 @@ public sealed partial class BusRepository
     /// Runs the §5 write sequence under the checkout lock: pull, change, one commit with the machine identity, push with the jittered retry
     /// rule. Without <paramref name="change"/> (spec 61, a kept report already committed) no commit is made and the unpushed commits are pushed.
     /// </summary>
-    private async Task<WriteOutcome> WriteAsync(string subject, IReadOnlyList<string> paths, Func<CancellationToken, Task<WriteFailed?>>? change, CancellationToken ct, string? body = null)
+    /// <remarks>
+    /// <paramref name="quietDeferred"/> (deliverable 65, BR-5): the caller logs a deferral itself, once per failure streak, so this write
+    /// does not log it as an Error each time.
+    /// </remarks>
+    private async Task<WriteOutcome> WriteAsync(string subject, IReadOnlyList<string> paths, Func<CancellationToken, Task<WriteFailed?>>? change, CancellationToken ct, string? body = null, bool quietDeferred = false)
     {
         using IDisposable? handle = await BusCheckoutLock.AcquireAsync(_checkoutRoot, BusCheckoutLock.WriteLockName, LockTimeout, _clock, ct).ConfigureAwait(false);
         if (handle is null)
@@ -1836,7 +1840,11 @@ public sealed partial class BusRepository
             PushFailed pushFailed => pushFailed.Detail,
             _ => string.Empty,
         };
-        LogDeferred(_me.Tenant.Value, _me.Machine.Value, subject, attempts, detail);
+        if (!quietDeferred)
+        {
+            LogDeferred(_me.Tenant.Value, _me.Machine.Value, subject, attempts, detail);
+        }
+
         return new Deferred(attempts, detail);
     }
 

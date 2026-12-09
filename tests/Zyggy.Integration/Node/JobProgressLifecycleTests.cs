@@ -213,6 +213,53 @@ public sealed class JobProgressLifecycleTests : IAsyncLifetime
         });
     }
 
+    // AC-5, BR-4 and the log-once rule: while the remote refuses every push, six passes inside one rate interval make one progress commit
+    // (the deferred commit goes with the next write), no Error line for the progress write and one Warning for the streak.
+    [Fact]
+    public async Task ModelJob_PushRefusedForSixPasses_OneCommitNoErrorOneWarning()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var rateClock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        SeededJob job = await SeedJobAsync(CliHarness.HomeLaptop, claimed: false, ct);
+        await using ServiceProvider node = BuildNode(rateClock, lingerMs: 45000);
+        BusListener listener = node.GetRequiredService<BusListener>();
+        Task<string>? refused = null;
+        _hooks.BeforeRun = spec =>
+        {
+            if (spec.FileName == FakeClaude.ExecutablePath && refused is null)
+            {
+                refused = Task.Run(async () =>
+                {
+                    await WaitForStreamEndAsync(job, ct);
+                    _hooks.Override = s => HookedProcessRunner.SubCommand(s) == "push" ? new ProcessResult(1, string.Empty, "remote: refused by the test", false, false, false, TimeSpan.Zero) : null;
+                    foreach (int _ in Enumerable.Range(0, 6))
+                    {
+                        await listener.ProcessOnceAsync(ct);
+                        rateClock.Advance(TimeSpan.FromSeconds(10));
+                    }
+
+                    _hooks.Override = null;
+                    return await Bus.RunGitAsync(Bus.CloneDir, ["log", "--format=%s", "HEAD"], ct);
+                }, ct);
+            }
+
+            return Task.CompletedTask;
+        };
+
+        // Act
+        (await listener.StartAsync(ct)).Should().Be(BusStartupResult.Clean);
+
+        // Assert
+        string subjects = await refused!;
+        new
+        {
+            Commits = subjects.Split('\n').Count(s => s.StartsWith("acme progress ", StringComparison.Ordinal)),
+            Errors = _log.AtLevel(LogLevel.Error).Count(e => e.Message.Contains(" progress ", StringComparison.Ordinal)),
+            Warnings = _log.AtLevel(LogLevel.Warning).Count(e => e.Message.StartsWith(PublishFailed + job.Id.Value + ": ", StringComparison.Ordinal)),
+        }.Should().BeEquivalentTo(new { Commits = 1, Errors = 0, Warnings = 1 });
+    }
+
     // AC-6: a record that does not verify, whose from is not the folder's machine, whose file name is not its id, or whose machine does
     // not hold the job's claim is not shown by `zyggy status --id` and is counted in the board's trailer; an accepted record is shown and
     // not counted.
@@ -300,7 +347,7 @@ public sealed class JobProgressLifecycleTests : IAsyncLifetime
     }
 
     // The production node composition for home-laptop with a recording logger; the rate's clock is the only thing the test chooses.
-    private ServiceProvider BuildNode(FakeTimeProvider rateClock, NodeConfiguration? configuration = null)
+    private ServiceProvider BuildNode(FakeTimeProvider rateClock, NodeConfiguration? configuration = null, int lingerMs = 20000)
     {
         configuration ??= TestHost.NodeConfigurationFor(Bus, CliHarness.HomeLaptop);
         return TestHost.BuildRunnerListener(
@@ -316,7 +363,7 @@ public sealed class JobProgressLifecycleTests : IAsyncLifetime
                 o.ModelEnvironment = new Dictionary<string, string>
                 {
                     ["ZYGGY_FAKE_CLAUDE_SCENARIO"] = "done",
-                    ["ZYGGY_FAKE_CLAUDE_LINGER_MS"] = "20000",
+                    ["ZYGGY_FAKE_CLAUDE_LINGER_MS"] = lingerMs.ToString(CultureInfo.InvariantCulture),
                 };
             },
             hooks: _hooks,

@@ -445,7 +445,9 @@ public sealed partial class BusListener : IDisposable
 
     /// <summary>
     /// Deliverable 65 (BR-3, BR-5): writes the progress record of every live run that is due, each replacing the job's previous one. A record
-    /// that could not be written stays due and is tried again at the next pass; nothing here touches a run, its report or its worktree.
+    /// that could not be written stays due and is tried again at the next pass. A record committed but not pushed counts as written: its
+    /// commit goes with the next write, so a refused push makes no new commit before the record is due again (BR-4), and the streak is
+    /// logged once. Nothing here touches a run, its report or its worktree.
     /// </summary>
     private async Task PublishProgressAsync(CancellationToken ct)
     {
@@ -457,9 +459,11 @@ public sealed partial class BusListener : IDisposable
         foreach (DueRecord due in Progress.Due())
         {
             string? failedAt;
+            bool written = false;
             try
             {
                 WriteOutcome outcome = await _bus.PublishProgressAsync(due.Job, due.Fields, due.Body, Progress.Live(), _signWith, ct).ConfigureAwait(false);
+                written = outcome is Pushed or Deferred;
                 failedAt = outcome switch
                 {
                     Pushed => null,
@@ -477,14 +481,18 @@ public sealed partial class BusListener : IDisposable
                 failedAt = "io";
             }
 
-            if (failedAt is null)
+            if (written)
             {
                 Progress.Published(due.Job, due.Fields, due.Body);
+            }
+
+            if (failedAt is null)
+            {
                 _progressFailing.TryRemove(due.Job.Value, out _);
             }
             else if (_progressFailing.TryAdd(due.Job.Value, 0))
             {
-                // the record stays due and the next pass tries again; one Warning per failure streak (BR-5)
+                // one Warning per failure streak (BR-5); an unwritten record stays due and the next pass tries again
                 using IDisposable? scope = Scope("progress");
                 LogProgressPublishFailed(due.Job.Value, failedAt);
             }

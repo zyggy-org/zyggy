@@ -65,7 +65,8 @@ public sealed partial class BusRepository
                     ? added
                     : Failure("rm", await _git.RemoveAsync(_checkoutRoot, replaced, token).ConfigureAwait(false));
             },
-            ct).ConfigureAwait(false);
+            ct,
+            quietDeferred: true).ConfigureAwait(false);
     }
 
     /// <summary>
