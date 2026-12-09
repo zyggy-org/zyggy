@@ -10,6 +10,17 @@
 - 2026-11-29: amendment approved by the owner; spec approved by the owner.
 - 2026-12-06: slices 1 to 7 built and committed by job runs on `feature/spec-mandate-ergonomics` (commits under Slices); the discovery-loop bugfix was not built. 2026-12-07: `origin/main` merged in (`5982f03`) and two test set-ups adjusted to spec 63's supervised grant (`4932289`, `fca4fe0`); spec 65 was then built on top, on `feature/supervisor-decision-notices`.
 - 2026-12-09: final review (job `01M9DHJQMF2T154RM5WFA8TZ9E`): **NOT READY**, one blocking finding (a review run's leftover worktree was committed and pushed by the leftover clean-up) and minor ones. Corrected by job `01M9DRJV4465C934WPV6ECYMQY` on `feature/supervisor-decision-notices`, after spec 65's review corrections: amendments A1 to A3 below, each with its failing test first. **Status: built, review corrections made, amendments A1–A3 await the owner's acceptance; not released.** Before a release: the owner accepts A1–A3, the feature gate green over the corrections (no second reviewer pass), and the `zyggy-core` changes listed under "Before a release".
+- 2026-12-09: the owner accepted A1–A3 and decided the remaining points (given through Central; table below). To be released as v0.33.0 together with spec 65 (job `01M9E4BW0YB2C85XR1GF684TT0`).
+
+## Owner decisions
+
+| Date | Decision | How given |
+|------|----------|-----------|
+| 2026-12-09 | Amendments A1, A2 and A3 are accepted; A3 counts a brief by whether its report lists changed files, as built | given through Central |
+| 2026-12-09 | The AC-12 refusal text stays as it is (open point 3) | given through Central |
+| 2026-12-09 | The slice gates and the final review stand in for the missing mutation evidence | given through Central |
+| 2026-12-09 | Open points 1 (the row-2 refusal is not capped) and 2 (review report files deleted with the worktree) stay deferred as recorded | given through Central |
+| 2026-12-09 | The discovery-loop bugfix stays deferred | given through Central |
 
 ## Goal
 
