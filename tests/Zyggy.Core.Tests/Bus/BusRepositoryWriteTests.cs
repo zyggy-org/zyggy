@@ -475,10 +475,37 @@ public sealed class BusRepositoryWriteTests : IDisposable
         SecretSweep.AssertAbsent(_log.Messages);
     }
 
-    private BusRepository Repository(string? root = null)
+    // Spec 65 review (the orphan record): the due list is taken before the write lock; a run that ended while the publish waited (its
+    // report may already have removed its record) gets no new record: nothing is written, committed or logged as an Error, and the
+    // outcome names the stage `ended`. A run still live is published as before.
+    [Theory]
+    [InlineData(true, 1)]
+    [InlineData(false, 0)]
+    public async Task PublishProgressAsync_RunEndedBeforeTheLock_NothingWritten(bool stillRunning, int files)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        BusRepository repository = Repository(store: await TestKeys.StoreWithBothAsync(ct));
+        EnvelopeId job = EnvelopeId.New(T.AddMinutes(-5));
+        var fields = new ProgressFields(1, T.AddMinutes(-3), 3, 30, 5, 60, T, 0);
+
+        // Act
+        WriteOutcome outcome = await repository.PublishProgressAsync(job, fields, string.Empty, [job], TestKeys.Acme1, ct, () => stillRunning);
+
+        // Assert
+        new
+        {
+            Ended = outcome is WriteFailed { Stage: "ended" },
+            Files = _checkout.FilesUnder(BusPaths.Progress(Acme, HomeLaptop)).Count,
+            Commits = _processes.CallsOf("commit").Count(),
+            Errors = _log.Entries.Count(e => e.Level == LogLevel.Error),
+        }.Should().BeEquivalentTo(new { Ended = !stillRunning, Files = files, Commits = files, Errors = 0 });
+    }
+
+    private BusRepository Repository(string? root = null, Zyggy.Core.Secrets.ISecretStore? store = null)
     {
         var git = new GitClient(_processes, new GitClientOptions { Identity = new GitIdentity("zyggy (home-laptop)", "home-laptop@zyggy.org") }, _clock);
-        return new BusRepository(git, _provider, Me, root ?? _checkout.Root, new EnvelopeSigner(new Zyggy.Core.Secrets.InMemorySecretStore()), _clock, () => _jitter, _log);
+        return new BusRepository(git, _provider, Me, root ?? _checkout.Root, new EnvelopeSigner(store ?? new Zyggy.Core.Secrets.InMemorySecretStore()), _clock, () => _jitter, _log);
     }
 
     private async Task<AcceptedJob> JobAsync(CancellationToken ct)

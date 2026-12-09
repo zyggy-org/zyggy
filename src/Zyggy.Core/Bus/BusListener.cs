@@ -462,11 +462,14 @@ public sealed partial class BusListener : IDisposable
             bool written = false;
             try
             {
-                WriteOutcome outcome = await _bus.PublishProgressAsync(due.Job, due.Fields, due.Body, Progress.Live(), _signWith, ct).ConfigureAwait(false);
+                // the due list was taken before the write lock: a run that ended meanwhile gets no record (its report removes the last one)
+                EnvelopeId job = due.Job;
+                WriteOutcome outcome = await _bus.PublishProgressAsync(job, due.Fields, due.Body, Progress.Live(), _signWith, ct, () => Progress.Live().Contains(job)).ConfigureAwait(false);
                 written = outcome is Pushed or Deferred;
                 failedAt = outcome switch
                 {
                     Pushed => null,
+                    WriteFailed { Stage: "ended" } => null,
                     Deferred => "push",
                     WriteFailed failed => failed.Stage,
                     _ => "write",

@@ -1753,9 +1753,12 @@ public sealed partial class BusRepository
     /// </summary>
     /// <remarks>
     /// <paramref name="quietDeferred"/> (deliverable 65, BR-5): the caller logs a deferral itself, once per failure streak, so this write
-    /// does not log it as an Error each time.
+    /// does not log it as an Error each time. <paramref name="wanted"/> (deliverable 65): asked once the lock is held; when it answers
+    /// <see langword="false"/> nothing is done and the outcome is a <see cref="WriteFailed"/> with stage <c>ended</c>, not logged.
+    /// <paramref name="finishOnceStarted"/> (deliverable 65): <paramref name="ct"/> cancels only the wait for the lock; once the lock is held
+    /// the write runs to its end, so a node that stops never kills git in the middle of it (a killed <c>git add</c> leaves <c>index.lock</c>).
     /// </remarks>
-    private async Task<WriteOutcome> WriteAsync(string subject, IReadOnlyList<string> paths, Func<CancellationToken, Task<WriteFailed?>>? change, CancellationToken ct, string? body = null, bool quietDeferred = false)
+    private async Task<WriteOutcome> WriteAsync(string subject, IReadOnlyList<string> paths, Func<CancellationToken, Task<WriteFailed?>>? change, CancellationToken ct, string? body = null, bool quietDeferred = false, Func<bool>? wanted = null, bool finishOnceStarted = false)
     {
         using IDisposable? handle = await BusCheckoutLock.AcquireAsync(_checkoutRoot, BusCheckoutLock.WriteLockName, LockTimeout, _clock, ct).ConfigureAwait(false);
         if (handle is null)
@@ -1763,6 +1766,16 @@ public sealed partial class BusRepository
             const string Busy = BusyDetail;
             LogWriteFailed(_me.Tenant.Value, _me.Machine.Value, subject, "lock", Busy);
             return new WriteFailed("lock", Busy);
+        }
+
+        if (wanted is not null && !wanted())
+        {
+            return new WriteFailed("ended", "no longer wanted once the lock was held");
+        }
+
+        if (finishOnceStarted)
+        {
+            ct = CancellationToken.None;
         }
 
         BusSyncResult pull = await PullUnlockedAsync(ct).ConfigureAwait(false);

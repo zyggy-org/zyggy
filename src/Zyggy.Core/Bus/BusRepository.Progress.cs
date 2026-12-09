@@ -24,8 +24,11 @@ public sealed partial class BusRepository
     /// <param name="running">The jobs with a live run on this node; their records are kept unless older than 24 hours.</param>
     /// <param name="signWith">The key this node signs with.</param>
     /// <param name="ct">Cancellation token.</param>
-    /// <returns>The write outcome; <see cref="WriteFailed"/> with stage <c>sign</c> or <c>secret-store</c> when the record could not be signed.</returns>
-    internal async Task<WriteOutcome> PublishProgressAsync(EnvelopeId job, ProgressFields fields, string body, IReadOnlyCollection<EnvelopeId> running, KeyId signWith, CancellationToken ct)
+    /// <param name="stillRunning">Asked once the write lock is held: when it answers <see langword="false"/> the job's run ended while this
+    /// write waited (its report may already have removed its record), and nothing is written.</param>
+    /// <returns>The write outcome; <see cref="WriteFailed"/> with stage <c>sign</c> or <c>secret-store</c> when the record could not be signed,
+    /// and with stage <c>ended</c>, not logged, when the run ended before the lock.</returns>
+    internal async Task<WriteOutcome> PublishProgressAsync(EnvelopeId job, ProgressFields fields, string body, IReadOnlyCollection<EnvelopeId> running, KeyId signWith, CancellationToken ct, Func<bool>? stillRunning = null)
     {
         ArgumentNullException.ThrowIfNull(job);
         ArgumentNullException.ThrowIfNull(fields);
@@ -66,7 +69,9 @@ public sealed partial class BusRepository
                     : Failure("rm", await _git.RemoveAsync(_checkoutRoot, replaced, token).ConfigureAwait(false));
             },
             ct,
-            quietDeferred: true).ConfigureAwait(false);
+            quietDeferred: true,
+            wanted: stillRunning,
+            finishOnceStarted: true).ConfigureAwait(false);
     }
 
     /// <summary>

@@ -157,6 +157,63 @@ public sealed class JobProgressLifecycleTests : IAsyncLifetime
         }.Should().BeEquivalentTo(new { Started = BusStartupResult.Clean, Errors = Array.Empty<string>(), Status = ReportStatus.Done });
     }
 
+    // Progress never harms the node (full-suite finding of the review correction): a stop that arrives while a progress write runs git does
+    // not cut the write in the middle (a killed `git add` leaves `.git/index.lock` and every later write of the node fails): the started
+    // write is finished, its record is on main and the checkout holds no index.lock.
+    [Fact]
+    public async Task ModelJob_StopDuringProgressWrite_WriteFinishedNoIndexLock()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        SeededJob job = await SeedJobAsync(CliHarness.HomeLaptop, claimed: false, ct);
+        await using ServiceProvider node = BuildNode(new FakeTimeProvider(DateTimeOffset.UtcNow));
+        BusListener listener = node.GetRequiredService<BusListener>();
+        using var stopping = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        Task<int>? afterStop = null;
+        _hooks.BeforeRun = spec =>
+        {
+            if (spec.FileName == FakeClaude.ExecutablePath && afterStop is null)
+            {
+                afterStop = Task.Run(async () =>
+                {
+                    await WaitForStreamEndAsync(job, ct);
+                    _hooks.Override = s =>
+                    {
+                        if (HookedProcessRunner.SubCommand(s) == "add" && s.Arguments.Any(a => a.Contains("/progress/", StringComparison.Ordinal)))
+                        {
+                            stopping.Cancel();
+                        }
+
+                        return null;
+                    };
+                    try
+                    {
+                        await listener.ProcessOnceAsync(stopping.Token);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        // the stop; what matters is what the write left behind
+                    }
+
+                    _hooks.Override = null;
+                    return (await ProgressFilesOnMainAsync(CliHarness.HomeLaptop, ct)).Count;
+                }, ct);
+            }
+
+            return Task.CompletedTask;
+        };
+
+        // Act
+        (await listener.StartAsync(ct)).Should().Be(BusStartupResult.Clean);
+
+        // Assert
+        new
+        {
+            RecordOnMain = await afterStop!,
+            IndexLock = File.Exists(Path.Combine(Bus.CloneDir, ".git", "index.lock")),
+        }.Should().BeEquivalentTo(new { RecordOnMain = 1, IndexLock = false });
+    }
+
     // AC-23: a node start removes its own record of a job it does not run and its own record older than 24 hours, and leaves another
     // machine's record alone.
     [Fact]
