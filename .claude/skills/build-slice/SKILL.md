@@ -1,5 +1,6 @@
 ---
 name: build-slice
+model: opus
 description: "Use when implementing a slice of an approved spec (_specs/<FeatureName>/spec.md), on the user's go for that slice. Builds exactly that slice from its Scaffold rows, test-driven without exception, ends on the slice gate green and answers with the record: each acceptance criterion with its test and the failure seen when it was red; commits only when the user asks."
 argument-hint: "The spec and the slice, e.g. 'Subscriptions slice 1'"
 ---

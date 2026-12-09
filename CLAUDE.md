@@ -26,8 +26,6 @@ dotnet publish src/Zyggy.Cli -c Release -r win-x64   --self-contained -p:Publish
 dotnet publish src/Zyggy.Cli -c Release -r linux-x64 --self-contained -p:PublishSingleFile=true -o artifacts/linux-x64
 ```
 
-`Directory.Build.props` sets `net10.0`, C# 14, nullable, implicit usings, `AnalysisLevel=latest-recommended`, code style enforced in build and **TreatWarningsAsErrors** for every project — any warning or style violation breaks the build. Tests are **xunit.v3** (`[Fact]`/`[Theory]`) with **FluentAssertions 7**, **NSubstitute** and `FakeTimeProvider`; `Zyggy.Integration` carries the assembly-level trait `Category=Integration`. CI (`.github/workflows/ci.yml`) runs the same build/format/test commands on `windows-latest` and `ubuntu-latest`, then publishes and smoke-runs `zyggy` per RID.
-
 Runbook notes:
 
 - `dotnet format --verify-no-changes` reports differences → run `dotnet format Zyggy.slnx` and commit.
