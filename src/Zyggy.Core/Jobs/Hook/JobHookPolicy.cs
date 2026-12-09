@@ -144,7 +144,12 @@ internal sealed class JobHookPolicy
                 return notSimple
                     ? named.Exists(r => r.Specifier == "*")
                     : parts.Count > 0 && parts.All(part => named.Exists(r => r.MatchesCommand(part)));
-            case "Read" or "Edit" or "Write" or "Glob" or "Grep":
+            case "Edit" or "Write":
+                // Spec 64 final review: a write is judged where it lands too. A link on the way (a symlinked artifacts/ on the branch) must
+                // lead to a place a rule names; a place outside the run directory or protected is left to the write check below.
+                return Relative(path, cwd) is { } written && named.Exists(r => r.MatchesPath(written, _ignoreCase))
+                    && (RealRelative(path, cwd) is not { } landed || _protected.IsMatch(landed) || named.Exists(r => r.MatchesPath(landed, _ignoreCase)));
+            case "Read" or "Glob" or "Grep":
                 return Relative(path, cwd) is { } relative && named.Exists(r => r.MatchesPath(relative, _ignoreCase));
             case "WebFetch":
                 return Text(input, "url") is { } url && named.Exists(r => r.MatchesUrl(url));
@@ -154,20 +159,66 @@ internal sealed class JobHookPolicy
     }
 
     // The path relative to the run directory with forward slashes ("" for the directory itself); null when it lies outside.
-    private string? Relative(string? path, string? cwd)
-    {
-        if (Full(path ?? string.Empty, cwd) is not { } full)
-        {
-            return null;
-        }
+    private string? Relative(string? path, string? cwd) =>
+        Full(path ?? string.Empty, cwd) is { } full ? RelativeTo(full, _root) : null;
 
-        if (string.Equals(full, _root, _pathComparison))
+    // Where a write lands: the path with every link on the way resolved, relative to the run directory as resolved the same way; null
+    // when it lands outside, or a link cannot be read.
+    private string? RealRelative(string? path, string? cwd) =>
+        Full(path ?? string.Empty, cwd) is { } full && RealPath(full, 0) is { } real && RealPath(_root, 0) is { } root ? RelativeTo(real, root) : null;
+
+    private string? RelativeTo(string full, string root)
+    {
+        if (string.Equals(full, root, _pathComparison))
         {
             return string.Empty;
         }
 
-        var prefix = _root + Path.DirectorySeparatorChar;
+        var prefix = root + Path.DirectorySeparatorChar;
         return full.StartsWith(prefix, _pathComparison) ? full[prefix.Length..].Replace('\\', '/') : null;
+    }
+
+    // The path with every link (symbolic link or junction) among its parts resolved to where it finally leads; parts that do not exist
+    // yet are kept as written. Null when a link cannot be read or the links nest too deep.
+    private static string? RealPath(string full, int depth)
+    {
+        if (depth > 40)
+        {
+            return null;
+        }
+
+        try
+        {
+            var root = Path.GetPathRoot(full);
+            if (string.IsNullOrEmpty(root))
+            {
+                return full;
+            }
+
+            var current = root;
+            foreach (var segment in full[root.Length..].Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries))
+            {
+                current = Path.Join(current, segment);
+                FileSystemInfo info = Directory.Exists(current) ? new DirectoryInfo(current) : new FileInfo(current);
+                if (info.LinkTarget is null)
+                {
+                    continue;
+                }
+
+                if (info.ResolveLinkTarget(returnFinalTarget: true) is not { } target || RealPath(Path.TrimEndingDirectorySeparator(Path.GetFullPath(target.FullName)), depth + 1) is not { } resolved)
+                {
+                    return null;
+                }
+
+                current = resolved;
+            }
+
+            return Path.TrimEndingDirectorySeparator(current);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return null;
+        }
     }
 
     private string? Full(string path, string? cwd)
@@ -185,7 +236,7 @@ internal sealed class JobHookPolicy
     // Deliverable 18, the read root: what the call would read outside every root, or null when it stays inside. A file-tool read
     // is judged by its path (a search without one reads the run directory). A shell command is judged word by word: an argument is
     // a path when it has no blank and holds a path separator or starts with '~' or '.', or when it exists on disk; a command that
-    // is not simple cannot be read and is refused whole. Links are not followed, as for the write rule.
+    // is not simple cannot be read and is refused whole. Links are not followed here (the write rule follows them, spec 64 final review).
     private string? ReadOutside(string tool, JsonElement input, bool shell, string command, string? notSimple, IReadOnlyList<string> parts, string? path, string? cwd)
     {
         if (tool is "Read" or "Grep" or "Glob" or "NotebookRead")
@@ -272,7 +323,8 @@ internal sealed class JobHookPolicy
             return false;
         }
 
-        return !_protected.IsMatch(relative);
+        // Spec 64 final review: links are followed for a write; where it lands must be inside the run directory and not protected either.
+        return !_protected.IsMatch(relative) && RealRelative(path, cwd) is { Length: > 0 } landed && !_protected.IsMatch(landed);
     }
 
     // A part names a network program unless that part itself matches a rule of this tool whose pattern starts with the program.
