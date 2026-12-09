@@ -449,11 +449,8 @@ public sealed partial class BusRepository
                     return stampFailed;
                 }
 
-                // Deliverable 65 (BR-2): the job's progress record leaves the bus in its report's commit.
-                if (await RemoveProgressOfAsync(job, paths, token).ConfigureAwait(false) is { } progressFailed)
-                {
-                    return progressFailed;
-                }
+                // Deliverable 65 (BR-2): the job's progress record leaves the bus in its report's commit, best effort: progress never blocks a report.
+                await RemoveProgressOfAsync(job, paths, token).ConfigureAwait(false);
 
                 if (withdrawal is not null && File.Exists(BusPaths.Resolve(_checkoutRoot, withdrawal)))
                 {

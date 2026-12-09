@@ -99,6 +99,62 @@ public sealed class JobProgressLifecycleTests : IAsyncLifetime
         }.Should().BeEquivalentTo(new { During = 1, After = 0, SameCommit = true });
     }
 
+    // Constraints ("progress never blocks a report"): when the record cannot be removed in the report's commit (its git rm fails), or a
+    // file planted in progress/ under an envelope name is locked and cannot be read, the report is still written, done, without an Error;
+    // what was not removed is left for the prune.
+    [Theory]
+    [InlineData("rm-fails")]
+    [InlineData("planted-locked")]
+    public async Task ModelJob_RecordCannotBeRemoved_ReportStillWritten(string row)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        SeededJob job = await SeedJobAsync(CliHarness.HomeLaptop, claimed: false, ct);
+        await using ServiceProvider node = BuildNode(new FakeTimeProvider(DateTimeOffset.UtcNow));
+        BusListener listener = node.GetRequiredService<BusListener>();
+        FileStream? locked = null;
+        Task? published = null;
+        _hooks.BeforeRun = spec =>
+        {
+            if (spec.FileName == FakeClaude.ExecutablePath && published is null)
+            {
+                published = Task.Run(async () =>
+                {
+                    await WaitForStreamEndAsync(job, ct);
+                    await listener.ProcessOnceAsync(ct);
+                    string planted = Path.Combine(Bus.CloneDir, BusPaths.EnvelopeFile(BusPaths.Progress(CliHarness.Acme, CliHarness.HomeLaptop), EnvelopeId.New(DateTimeOffset.UtcNow)));
+                    locked = row == "planted-locked" ? new FileStream(planted, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None) : null;
+                    _hooks.Override = s => row == "rm-fails" && HookedProcessRunner.SubCommand(s) == "rm" && s.Arguments.Any(a => a.Contains("/progress/", StringComparison.Ordinal))
+                        ? new ProcessResult(1, string.Empty, "fatal: refused by the test", false, false, false, TimeSpan.Zero)
+                        : null;
+                }, ct);
+            }
+
+            return Task.CompletedTask;
+        };
+
+        // Act
+        BusStartupResult started;
+        try
+        {
+            started = await listener.StartAsync(ct);
+            await published!;
+        }
+        finally
+        {
+            _hooks.Override = null;
+            locked?.Dispose();
+        }
+
+        // Assert
+        new
+        {
+            Started = started,
+            Errors = _log.AtLevel(LogLevel.Error).Select(e => e.Message).ToArray(),
+            (await ReportOnMainAsync(job, ct)).Report.Report!.Status,
+        }.Should().BeEquivalentTo(new { Started = BusStartupResult.Clean, Errors = Array.Empty<string>(), Status = ReportStatus.Done });
+    }
+
     // AC-23: a node start removes its own record of a job it does not run and its own record older than 24 hours, and leaves another
     // machine's record alone.
     [Fact]

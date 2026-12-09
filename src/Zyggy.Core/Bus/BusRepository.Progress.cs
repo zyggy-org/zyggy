@@ -98,32 +98,38 @@ public sealed partial class BusRepository
 
     /// <summary>
     /// Deliverable 65 (BR-2): inside a write, removes this node's own records about <paramref name="job"/> (the report's commit), adding their
-    /// paths to the commit's <paramref name="paths"/>; nothing when there is none.
+    /// paths to the commit's <paramref name="paths"/>; nothing when there is none. Best effort, so progress never blocks a report: a record
+    /// that cannot be read is not recognised, and one whose <c>git rm</c> fails is restored and left out of the commit; both are left for the
+    /// prune of a later publish or the next start.
     /// </summary>
-    private async Task<WriteFailed?> RemoveProgressOfAsync(EnvelopeId job, List<string> paths, CancellationToken ct)
+    private async Task RemoveProgressOfAsync(EnvelopeId job, List<string> paths, CancellationToken ct)
     {
-        IReadOnlyList<string> records = await ProgressFilesToRemoveAsync(f => f.InReplyTo == job, ct).ConfigureAwait(false);
-        if (records.Count == 0)
+        foreach (string record in await ProgressFilesToRemoveAsync(f => f.InReplyTo == job, ct).ConfigureAwait(false))
         {
-            return null;
+            if ((await _git.RemoveAsync(_checkoutRoot, [record], ct).ConfigureAwait(false)).Succeeded)
+            {
+                paths.Add(record);
+            }
+            else
+            {
+                await RestoreAsync([record], ct).ConfigureAwait(false);
+            }
         }
-
-        paths.AddRange(records);
-        return Failure("rm", await _git.RemoveAsync(_checkoutRoot, records, ct).ConfigureAwait(false));
     }
 
     // BR-2: a file of a job this node does not run, or older than 24 hours (its created, or its file name's time when unreadable).
     private bool IsStale(ProgressFile file, IReadOnlyCollection<EnvelopeId> running) =>
         file.InReplyTo is null || !running.Contains(file.InReplyTo) || _clock.GetUtcNow() - file.Created > ProgressMaxAge;
 
-    // This node's own progress/ files that match, read leniently: only this node writes the folder.
+    // This node's own progress/ files that match, read leniently: only this node writes the folder. A file that cannot be read (locked, no
+    // access) is judged like one that does not parse: by its file name's time and no job.
     private async Task<IReadOnlyList<string>> ProgressFilesToRemoveAsync(Func<ProgressFile, bool> match, CancellationToken ct)
     {
         var paths = new List<string>();
         foreach (BusFile file in await ListFolderAsync(BusPaths.Progress(_me.Tenant, _me.Machine), ct).ConfigureAwait(false))
         {
             PeekedHeader? peeked = BusPaths.TryParse(file.RelativePath, out _)
-                ? EnvelopeParser.PeekHeader(await File.ReadAllBytesAsync(BusPaths.Resolve(_checkoutRoot, file.RelativePath), ct).ConfigureAwait(false))
+                ? await PeekProgressAsync(file.RelativePath, ct).ConfigureAwait(false)
                 : null;
             if (match(new ProgressFile(peeked?.InReplyTo, peeked?.Created ?? file.Id.Timestamp)))
             {
@@ -133,6 +139,18 @@ public sealed partial class BusRepository
         }
 
         return paths;
+    }
+
+    private async Task<PeekedHeader?> PeekProgressAsync(string relativePath, CancellationToken ct)
+    {
+        try
+        {
+            return EnvelopeParser.PeekHeader(await File.ReadAllBytesAsync(BusPaths.Resolve(_checkoutRoot, relativePath), ct).ConfigureAwait(false));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 
     private sealed record ProgressFile(EnvelopeId? InReplyTo, DateTimeOffset Created);
