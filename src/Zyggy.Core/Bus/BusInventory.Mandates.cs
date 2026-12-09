@@ -74,7 +74,7 @@ public sealed partial class BusInventory
                     && fields.Reason == RunFailureReasonWire.ToWire(RunFailureReason.ClaudeError)
                     && report.BodyText.StartsWith(UsageLimitBody, StringComparison.Ordinal);
                 bool modelStarted = fields.Model is not null || fields.NumTurns is not null;
-                reports.Add(new MandateReportEntry(reportId, job, report.Header.Created, fields.Status, fields.Reason, fields.Step, usageLimit, modelStarted, fields.JobType));
+                reports.Add(new MandateReportEntry(reportId, job, report.Header.Created, fields.Status, fields.Reason, fields.Step, usageLimit, modelStarted, fields.JobType, fields.FilesChanged is { Count: > 0 }));
             }
         }
 

@@ -838,6 +838,9 @@ public sealed class MandateCheckTests : IAsyncLifetime
         { "turns-only build report", true },
         { "rejected build report", false },
         { "brief report", false },
+
+        // Spec 64 final review: a brief that pushed (its report lists files_changed) did a build's work and counts.
+        { "pushing brief report", true },
         { "open brief job", false },
         { "open build job", true },
         { "open job without job_type", true },
@@ -954,6 +957,9 @@ public sealed class MandateCheckTests : IAsyncLifetime
             case "report without job_type":
                 await DropReportAsync(ReportStatus.Done, at, ct);
                 break;
+            case "pushing brief report":
+                await DropReportAsync(ReportStatus.Done, at, ct, jobType: "brief", filesChanged: ["docs/brief.md"]);
+                break;
             default:
                 await DropReportAsync(ReportStatus.Done, at, ct, jobType: what.Split(' ')[0]);
                 break;
@@ -1059,13 +1065,14 @@ public sealed class MandateCheckTests : IAsyncLifetime
         EnvelopeId? job = null,
         bool modelStarted = true,
         int? numTurns = null,
-        string? jobType = null)
+        string? jobType = null,
+        IReadOnlyList<string>? filesChanged = null)
     {
         // Spec 59 Q5: a report of a run where the model started carries model and num_turns; a pre-model failure carries neither.
         EnvelopeId id = NextId(created);
         Model report = Model.CreateReport(
             new EnvelopeHeader(Acme, id, HomeLaptop, Central, created, EnvelopePriority.Normal, job ?? NextId(created.AddMinutes(-2))),
-            new ReportFields(status, reason, NumTurns: numTurns ?? (modelStarted ? 7 : null), Model: modelStarted ? "claude-test" : null, Mandate: mandate ?? MandateId, Step: step, JobType: jobType),
+            new ReportFields(status, reason, NumTurns: numTurns ?? (modelStarted ? 7 : null), Model: modelStarted ? "claude-test" : null, Mandate: mandate ?? MandateId, Step: step, JobType: jobType, FilesChanged: filesChanged),
             Encoding.UTF8.GetBytes(body));
         string folder = archived ? BusPaths.Archive(Acme, created.Year, created.Month) : BusPaths.Reports(Acme, HomeLaptop);
         _checkout.Drop(BusPaths.EnvelopeFile(folder, id), await SignedAsync(report, ct));

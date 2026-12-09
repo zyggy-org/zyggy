@@ -101,7 +101,8 @@ public enum MandateLimit
 /// <param name="ModelStarted">
 /// <see langword="false"/> when its only trace is a report without <c>model</c> and <c>num_turns</c>: a failure before the model started.
 /// </param>
-public sealed record MandateJobEntry(EnvelopeId Id, DateTimeOffset Created, string? Step, string? JobType = null, bool ModelStarted = true);
+/// <param name="Pushed"><see langword="true"/> when its report lists <c>files_changed</c>: the run pushed work (spec 64 final review).</param>
+public sealed record MandateJobEntry(EnvelopeId Id, DateTimeOffset Created, string? Step, string? JobType = null, bool ModelStarted = true, bool Pushed = false);
 
 /// <summary>A verified report that carries the mandate's id.</summary>
 /// <param name="Id">The report's id.</param>
@@ -116,8 +117,9 @@ public sealed record MandateJobEntry(EnvelopeId Id, DateTimeOffset Created, stri
 /// is a failure before the model started (a missing base, a refused branch, an unknown project) and does not count toward the pause.
 /// </param>
 /// <param name="JobType">The <c>job_type</c> copied from its job; <see langword="null"/> when it carries none.</param>
+/// <param name="Pushed"><see langword="true"/> when it lists <c>files_changed</c>: the run pushed work (spec 64 final review).</param>
 public sealed record MandateReportEntry(
-    EnvelopeId Id, EnvelopeId Job, DateTimeOffset Created, ReportStatus Status, string? Reason, string? Step, bool UsageLimit, bool ModelStarted, string? JobType = null);
+    EnvelopeId Id, EnvelopeId Job, DateTimeOffset Created, ReportStatus Status, string? Reason, string? Step, bool UsageLimit, bool ModelStarted, string? JobType = null, bool Pushed = false);
 
 /// <summary>
 /// Everything a bus checkout says about one mandate (deliverable 18): the file, the open jobs and the reports that carry its id, and
@@ -148,7 +150,7 @@ public sealed record MandateLedger(
     public IReadOnlyList<MandateJobEntry> Counted { get; } =
     [
         .. OpenJobs
-            .Concat(Reports.Where(r => r.Status != ReportStatus.Rejected).Select(r => new MandateJobEntry(r.Job, r.Job.Timestamp, r.Step, r.JobType, r.ModelStarted)))
+            .Concat(Reports.Where(r => r.Status != ReportStatus.Rejected).Select(r => new MandateJobEntry(r.Job, r.Job.Timestamp, r.Step, r.JobType, r.ModelStarted, r.Pushed)))
             .GroupBy(j => j.Id)
             .Select(g => g.First())
             .OrderBy(j => j.Id.Value, StringComparer.Ordinal),
@@ -157,7 +159,8 @@ public sealed record MandateLedger(
     /// <summary>
     /// The counted jobs of <paramref name="step"/> that count toward <c>max_jobs_per_step</c> (spec 64, Behavior 4): every counted job
     /// of the step except a <c>brief</c> and a reported run whose model did not start (the pause's own predicate). <c>max_jobs</c> and
-    /// the hourly cap still count both. A job without <c>job_type</c> counts.
+    /// the hourly cap still count both. A job without <c>job_type</c> counts, and so does a brief whose report lists
+    /// <c>files_changed</c>: it pushed work, as a build does (spec 64 final review).
     /// </summary>
     /// <param name="step">The step label.</param>
     /// <returns>The jobs, oldest first.</returns>
@@ -165,7 +168,7 @@ public sealed record MandateLedger(
     [
         .. Counted.Where(j => string.Equals(j.Step, step, StringComparison.Ordinal)
             && j.ModelStarted
-            && !string.Equals(j.JobType, EnvelopeWire.ToWire(MandateJobKind.Brief), StringComparison.Ordinal)),
+            && (j.Pushed || !string.Equals(j.JobType, EnvelopeWire.ToWire(MandateJobKind.Brief), StringComparison.Ordinal))),
     ];
 
     /// <summary>
