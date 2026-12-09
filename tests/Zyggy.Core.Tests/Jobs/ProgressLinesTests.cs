@@ -75,6 +75,33 @@ public sealed class ProgressLinesTests
         lines.Body.Should().Be("step 10:15Z a b c [31md e 'f' g\n");
     }
 
+    // AC-9 (review): a bidirectional control character (embedding, override, isolate, mark) becomes a blank, so a line cannot reorder
+    // what a terminal shows of itself or of the quotes a verb prints around it.
+    [Theory]
+    [InlineData(0x202A)]
+    [InlineData(0x202B)]
+    [InlineData(0x202C)]
+    [InlineData(0x202D)]
+    [InlineData(0x202E)]
+    [InlineData(0x2066)]
+    [InlineData(0x2067)]
+    [InlineData(0x2068)]
+    [InlineData(0x2069)]
+    [InlineData(0x200E)]
+    [InlineData(0x200F)]
+    [InlineData(0x061C)]
+    public void Accept_BidiControlInLine_BecomesBlank(int code)
+    {
+        // Arrange
+        ProgressLines lines = New();
+
+        // Act
+        lines.Accept("ZYGGY-STEP: safe" + (char)code + "evil" + (char)code, T0);
+
+        // Assert
+        lines.Body.Should().Be("step 10:15Z safe evil\n");
+    }
+
     // AC-9: a step line of 400 characters is cut at 160, a decided line at 240 (words, so no secret pattern sees a long token).
     [Theory]
     [InlineData("ZYGGY-STEP: ", "step 10:15Z ", 160)]

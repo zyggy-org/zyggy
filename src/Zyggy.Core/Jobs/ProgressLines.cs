@@ -103,7 +103,10 @@ internal sealed class ProgressLines(Func<string, bool> isSecret, bool mailJob)
         }
     }
 
-    /// <summary>One line of blanks: control and line separator characters become blanks, runs of blanks one, a <c>"</c> a <c>'</c>; trimmed.</summary>
+    /// <summary>
+    /// One line of blanks: control, line separator and bidirectional control characters (embeddings, overrides, isolates and marks, which
+    /// could reorder what a terminal shows) become blanks, runs of blanks one, a <c>"</c> a <c>'</c>; trimmed.
+    /// </summary>
     /// <param name="text">The text.</param>
     /// <returns>The flat text.</returns>
     internal static string Flatten(string text)
@@ -111,7 +114,7 @@ internal sealed class ProgressLines(Func<string, bool> isSecret, bool mailJob)
         var sb = new StringBuilder(text.Length);
         foreach (char c in text)
         {
-            char next = char.IsControl(c) || char.IsWhiteSpace(c) ? ' ' : c == '"' ? '\'' : c;
+            char next = char.IsControl(c) || char.IsWhiteSpace(c) || IsBidiControl(c) ? ' ' : c == '"' ? '\'' : c;
             if (next != ' ' || (sb.Length > 0 && sb[^1] != ' '))
             {
                 sb.Append(next);
@@ -120,4 +123,7 @@ internal sealed class ProgressLines(Func<string, bool> isSecret, bool mailJob)
 
         return sb.ToString().TrimEnd();
     }
+
+    // The Unicode bidirectional formatting characters: ALM, LRM, RLM, LRE..RLO, LRI..PDI.
+    private static bool IsBidiControl(char c) => c is '؜' or '‎' or '‏' or (>= '‪' and <= '‮') or (>= '⁦' and <= '⁩');
 }
