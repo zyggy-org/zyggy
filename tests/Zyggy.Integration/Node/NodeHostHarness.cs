@@ -304,7 +304,7 @@ internal sealed class NodeHostHarness : IAsyncDisposable
                 throw new InvalidOperationException("the host stopped before the condition held");
             }
 
-            if (await condition())
+            if (await ObservedAsync(condition))
             {
                 return;
             }
@@ -313,6 +313,22 @@ internal sealed class NodeHostHarness : IAsyncDisposable
         }
 
         throw new TimeoutException("the condition did not hold within " + timeout);
+    }
+
+    // While the node runs it pushes to the bare repository; on Windows a git process that resolves `main` in that repository at the moment
+    // a push replaces the ref file fails with "Not a valid object name main" (measured on 2026-12-09 with no Zyggy code involved: one of
+    // 9523 `git ls-tree main` reads beside 150 pushes). Such a read has not observed the state yet; any other failure is the test's.
+    // The assertions after the run read the repository with no push in flight.
+    private static async Task<bool> ObservedAsync(Func<Task<bool>> condition)
+    {
+        try
+        {
+            return await condition();
+        }
+        catch (InvalidOperationException ex) when (ex.Message.Contains("fatal: Not a valid object name main", StringComparison.Ordinal))
+        {
+            return false;
+        }
     }
 
     public async ValueTask DisposeAsync()

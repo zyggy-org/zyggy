@@ -46,6 +46,19 @@ public static class ServiceCollectionExtensions
 
         // Spec 61 slice 5: the withdrawal signal the listener raises and the runner reads, one per node.
         services.TryAddSingleton<RunWithdrawals>();
+
+        // Deliverable 65: the live runs' facts the runner feeds and the listener publishes, one per node, under supervision.enabled and
+        // supervision.progressMinutes of the registered node.json (the defaults without one). Slice 3: the job's lines pass the registered
+        // secret patterns (the Node host calls AddSecretPatterns); without them no line is kept.
+        services.TryAddSingleton(sp =>
+        {
+            SupervisionSettings? supervision = sp.GetService<NodeConfiguration>()?.Supervision;
+            return new RunProgress(
+                sp.GetRequiredService<TimeProvider>(),
+                supervision?.Enabled ?? true,
+                supervision?.ProgressMinutes ?? 2,
+                sp.GetService<Memory.SecretPatterns>());
+        });
         services.AddSingleton(sp =>
         {
             var clock = sp.GetRequiredService<TimeProvider>();
@@ -58,7 +71,8 @@ public static class ServiceCollectionExtensions
                 sp.GetRequiredService<IOptions<JobRunnerOptions>>(),
                 clock,
                 sp.GetService<ILoggerFactory>()?.CreateLogger<JobRunner>() ?? NullLogger<JobRunner>.Instance,
-                sp.GetRequiredService<RunWithdrawals>());
+                sp.GetRequiredService<RunWithdrawals>(),
+                sp.GetRequiredService<RunProgress>());
         });
         services.AddSingleton<JobHandler>(sp => sp.GetRequiredService<JobRunner>().RunAsync);
         return services;

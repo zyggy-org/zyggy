@@ -282,7 +282,8 @@ public sealed class MandateGrantCommandTests : IAsyncLifetime
         // Assert
         exit.Should().Be(0, console.Stderr);
         Model job = await _harness.ParseOnMainAsync((await FilesOnMainAsync(LaptopJobs, ct)).Should().ContainSingle().Subject, ct);
-        new { job.Job!.Model, job.Job.JobType, Line = console.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries).Last() }
+        // Spec 64 AC-7: the mandate's one branch adds a third line (the default base) after the model line, the second.
+        new { job.Job!.Model, job.Job.JobType, Line = console.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries)[1] }
             .Should().BeEquivalentTo(new { Model = "claude-opus-5-5", JobType = "build", Line = "model: claude-opus-5-5 (job type build)" });
     }
 

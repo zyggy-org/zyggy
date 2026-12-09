@@ -50,4 +50,10 @@ public enum BusFolder
     /// (deliverable 61).
     /// </summary>
     Withdrawals,
+
+    /// <summary>
+    /// <c>…/progress</c>: one live record per job the machine runs, written only by that machine, addressed to Central (deliverable 65).
+    /// Central never moves or archives one.
+    /// </summary>
+    Progress,
 }

@@ -86,6 +86,41 @@ public sealed class Envelope
     /// <summary>Gets the mandate fields when <see cref="Type"/> is <see cref="EnvelopeType.Mandate"/>.</summary>
     public MandateFields? Mandate { get; }
 
+    /// <summary>Gets the progress fields when <see cref="Type"/> is <see cref="EnvelopeType.Progress"/> (deliverable 65).</summary>
+    public ProgressFields? Progress { get; internal init; }
+
+    /// <summary>Creates an unsigned progress envelope in canonical scalar text (deliverable 65, BR-1).</summary>
+    /// <remarks>
+    /// Same text rules as <see cref="CreateJob"/>. <see cref="EnvelopeHeader.To"/> must be Central and <see cref="EnvelopeHeader.InReplyTo"/>
+    /// is the job id; every mandatory field is written, <c>decided_total</c> included, and <c>tool</c>, <c>tool_since</c> and
+    /// <c>lines_withheld</c> only when they have a value. The body is empty or the job's lines (at most 25 of at most 260 characters), data only.
+    /// </remarks>
+    /// <param name="header">The common fields, addressed to Central, with <c>InReplyTo</c> set to the job id.</param>
+    /// <param name="progress">The progress fields.</param>
+    /// <param name="body">The job's lines, one per line with a line break after each; empty for none.</param>
+    /// <returns>The unsigned envelope.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="header"/> or <paramref name="progress"/> is null.</exception>
+    /// <exception cref="ArgumentException">Thrown when a field or the body breaks its rule, or the envelope is not addressed to Central.</exception>
+    public static Envelope CreateProgress(EnvelopeHeader header, ProgressFields progress, ReadOnlyMemory<byte> body = default)
+    {
+        ArgumentNullException.ThrowIfNull(header);
+        ArgumentNullException.ThrowIfNull(progress);
+        Dictionary<string, FrontMatterNode> entries = Common(header, EnvelopeType.Progress);
+        Add(entries, "seq", Invariant(progress.Seq));
+        Add(entries, "started", Timestamp(progress.Started));
+        Add(entries, "elapsed_minutes", Invariant(progress.ElapsedMinutes));
+        Add(entries, "limit_minutes", Invariant(progress.LimitMinutes));
+        Add(entries, "turns", Invariant(progress.Turns));
+        Add(entries, "max_turns", Invariant(progress.MaxTurns));
+        Add(entries, "last_activity", Timestamp(progress.LastActivity));
+        Add(entries, "blocked", Invariant(progress.Blocked));
+        Add(entries, "decided_total", Invariant(progress.DecidedTotal));
+        AddOptional(entries, "tool", progress.Tool);
+        AddOptional(entries, "tool_since", Timestamp(progress.ToolSince));
+        AddOptional(entries, "lines_withheld", Invariant(progress.LinesWithheld));
+        return Create(entries, header, body);
+    }
+
     /// <summary>Gets the <c>key_id</c> the envelope is signed with; <see langword="null"/> until signed.</summary>
     public KeyId? KeyId { get; }
 
@@ -421,7 +456,7 @@ public sealed class Envelope
             entries["sig"] = new FrontMatterScalar(signature);
         }
 
-        return new Envelope(Schema, Type, Header, Job, Report, Context, Item, Status, Question, Decision, Mandate, keyId, signature, new FrontMatterMapping(entries), Body);
+        return new Envelope(Schema, Type, Header, Job, Report, Context, Item, Status, Question, Decision, Mandate, keyId, signature, new FrontMatterMapping(entries), Body) { Progress = Progress };
     }
 
     /// <summary>

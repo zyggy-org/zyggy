@@ -56,7 +56,11 @@ public abstract record AskDecideResult
 /// <param name="Id">The envelope's id.</param>
 /// <param name="Path">Its path in the checkout.</param>
 /// <param name="Pushed"><see langword="false"/> when the commit stays local until the next write.</param>
-public sealed record AskDecidePublished(EnvelopeId Id, string Path, bool Pushed) : AskDecideResult;
+public sealed record AskDecidePublished(EnvelopeId Id, string Path, bool Pushed) : AskDecideResult
+{
+    /// <summary>Gets the lines the verb prints after what it wrote (spec 64: a mandate branch the origin lacks); empty for every other write.</summary>
+    public IReadOnlyList<string> Notes { get; init; } = [];
+}
 
 /// <summary>Nothing was written, on purpose.</summary>
 /// <param name="Why">The reason, for example <c>supervision disabled</c>.</param>

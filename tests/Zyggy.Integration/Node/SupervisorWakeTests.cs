@@ -313,7 +313,7 @@ public sealed class SupervisorWakeTests : IAsyncLifetime
 
         // Act
         int exit = await _harness.RunUntilAsync(
-            async () => File.Exists(arrivals) && File.ReadAllText(arrivals).Contains(ordinary.Value, StringComparison.Ordinal) && await QuietForAsync(TimeSpan.FromSeconds(4)),
+            async () => ArrivalsNamed(arrivals, ordinary) && await QuietForAsync(TimeSpan.FromSeconds(4)),
             Limit,
             ct,
             Services);
@@ -465,6 +465,32 @@ public sealed class SupervisorWakeTests : IAsyncLifetime
     {
         _quietSince ??= DateTimeOffset.UtcNow;
         return Task.FromResult(DateTimeOffset.UtcNow - _quietSince > time);
+    }
+
+    // The node reads and writes the arrivals file only under its sibling lock file (a temporary file, then a replace); a read without that
+    // lock can meet the replace half done on Windows ("being used by another process", seen in the full suite on 2026-12-09). The test
+    // reads under the same lock; a lock the node holds means not observed yet.
+    private static bool ArrivalsNamed(string arrivals, EnvelopeId report)
+    {
+        if (!File.Exists(arrivals))
+        {
+            return false;
+        }
+
+        FileStream held;
+        try
+        {
+            held = new FileStream(arrivals + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+
+        using (held)
+        {
+            return File.ReadAllText(arrivals).Contains(report.Value, StringComparison.Ordinal);
+        }
     }
 
     private string Log() => string.Join('\n', _harness.LogLines);

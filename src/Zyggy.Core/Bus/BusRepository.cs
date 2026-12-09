@@ -396,7 +396,8 @@ public sealed partial class BusRepository
     /// removes the answered job's file wherever it is — <c>jobs/claimed/</c>, or <c>jobs/</c> when Central re-queued it — in the same
     /// commit; when the file is nowhere (answered by Central meanwhile) the report is committed alone. Slice 2 correction: with
     /// <paramref name="jobFingerprint"/>, a file there that does not verify or is not that job (another <see cref="JobFingerprint"/>) is left in
-    /// place for intake to refuse, and the report is committed alone.
+    /// place for intake to refuse, and the report is committed alone. Deliverable 65 (BR-2): this node's progress record of the job is
+    /// removed in the same commit.
     /// </summary>
     /// <param name="signed">The signed report.</param>
     /// <param name="bytes">Its serialized bytes.</param>
@@ -447,6 +448,9 @@ public sealed partial class BusRepository
                 {
                     return stampFailed;
                 }
+
+                // Deliverable 65 (BR-2): the job's progress record leaves the bus in its report's commit, best effort: progress never blocks a report.
+                await RemoveProgressOfAsync(job, paths, token).ConfigureAwait(false);
 
                 if (withdrawal is not null && File.Exists(BusPaths.Resolve(_checkoutRoot, withdrawal)))
                 {
@@ -1747,7 +1751,14 @@ public sealed partial class BusRepository
     /// Runs the §5 write sequence under the checkout lock: pull, change, one commit with the machine identity, push with the jittered retry
     /// rule. Without <paramref name="change"/> (spec 61, a kept report already committed) no commit is made and the unpushed commits are pushed.
     /// </summary>
-    private async Task<WriteOutcome> WriteAsync(string subject, IReadOnlyList<string> paths, Func<CancellationToken, Task<WriteFailed?>>? change, CancellationToken ct, string? body = null)
+    /// <remarks>
+    /// <paramref name="quietDeferred"/> (deliverable 65, BR-5): the caller logs a deferral itself, once per failure streak, so this write
+    /// does not log it as an Error each time. <paramref name="wanted"/> (deliverable 65): asked once the lock is held; when it answers
+    /// <see langword="false"/> nothing is done and the outcome is a <see cref="WriteFailed"/> with stage <c>ended</c>, not logged.
+    /// <paramref name="finishOnceStarted"/> (deliverable 65): <paramref name="ct"/> cancels only the wait for the lock; once the lock is held
+    /// the write runs to its end, so a node that stops never kills git in the middle of it (a killed <c>git add</c> leaves <c>index.lock</c>).
+    /// </remarks>
+    private async Task<WriteOutcome> WriteAsync(string subject, IReadOnlyList<string> paths, Func<CancellationToken, Task<WriteFailed?>>? change, CancellationToken ct, string? body = null, bool quietDeferred = false, Func<bool>? wanted = null, bool finishOnceStarted = false)
     {
         using IDisposable? handle = await BusCheckoutLock.AcquireAsync(_checkoutRoot, BusCheckoutLock.WriteLockName, LockTimeout, _clock, ct).ConfigureAwait(false);
         if (handle is null)
@@ -1755,6 +1766,16 @@ public sealed partial class BusRepository
             const string Busy = BusyDetail;
             LogWriteFailed(_me.Tenant.Value, _me.Machine.Value, subject, "lock", Busy);
             return new WriteFailed("lock", Busy);
+        }
+
+        if (wanted is not null && !wanted())
+        {
+            return new WriteFailed("ended", "no longer wanted once the lock was held");
+        }
+
+        if (finishOnceStarted)
+        {
+            ct = CancellationToken.None;
         }
 
         BusSyncResult pull = await PullUnlockedAsync(ct).ConfigureAwait(false);
@@ -1829,7 +1850,11 @@ public sealed partial class BusRepository
             PushFailed pushFailed => pushFailed.Detail,
             _ => string.Empty,
         };
-        LogDeferred(_me.Tenant.Value, _me.Machine.Value, subject, attempts, detail);
+        if (!quietDeferred)
+        {
+            LogDeferred(_me.Tenant.Value, _me.Machine.Value, subject, attempts, detail);
+        }
+
         return new Deferred(attempts, detail);
     }
 

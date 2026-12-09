@@ -4,6 +4,12 @@ using System.Text.Json;
 namespace Zyggy.Core.Models;
 
 /// <summary>
+/// What the node observes of a running stream (deliverable 65), never model text: the estimated turns (<c>user</c> events + 1), the time of
+/// the last line, and the tool call in flight (published name and since when), both or neither.
+/// </summary>
+internal sealed record StreamFacts(int Turns, DateTimeOffset LastActivity, string? Tool, DateTimeOffset? ToolSince);
+
+/// <summary>
 /// Reads a Claude Code <c>stream-json</c> output line by line: the model from the <c>system/init</c> event and every
 /// field of the final <c>result</c> event, and the text of the last <c>assistant</c> message (at most
 /// <see cref="MaxAssistantTextLength"/> characters). Lines that are not JSON objects are ignored; a result line that cannot be
@@ -61,6 +67,30 @@ internal sealed class StreamJsonReader(int maxBytes)
     /// </summary>
     public string? AssistantError { get; private set; }
 
+    /// <summary>Gets the facts of the stream so far (deliverable 65); <see langword="null"/> before the first line read with its time.</summary>
+    public StreamFacts? Facts { get; private set; }
+
+    /// <summary>
+    /// Gets the <c>text</c> blocks of the assistant event of the last line read by <see cref="Accept(string, DateTimeOffset)"/>, whole and in
+    /// order (deliverable 65 slice 3); empty for any other line. Never a tool result, a tool input or thinking.
+    /// </summary>
+    public IReadOnlyList<string> LineTexts { get; private set; } = [];
+
+    /// <summary>Reads one line received at <paramref name="at"/>: as <see cref="Accept(string)"/>, and the facts of deliverable 65.</summary>
+    public void Accept(string line, DateTimeOffset at)
+    {
+        _at = at;
+        LineTexts = [];
+        Accept(line);
+        (string Id, string Name, DateTimeOffset Since)? oldest = _open.Count == 0 ? null : _open[0];
+        Facts = new StreamFacts(_userEvents + 1, at, oldest is { } open ? Envelope.ProgressRules.PublishedTool(open.Name) : null, oldest?.Since);
+    }
+
+    // Deliverable 65: the tool calls not answered yet, oldest first, and the user events counted so far (the turn estimate, Q7).
+    private readonly List<(string Id, string Name, DateTimeOffset Since)> _open = [];
+    private int _userEvents;
+    private DateTimeOffset _at;
+
     public void Accept(string line)
     {
         ArgumentNullException.ThrowIfNull(line);
@@ -101,11 +131,36 @@ internal sealed class StreamJsonReader(int maxBytes)
                     break;
                 case "assistant":
                     ReadAssistant(root);
+                    ReadToolCalls(root, "tool_use", "id", call => _open.Add((call.Id, call.Name, _at)));
+                    break;
+                case "user":
+                    _userEvents++;
+                    ReadToolCalls(root, "tool_result", "tool_use_id", answer => _open.RemoveAll(o => o.Id == answer.Id));
                     break;
                 case "result":
                     SawResult = true;
                     ResultUnparseable = !TryReadResult(root);
                     break;
+            }
+        }
+    }
+
+    // Deliverable 65: each content block of the given type with a string id, its name (a tool_use's) or empty; never its input or content.
+    private static void ReadToolCalls(JsonElement root, string blockType, string idProperty, Action<(string Id, string Name)> seen)
+    {
+        if (!root.TryGetProperty("message", out var message) || message.ValueKind != JsonValueKind.Object
+            || !message.TryGetProperty("content", out var content) || content.ValueKind != JsonValueKind.Array)
+        {
+            return;
+        }
+
+        foreach (var block in content.EnumerateArray())
+        {
+            if (block.ValueKind == JsonValueKind.Object && String(block, "type") == blockType
+                && block.TryGetProperty(idProperty, out var id) && id.ValueKind == JsonValueKind.String)
+            {
+                var name = block.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String ? n.GetString()! : string.Empty;
+                seen((id.GetString()!, name));
             }
         }
     }
@@ -132,6 +187,7 @@ internal sealed class StreamJsonReader(int maxBytes)
             return;
         }
 
+        LineTexts = texts;
         var text = string.Join('\n', texts);
         LastAssistantText = text.Length > MaxAssistantTextLength ? text[..MaxAssistantTextLength] : text;
     }

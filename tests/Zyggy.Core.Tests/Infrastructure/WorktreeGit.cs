@@ -167,6 +167,9 @@ internal sealed class WorktreeGit
                 return RecordingProcessRunner.Ok(Ahead.ToString(System.Globalization.CultureInfo.InvariantCulture) + "\n");
             case "diff":
                 return RecordingProcessRunner.Ok(string.Concat(ChangedPaths.Select(p => p + "\0")));
+            case "merge-base":
+                // Spec 64 slice 5: the review diff starts where the job's head left origin/<default>.
+                return RecordingProcessRunner.Ok(BaseSha + "\n");
             default:
                 return null;
         }

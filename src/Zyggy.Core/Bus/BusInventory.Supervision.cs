@@ -75,6 +75,99 @@ public sealed partial class BusInventory
     }
 
     /// <summary>
+    /// Deliverable 65 slice 4, what the watch of Central's session reads in one pass: the claimed jobs Central sent with their holder's
+    /// accepted record (BR-6; a job without one is left out), the verified reports to Central under a mandate, and Central's decisions under
+    /// a mandate — by their <c>mandate</c> field, or by replying to a mandate's id, or to a job or report of one — each with the machine its
+    /// mandate is for, <see langword="null"/> when the mandate file is gone or does not verify. Ids, kinds, names, numbers and times only.
+    /// </summary>
+    internal async Task<JobWatchInput> JobWatchAsync(CancellationToken ct)
+    {
+        var running = new List<WatchedJob>();
+        var reports = new List<WatchedReport>();
+        var decided = new List<DecisionRecord>();
+        var mandateOf = new Dictionary<EnvelopeId, EnvelopeId>();
+        var mandateFor = new Dictionary<EnvelopeId, MachineName?>();
+        using (await LockAsync(ct).ConfigureAwait(false))
+        {
+            foreach (string folder in new[] { BusPaths.Mandates(_me.Tenant), BusPaths.RevokedMandates(_me.Tenant) })
+            {
+                foreach ((string path, EnvelopeId id) in Envelopes(folder))
+                {
+                    (_, Envelope.Envelope? mandate) = await SummariseAsync(path, id, ct).ConfigureAwait(false);
+                    bool verified = mandate is { Type: EnvelopeType.Mandate } && mandate.Header.Id == id && mandate.Header.From == MachineName.Central;
+                    mandateFor[id] = verified ? mandate!.Header.To : mandateFor.GetValueOrDefault(id);
+                }
+            }
+
+            var reportFiles = new List<(string Path, EnvelopeId Id, MachineName? Folder)>();
+            foreach (MachineName machine in Machines())
+            {
+                foreach ((string folder, bool claimed) in new[] { (BusPaths.Jobs(_me.Tenant, machine), false), (BusPaths.Claimed(_me.Tenant, machine), true) })
+                {
+                    foreach ((string path, EnvelopeId id) in Envelopes(folder))
+                    {
+                        (_, Envelope.Envelope? job) = await SummariseAsync(path, id, ct).ConfigureAwait(false);
+                        if (job?.Job is not { } fields || job.Header.Id != id || job.Header.To != machine)
+                        {
+                            continue;
+                        }
+
+                        if (fields.Mandate is { } mandate)
+                        {
+                            mandateOf[id] = mandate;
+                        }
+
+                        if (claimed && job.Header.From == MachineName.Central
+                            && await ProgressOfAsync(id, machine, ct).ConfigureAwait(false) is { Progress: { } record } progress)
+                        {
+                            running.Add(new WatchedJob(id, machine, progress.Header.Created, record));
+                        }
+                    }
+                }
+
+                reportFiles.AddRange(Envelopes(BusPaths.Reports(_me.Tenant, machine)).Select(f => (f.Path, f.Id, (MachineName?)machine)));
+            }
+
+            foreach (string month in ArchiveMonths.Folders(_root, _me.Tenant))
+            {
+                reportFiles.AddRange(Envelopes(month).Select(f => (f.Path, f.Id, (MachineName?)null)));
+            }
+
+            foreach ((string path, EnvelopeId id, MachineName? folder) in reportFiles)
+            {
+                if (EnvelopeParser.PeekHeader(await File.ReadAllBytesAsync(BusPaths.Resolve(_root, path), ct).ConfigureAwait(false))?.Type == EnvelopeType.Report
+                    && await VerifiedForCentralAsync(path, id, folder, ct).ConfigureAwait(false) is { Report: { Mandate: { } mandate } fields, Header.InReplyTo: { } job } report)
+                {
+                    mandateOf[id] = mandate;
+                    mandateOf.TryAdd(job, mandate);
+                    reports.Add(new WatchedReport(id, job, report.Header.From, fields.Status, fields.Reason));
+                }
+            }
+
+            foreach ((string path, EnvelopeId id, bool archived) in DecisionFiles())
+            {
+                if (await ReadDecisionAsync(path, id, archived, ct).ConfigureAwait(false) is { } decision)
+                {
+                    decided.Add(decision);
+                }
+            }
+        }
+
+        var decisions = new List<WatchedDecision>();
+        foreach (DecisionRecord decision in decided.Where(d => d.Fields.Kind != DecisionKind.Resume))
+        {
+            EnvelopeId? mandate = decision.Fields.Mandate
+                ?? (mandateFor.ContainsKey(decision.InReplyTo) ? decision.InReplyTo : mandateOf.GetValueOrDefault(decision.InReplyTo));
+            if (mandate is not null)
+            {
+                decisions.Add(new WatchedDecision(decision.Id, decision.Created, decision.Fields.Kind, decision.Fields.Basis, mandate, mandateFor.GetValueOrDefault(mandate), decision.InReplyTo));
+            }
+        }
+
+        return new JobWatchInput(running, reports, decisions);
+    }
+
+    /// <summary>
     /// What waits for the owner (deliverable 18, "Waiting list"), oldest first: an event whose newest decision is <c>escalate</c>, and a
     /// paused mandate. Ids, kinds and names only; an item of a work machine names no project.
     /// </summary>

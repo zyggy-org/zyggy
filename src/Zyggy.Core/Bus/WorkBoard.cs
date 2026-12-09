@@ -41,6 +41,12 @@ public sealed record WorkJob(EnvelopeId Id, string? Project, bool Claimed, DateT
 {
     /// <summary>Gets a value indicating whether a withdrawal of this claimed job waits in its machine's <c>withdrawals/</c> (spec 61 slice 5).</summary>
     internal bool WithdrawalRequested { get; init; }
+
+    /// <summary>
+    /// Gets the claimed job's newest accepted progress record (deliverable 65 slice 3, BR-6): its facts and the job's own lines, which are
+    /// data; <see langword="null"/> for a queued job or one whose holder published none that is accepted.
+    /// </summary>
+    internal Zyggy.Core.Envelope.Envelope? Progress { get; init; }
 }
 
 /// <summary>What one machine is doing: its live sessions, its open jobs and its newest report.</summary>
@@ -57,5 +63,5 @@ public sealed record MachineWork(MachineName Machine, IReadOnlyList<WorkSession>
 /// <summary>The board <c>zyggy work</c> prints (deliverable 18).</summary>
 /// <param name="At">The reader's clock.</param>
 /// <param name="Machines">The machines that have a session, an open job, an open question or a report, in name order.</param>
-/// <param name="StatusesNotShown">Status files left out because their signature or the writer rule failed.</param>
+/// <param name="StatusesNotShown">Status and progress files left out because their signature or the writer rule failed (deliverable 65, BR-6).</param>
 public sealed record WorkBoard(DateTimeOffset At, IReadOnlyList<MachineWork> Machines, int StatusesNotShown);

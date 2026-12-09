@@ -43,6 +43,9 @@ internal sealed record SupervisorWakeOptions(
 
     /// <summary>Gets the memory principal's directory; <see langword="null"/>: no memory question is answered.</summary>
     public string? PrincipalDirectory { get; init; }
+
+    /// <summary>Gets <c>supervision.silentMinutes</c> (deliverable 65): how long a running job's activity or record may be old before it is told as silent.</summary>
+    public int SilentMinutes { get; init; } = 15;
 }
 
 /// <summary>
@@ -112,6 +115,7 @@ internal sealed partial class SupervisorWake : IDisposable
     private readonly TimeSpan _ownerTick;
     private Task _tick = Task.CompletedTask;
     private bool _ticking;
+    private bool _watchFailing;
 
     public SupervisorWake(
         BusInventory inventory,
@@ -251,6 +255,9 @@ internal sealed partial class SupervisorWake : IDisposable
     private async Task PassAsync(CancellationToken ct)
     {
         DateTimeOffset now = _clock.GetUtcNow();
+
+        // Deliverable 65 slice 4: the events Central's session is told of, recorded first so a failure here leaves the pass as it was.
+        await RecordWatchAsync(now, ct).ConfigureAwait(false);
         await CloseMandatesAsync(now, ct).ConfigureAwait(false);
 
         // Spec 55: the keys in use when the pass starts; a run started now keeps them, whatever the file says later.
@@ -349,6 +356,26 @@ internal sealed partial class SupervisorWake : IDisposable
         CancellationToken stop = _stop.Token;
         MemoryReach? reach = reaches.GetValueOrDefault(next.Id.Value);
         _run = Task.Run(() => StepAsync(next, directory, attempt, keys, model.Model, reach, stop), CancellationToken.None);
+    }
+
+    // Deliverable 65 slice 4: records the four events for Central's session. It only tells: no decision, no job, no run comes of it. A
+    // failure is caught here and logged once per streak; the rest of the pass runs as without it.
+    private async Task RecordWatchAsync(DateTimeOffset now, CancellationToken ct)
+    {
+        try
+        {
+            JobWatchInput input = await _inventory.JobWatchAsync(ct).ConfigureAwait(false);
+            _ = JobWatch.Record(JobWatch.FileFor(_options.NodeDir, _me.Tenant), input, _options.SilentMinutes, now);
+            _watchFailing = false;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or BusBusyException)
+        {
+            if (!_watchFailing)
+            {
+                _watchFailing = true;
+                LogWatchFailed(ex.GetType().Name);
+            }
+        }
     }
 
     // Deliverable 48 ("Reach", "Context"): the reach of each open memory question, chosen by the binary from Central's own keys, the
@@ -735,6 +762,9 @@ internal sealed partial class SupervisorWake : IDisposable
 
     [LoggerMessage(Level = LogLevel.Information, Message = "supervisor: {Count} report(s) without a mandate arrived; Central's session is told at its next turn end, no run starts")]
     private partial void LogArrived(int count);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "supervisor: job watch failed: {Type}; the pass goes on")]
+    private partial void LogWatchFailed(string type);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "supervisor: {Kind} on {InReplyTo} written as {Decision}")]
     private partial void LogWritten(string kind, string inReplyTo, string decision);

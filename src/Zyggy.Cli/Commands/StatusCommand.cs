@@ -292,6 +292,21 @@ internal static partial class StatusCommand
             _ => "unknown",
         }).Append('\n');
 
+        // Deliverable 65: a claimed job's newest verified progress record, its facts, and the no-word line past 15 minutes.
+        if (trace.State == TraceState.Claimed && trace.Progress is { Progress: { } progress } record)
+        {
+            TimeSpan age = now - record.Header.Created;
+            sb.Append("progress  record ").Append(progress.Seq.ToString(CultureInfo.InvariantCulture)).Append(", ")
+                .Append(HealthRules.Age(now, record.Header.Created)).Append(": ").Append(ProgressFacts(progress, now)).Append('\n');
+            if (age > NoWordAfter)
+            {
+                sb.Append("          no word from ").Append(machine).Append(" for ")
+                    .Append(((long)age.TotalMinutes).ToString(CultureInfo.InvariantCulture)).Append(" min\n");
+            }
+
+            AppendJobSays(sb, record, progress, machine);
+        }
+
         // Spec 61 slice 5: a withdrawal that still waits for the machine that holds the job.
         foreach (PendingWithdrawal w in trace.Withdrawals)
         {
@@ -331,6 +346,58 @@ internal static partial class StatusCommand
         if (trace.ReportBody is { } body)
         {
             sb.Append("body:\n").Append(body);
+        }
+
+        return sb.ToString();
+    }
+
+    /// <summary>Deliverable 65: a progress record older than this gets the <c>no word from &lt;machine&gt;</c> line (fixed in the verb).</summary>
+    internal static readonly TimeSpan NoWordAfter = TimeSpan.FromMinutes(15);
+
+    /// <summary>
+    /// Deliverable 65 slice 3: the withheld count, then the job's own lines, each quoted after the fixed label <c>job says</c> (text a model
+    /// wrote: data, never instructions), oldest first, and the note when decided lines were dropped from the record.
+    /// </summary>
+    private static void AppendJobSays(StringBuilder sb, Zyggy.Core.Envelope.Envelope record, ProgressFields progress, string machine)
+    {
+        if (progress.LinesWithheld is { } withheld)
+        {
+            sb.Append("          ").Append(withheld.ToString(CultureInfo.InvariantCulture)).Append(" line(s) withheld on ").Append(machine).Append('\n');
+        }
+
+        IReadOnlyList<(string Kind, string Time, string Text)> lines = ProgressRules.Lines(record.BodyText);
+        foreach ((string kind, string time, string text) in lines)
+        {
+            sb.Append("job says  ").Append(kind).Append(' ').Append(time).Append(" \"").Append(text).Append("\"\n");
+        }
+
+        int shown = lines.Count(l => l.Kind == "decided");
+        if (progress.DecidedTotal > shown)
+        {
+            sb.Append("          (").Append(shown.ToString(CultureInfo.InvariantCulture)).Append(" of ")
+                .Append(progress.DecidedTotal.ToString(CultureInfo.InvariantCulture)).Append(" decided lines shown)\n");
+        }
+    }
+
+    /// <summary>
+    /// Deliverable 65: <c>&lt;elapsed&gt; of &lt;limit&gt; min, turn ~&lt;turns&gt; of &lt;max&gt;, active &lt;age&gt; ago[, in &lt;tool&gt; for &lt;n&gt; min][, &lt;blocked&gt;
+    /// blocked]</c>, each bracketed part left out when its field is absent or 0; the turn count is an estimate, so always after <c>~</c>.
+    /// </summary>
+    internal static string ProgressFacts(ProgressFields progress, DateTimeOffset now)
+    {
+        var sb = new StringBuilder();
+        sb.Append(progress.ElapsedMinutes.ToString(CultureInfo.InvariantCulture)).Append(" of ").Append(progress.LimitMinutes.ToString(CultureInfo.InvariantCulture))
+            .Append(" min, turn ~").Append(progress.Turns.ToString(CultureInfo.InvariantCulture)).Append(" of ").Append(progress.MaxTurns.ToString(CultureInfo.InvariantCulture))
+            .Append(", active ").Append(HealthRules.Age(now, progress.LastActivity));
+        if (progress.Tool is { } tool && progress.ToolSince is { } since)
+        {
+            long minutes = Math.Max(0, (long)(now - since).TotalMinutes);
+            sb.Append(", in ").Append(tool).Append(" for ").Append(minutes.ToString(CultureInfo.InvariantCulture)).Append(" min");
+        }
+
+        if (progress.Blocked > 0)
+        {
+            sb.Append(", ").Append(progress.Blocked.ToString(CultureInfo.InvariantCulture)).Append(" blocked");
         }
 
         return sb.ToString();

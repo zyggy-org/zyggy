@@ -111,17 +111,17 @@ public sealed class JobModelRefusalWireTests : IAsyncLifetime
     }
 
     // AC-4: the mismatch stops the real process at once: a run that names another model and then hangs past the job's time limit ends
-    // model_unavailable, not timeout, and well before the limit.
+    // model_unavailable, not timeout, and well before the limit (timed from after the node's start-up, so the stop is measured).
     [Fact]
     public async Task ModelRefusal_MismatchThenHang_ProcessStoppedAtOnceNotTimeout()
     {
         // Arrange
         var ct = TestContext.Current.CancellationToken;
         await MaterialiseScenarioAsync("init-then-hang", lines => [lines[0]], ct);
-        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        var stopwatch = new System.Diagnostics.Stopwatch();
 
         // Act
-        Model report = await RunNodeOnceAsync(Opus, new ClaudeSettings(), "init-then-hang", lingerMs: 120_000, ct: ct);
+        Model report = await RunNodeOnceAsync(Opus, new ClaudeSettings(), "init-then-hang", lingerMs: 120_000, runClock: stopwatch, ct: ct);
 
         // Assert
         new { report.Report!.Status, report.Report.Reason, Quick = stopwatch.Elapsed < TimeSpan.FromSeconds(25) }
@@ -167,8 +167,9 @@ public sealed class JobModelRefusalWireTests : IAsyncLifetime
     }
 
     // The production node composition with the given claude section, a signed job asking the model, one listener pass, the single
-    // report on main.
-    private async Task<Model> RunNodeOnceAsync(string model, ClaudeSettings claude, string scenario, int lingerMs = 0, int exitCode = 0, CancellationToken ct = default)
+    // report on main. A given run clock times only the listener pass that runs the job, not the node's start-up.
+    private async Task<Model> RunNodeOnceAsync(
+        string model, ClaudeSettings claude, string scenario, int lingerMs = 0, int exitCode = 0, System.Diagnostics.Stopwatch? runClock = null, CancellationToken ct = default)
     {
         NodeConfiguration configuration = TestHost.NodeConfigurationFor(_harness.Bus, CliHarness.HomeLaptop, claude);
         var environment = new Dictionary<string, string>
@@ -195,7 +196,9 @@ public sealed class JobModelRefusalWireTests : IAsyncLifetime
             CliHarness.Central, CliHarness.HomeLaptop, TestKeys.Acme1, _harness.Store, JobTask,
             fields: new JobFields(_project.Path, TimeoutMinutes: 2, Model: model), ct: ct);
         (await services.GetRequiredService<IBusProvider>().PullAsync(ct)).Succeeded.Should().BeTrue();
+        runClock?.Start();
         (await listener.ProcessOnceAsync(ct)).Should().Be(1);
+        runClock?.Stop();
 
         string folder = BusPaths.Reports(CliHarness.Acme, CliHarness.HomeLaptop);
         string listing = await _harness.Bus.RunGitAsync(_harness.Bus.BareDir, ["ls-tree", "--name-only", "main", folder + "/"], ct);

@@ -44,4 +44,16 @@ public sealed record SupervisionSettings(bool Enabled = true, int StatusMinutes 
 
     /// <summary>Gets <c>supervision.runsPerHour</c>: the most supervisor runs Central starts within 60 minutes, 1–120.</summary>
     public int RunsPerHour { get; init; } = 20;
+
+    /// <summary>
+    /// Gets <c>supervision.progressMinutes</c>: the least number of minutes between two progress records of a running job whose facts moved,
+    /// 1–10 (deliverable 65, BR-3).
+    /// </summary>
+    public int ProgressMinutes { get; init; } = 2;
+
+    /// <summary>
+    /// Gets <c>supervision.silentMinutes</c>: on Central, how many minutes a running job's last activity or newest progress record may be
+    /// old before Central's session is told the job is silent, 15–120 (deliverable 65). Read on Central only; another machine keeps 15.
+    /// </summary>
+    public int SilentMinutes { get; init; } = 15;
 }

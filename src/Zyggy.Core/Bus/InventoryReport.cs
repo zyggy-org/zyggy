@@ -99,6 +99,12 @@ public sealed record EnvelopeTrace(EnvelopeId Id, TraceState State, MachineName?
 
     /// <summary>Gets the withdrawals that name the job and still wait for their machine (spec 61 slice 5), oldest first.</summary>
     internal IReadOnlyList<PendingWithdrawal> Withdrawals { get; init; } = [];
+
+    /// <summary>
+    /// Gets the newest verified progress record of a claimed job in the holder's <c>progress/</c> folder (deliverable 65); <see langword="null"/>
+    /// when the job is not claimed or its holder published none.
+    /// </summary>
+    internal Envelope.Envelope? Progress { get; init; }
 }
 
 /// <summary>A withdrawal waiting in a machine's <c>withdrawals/</c> (spec 61 slice 5), read leniently: the status lines name it, never act on it.</summary>

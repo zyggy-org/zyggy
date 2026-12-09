@@ -47,6 +47,9 @@ public sealed class BusPathsTests
         { "Reports", "tenants/acme/nodes/home-laptop/reports" },
         { "Context", "tenants/acme/nodes/home-laptop/context" },
         { "Archive", "tenants/acme/archive/2026-09" },
+
+        // Spec 65 AC-22: a machine's live records of the jobs it runs.
+        { "Progress", "tenants/acme/nodes/home-laptop/progress" },
         { "EnvelopeFile", "tenants/acme/nodes/home-laptop/jobs/" + Ulid + ".md" },
         { "Protocol", "PROTOCOL.md" },
     };
@@ -66,6 +69,8 @@ public sealed class BusPathsTests
         { "ReportsFile", "home-laptop", BusFolder.Reports, true },
         { "ContextFile", "home-laptop", BusFolder.Context, true },
         { "ArchiveFile", "", BusFolder.Archive, true },
+        { "Progress", "home-laptop", BusFolder.Progress, false },
+        { "ProgressFile", "home-laptop", BusFolder.Progress, true },
     };
 
     public static TheoryData<string> Refused => new()
@@ -230,6 +235,8 @@ public sealed class BusPathsTests
         "ReportsFile" => BusPaths.EnvelopeFile(BusPaths.Reports(Acme, HomeLaptop), Id),
         "ContextFile" => BusPaths.EnvelopeFile(BusPaths.Context(Acme, HomeLaptop), Id),
         "ArchiveFile" => BusPaths.EnvelopeFile(BusPaths.Archive(Acme, 2026, 9), Id),
+        "Progress" => BusPaths.Progress(Acme, HomeLaptop),
+        "ProgressFile" => BusPaths.EnvelopeFile(BusPaths.Progress(Acme, HomeLaptop), Id),
         "Protocol" => BusPaths.Protocol,
         _ => throw new ArgumentOutOfRangeException(nameof(member)),
     };

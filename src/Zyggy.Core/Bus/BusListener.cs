@@ -49,6 +49,8 @@ public sealed partial class BusListener : IDisposable
     /// <summary>Spec 61 slice 5: the withdrawal files already named in a Warning by this process (one line per file per process).</summary>
     private readonly HashSet<string> _warnedWithdrawals = new(StringComparer.Ordinal);
     private readonly List<AcceptedJob> _deferredClaims = [];
+    /// <summary>Deliverable 65 (BR-5): the jobs whose progress publish is failing, so the Warning is written once per failure streak.</summary>
+    private readonly ConcurrentDictionary<string, byte> _progressFailing = new(StringComparer.Ordinal);
     private bool _pullErrorLogged;
     private IDisposable? _listenLock;
 
@@ -127,6 +129,12 @@ public sealed partial class BusListener : IDisposable
     /// <summary>Gets the signal that stops a withdrawn job's live run (spec 61 slice 5); <see langword="null"/> when the handler is not the job runner.</summary>
     internal RunWithdrawals? Withdrawals { get; init; }
 
+    /// <summary>
+    /// Gets the live runs' facts whose progress records this node publishes (deliverable 65); <see langword="null"/> when the handler is not the
+    /// job runner.
+    /// </summary>
+    internal RunProgress? Progress { get; init; }
+
     /// <summary>Gets the owner record beside the listen lock (spec 61 §4); <see langword="null"/> when the composition writes none.</summary>
     internal ListenerOwner? Owner { get; init; }
 
@@ -197,6 +205,7 @@ public sealed partial class BusListener : IDisposable
         else
         {
             await NotePulledAsync(ct).ConfigureAwait(false);
+            await PruneProgressAsync(ct).ConfigureAwait(false);
         }
 
         await ProcessOnceAsync(ct).ConfigureAwait(false);
@@ -429,8 +438,89 @@ public sealed partial class BusListener : IDisposable
             }
         }
 
+        await PublishProgressAsync(ct).ConfigureAwait(false);
         Publish();
         return handled;
+    }
+
+    /// <summary>
+    /// Deliverable 65 (BR-3, BR-5): writes the progress record of every live run that is due, each replacing the job's previous one. A record
+    /// that could not be written stays due and is tried again at the next pass. A record committed but not pushed counts as written: its
+    /// commit goes with the next write, so a refused push makes no new commit before the record is due again (BR-4), and the streak is
+    /// logged once. Nothing here touches a run, its report or its worktree.
+    /// </summary>
+    private async Task PublishProgressAsync(CancellationToken ct)
+    {
+        if (Progress is null)
+        {
+            return;
+        }
+
+        foreach (DueRecord due in Progress.Due())
+        {
+            string? failedAt;
+            bool written = false;
+            try
+            {
+                // the due list was taken before the write lock: a run that ended meanwhile gets no record (its report removes the last one)
+                EnvelopeId job = due.Job;
+                WriteOutcome outcome = await _bus.PublishProgressAsync(job, due.Fields, due.Body, Progress.Live(), _signWith, ct, () => Progress.Live().Contains(job)).ConfigureAwait(false);
+                written = outcome is Pushed or Deferred;
+                failedAt = outcome switch
+                {
+                    Pushed => null,
+                    WriteFailed { Stage: "ended" } => null,
+                    Deferred => "push",
+                    WriteFailed failed => failed.Stage,
+                    _ => "write",
+                };
+            }
+            catch (BusBusyException)
+            {
+                failedAt = "lock";
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+            {
+                failedAt = "io";
+            }
+
+            if (written)
+            {
+                Progress.Published(due.Job, due.Fields, due.Body);
+            }
+
+            if (failedAt is null)
+            {
+                _progressFailing.TryRemove(due.Job.Value, out _);
+            }
+            else if (_progressFailing.TryAdd(due.Job.Value, 0))
+            {
+                // one Warning per failure streak (BR-5); an unwritten record stays due and the next pass tries again
+                using IDisposable? scope = Scope("progress");
+                LogProgressPublishFailed(due.Job.Value, failedAt);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Deliverable 65 (BR-2): at start, this node's own <c>progress/</c> files of jobs it does not run and files older than 24 hours leave the
+    /// bus; a failure here changes nothing (the write logs it) and the next publish prunes again.
+    /// </summary>
+    private async Task PruneProgressAsync(CancellationToken ct)
+    {
+        if (Progress is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await _bus.PruneProgressAsync(Progress.Live(), ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or BusBusyException)
+        {
+            // the next publish prunes again
+        }
     }
 
     /// <summary>
@@ -568,6 +658,8 @@ public sealed partial class BusListener : IDisposable
                     _pullErrorLogged = false;
                 }
 
+                // Deliverable 65: every due tick publishes the live runs' records that are due, also when the branch did not move.
+                await PublishProgressAsync(ct).ConfigureAwait(false);
                 if (!transition.Pull || pulledThisTick)
                 {
                     continue;
@@ -1348,6 +1440,9 @@ public sealed partial class BusListener : IDisposable
 
     [LoggerMessage(Level = LogLevel.Error, Message = "report of job {Id} could not be signed after {Tries} tries; it is given up and the claim stays for the sweep")]
     private partial void LogSignGivenUp(string id, int tries);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "progress: publish failed for {Id}: {Step}")]
+    private partial void LogProgressPublishFailed(string id, string step);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "pushed {Count} deferred commit(s)")]
     private partial void LogPushedDeferred(int count);

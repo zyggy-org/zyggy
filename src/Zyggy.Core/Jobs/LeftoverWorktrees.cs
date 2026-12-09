@@ -62,13 +62,19 @@ internal sealed partial class LeftoverWorktrees(GitClient git, string nodeDir, T
                     continue;
                 }
 
-                if (await CleanOneAsync(folder, id, ct).ConfigureAwait(false) is { } why)
+                // Spec 64 AC-19: a review run's leftover is discarded, never committed or pushed.
+                bool review = IsReview(nodeDir, tenant, id);
+                if (await (review ? DiscardReviewAsync(folder, id, ct) : CleanOneAsync(folder, id, ct)).ConfigureAwait(false) is { } why)
                 {
                     kept.Add(new KeptWorktree(id, folder, why));
                     if (_warned.Add(id))
                     {
                         LogKept(id, folder, why);
                     }
+                }
+                else if (review)
+                {
+                    LogReviewDiscarded(id);
                 }
                 else
                 {
@@ -130,6 +136,60 @@ internal sealed partial class LeftoverWorktrees(GitClient git, string nodeDir, T
         {
             // status shows the previous list; the next clean-up writes it again
         }
+    }
+
+    /// <summary>
+    /// The mark that job <paramref name="id"/> is a review run (spec 64 AC-19), kept in the node's own work folder, outside the worktree, from
+    /// before the worktree is made until it is gone: a leftover with this mark is discarded, never committed or pushed.
+    /// </summary>
+    public static string ReviewMarkFor(string nodeDir, TenantId tenant, string id) => Path.Join(nodeDir, "work", tenant.Value, "review-runs", id);
+
+    /// <summary>Marks job <paramref name="id"/> as a review run (spec 64 AC-19); a mark that cannot be written throws, so the run never starts unmarked.</summary>
+    public static void MarkReview(string nodeDir, TenantId tenant, string id)
+    {
+        string mark = ReviewMarkFor(nodeDir, tenant, id);
+        Directory.CreateDirectory(Path.GetDirectoryName(mark)!);
+        File.WriteAllText(mark, string.Empty);
+    }
+
+    /// <summary>Whether job <paramref name="id"/> carries the review mark.</summary>
+    public static bool IsReview(string nodeDir, TenantId tenant, string id) => File.Exists(ReviewMarkFor(nodeDir, tenant, id));
+
+    /// <summary>Removes the review mark of job <paramref name="id"/> once its worktree is gone; a mark that cannot be removed stays for the next clean-up.</summary>
+    public static void ClearReview(string nodeDir, TenantId tenant, string id)
+    {
+        try
+        {
+            File.Delete(ReviewMarkFor(nodeDir, tenant, id));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // the mark only makes a later clean-up discard rather than commit; it never keeps a folder
+        }
+    }
+
+    // Spec 64 AC-19: a review run's leftover (the node stopped mid-run, the runner threw, its own forced remove failed) is removed with its
+    // local branch and nothing else: no commit, no push. Only the job's own worktree of its project is touched; otherwise it is kept.
+    private async Task<string?> DiscardReviewAsync(string folder, string id, CancellationToken ct)
+    {
+        var worktrees = new WorktreeRun(git);
+        if (ProjectOf(folder) is not { } project)
+        {
+            return File.Exists(Path.Join(folder, ".git")) ? "project not found" : "not a git worktree";
+        }
+
+        if (await worktrees.NotOursAsync(project, folder, id, ct).ConfigureAwait(false) is { } notOurs)
+        {
+            return notOurs;
+        }
+
+        if (await worktrees.DiscardAsync(project, folder, id, ct).ConfigureAwait(false) is { } failed)
+        {
+            return "remove: " + failed + " (review run: never committed or pushed)";
+        }
+
+        ClearReview(nodeDir, tenant, id);
+        return null;
     }
 
     private static string OneLine(string text) => text.Replace('\t', ' ').Replace('\r', ' ').Replace('\n', ' ');
@@ -266,4 +326,7 @@ internal sealed partial class LeftoverWorktrees(GitClient git, string nodeDir, T
 
     [LoggerMessage(Level = LogLevel.Information, Message = "leftover worktree of job {Id} removed; its work is on the origin")]
     private partial void LogCleaned(string id);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "leftover worktree of review job {Id} removed without a commit or a push")]
+    private partial void LogReviewDiscarded(string id);
 }

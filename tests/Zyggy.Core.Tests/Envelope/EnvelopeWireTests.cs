@@ -17,6 +17,9 @@ public sealed class EnvelopeWireTests
 
         // Spec 61 AC-12: the withdrawal of a claimed job.
         { EnvelopeType.Withdrawal, "withdrawal" },
+
+        // Spec 65 AC-22: the live record of a running job.
+        { EnvelopeType.Progress, "progress" },
     };
 
     public static TheoryData<EnvelopePriority, string> Priorities => new()
@@ -194,6 +197,27 @@ public sealed class EnvelopeWireTests
         back.Should().Be(member);
         Enum.GetValues<ItemRoute>().Should().HaveCount(2);
         EnvelopeWire.TryFromWire("OneDrive", out ItemRoute _).Should().BeFalse();
+    }
+
+    // Spec 64 Behavior 3: every mandate job kind, review included, has its wire string both ways; nothing else maps to review.
+    [Theory]
+    [InlineData(MandateJobKind.Brief, "brief")]
+    [InlineData(MandateJobKind.Build, "build")]
+    [InlineData(MandateJobKind.Verify, "verify")]
+    [InlineData(MandateJobKind.Correct, "correct")]
+    [InlineData(MandateJobKind.Merge, "merge")]
+    [InlineData(MandateJobKind.Release, "release")]
+    [InlineData(MandateJobKind.Deploy, "deploy")]
+    [InlineData(MandateJobKind.Review, "review")]
+    public void MandateJobKind_EveryMember_WireAndBack(MandateJobKind member, string wire)
+    {
+        // Act
+        (string Text, bool Ok, MandateJobKind Back) result = (EnvelopeWire.ToWire(member), EnvelopeWire.TryFromWire(wire, out MandateJobKind back), back);
+
+        // Assert
+        result.Should().Be((wire, true, member));
+        Enum.GetValues<MandateJobKind>().Should().HaveCount(8);
+        EnvelopeWire.TryFromWire("Review", out MandateJobKind _).Should().BeFalse();
     }
 
     [Fact]

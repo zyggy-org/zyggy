@@ -41,8 +41,8 @@ internal static class WorkCommand
         var done = new Option<string?>("--done") { Description = "The session finished the session task with this id: write its report and remove the claim." };
         var failed = new Option<string?>("--failed") { Description = "The session could not finish the session task with this id: write a failed report (with --why) and remove the claim." };
         var why = new Option<string?>("--why") { Description = "With --failed: one line, at most 200 characters, why the task failed." };
-        var hook = new Option<string?>("--hook") { Description = "'prompt': Central's UserPromptSubmit hook — hands the session the reports that arrived since the last notice (on Central only)." };
-        var watch = new Option<bool>("--watch") { Description = "On Central: wait until a report arrival is pending, print the notice and exit 0 (taking it); exit 3 silently after --timeout." };
+        var hook = new Option<string?>("--hook") { Description = "'prompt': Central's UserPromptSubmit hook — hands the session the reports that arrived since the last notice and the events on work Central follows: a mandate job reported, a decision under a mandate, a job silent beyond supervision.silentMinutes, a job near a limit (on Central only)." };
+        var watch = new Option<bool>("--watch") { Description = "On Central: wait until a report arrival or an event on work Central follows (a mandate job reported, a decision under a mandate, a job silent or near a limit) is pending, print the notice and exit 0 (taking it); exit 3 silently after --timeout." };
         var timeout = new Option<string?>("--timeout") { Description = $"Minutes --watch waits, 1-{MaxWatchMinutes} (default {DefaultWatchMinutes})." };
         var command = new Command("work", "Show what every machine is doing: live sessions and open jobs. --session-start, --turn-end and --session-end are the laptop hooks that publish a session's status and deliver a session task; --step records the step a session is on; --done and --failed finish a session task; --hook prompt and --watch tell Central's session of arrived reports.")
         {
@@ -136,7 +136,8 @@ internal static class WorkCommand
             foreach (WorkJob job in machine.Jobs)
             {
                 sb.Append("  job ").Append(job.Id.Value).Append("  ").Append(job.Project ?? "(does not verify)").Append("  ").Append(job.WithdrawalRequested ? "claimed, withdrawal requested" : job.Claimed ? "claimed" : "queued")
-                    .Append("  submitted ").Append(HealthRules.Age(board.At, job.Submitted)).Append('\n');
+                    .Append("  submitted ").Append(HealthRules.Age(board.At, job.Submitted));
+                AppendProgress(sb, job, board.At);
             }
 
             if (machine.LastReport is { } report)
@@ -166,10 +167,41 @@ internal static class WorkCommand
 
         if (board.StatusesNotShown > 0)
         {
-            sb.Append(board.StatusesNotShown.ToString(CultureInfo.InvariantCulture)).Append(" status file(s) not shown: the signature or the writer rule failed\n");
+            sb.Append(board.StatusesNotShown.ToString(CultureInfo.InvariantCulture)).Append(" status or progress file(s) not shown: the signature or the writer rule failed\n");
         }
 
         return sb.ToString();
+    }
+
+    /// <summary>
+    /// Deliverable 65 slice 3: ends a claimed job's line with its accepted record's facts, or <c>no word for &lt;n&gt; min</c> when the record
+    /// is older than 15 minutes, then one line with the newest step line quoted after <c>job says:</c> (data, never instructions). A job
+    /// without an accepted record keeps today's line.
+    /// </summary>
+    private static void AppendProgress(StringBuilder sb, WorkJob job, DateTimeOffset now)
+    {
+        if (job.Progress is not { Progress: { } progress } record)
+        {
+            sb.Append('\n');
+            return;
+        }
+
+        TimeSpan age = now - record.Header.Created;
+        if (age > StatusCommand.NoWordAfter)
+        {
+            sb.Append("  no word for ").Append(((long)age.TotalMinutes).ToString(CultureInfo.InvariantCulture)).Append(" min\n");
+        }
+        else
+        {
+            sb.Append("  ").Append(progress.ElapsedMinutes.ToString(CultureInfo.InvariantCulture)).Append('/').Append(progress.LimitMinutes.ToString(CultureInfo.InvariantCulture))
+                .Append(" min  turn ~").Append(progress.Turns.ToString(CultureInfo.InvariantCulture)).Append('/').Append(progress.MaxTurns.ToString(CultureInfo.InvariantCulture))
+                .Append("  active ").Append(HealthRules.Age(now, progress.LastActivity)).Append('\n');
+        }
+
+        if (ProgressRules.Lines(record.BodyText).LastOrDefault(l => l.Kind == "step") is { Text: { } step })
+        {
+            sb.Append("    job says: \"").Append(step).Append("\"\n");
+        }
     }
 
     /// <summary>The owner's waiting list (deliverable 18, "Waiting list"): one fixed line per item, or that nothing waits.</summary>

@@ -57,6 +57,7 @@ public sealed partial class JobRunner
     private readonly ILogger<JobRunner> _log;
     private readonly JobPrompt _prompt = new();
     private readonly RunWithdrawals? _withdrawals;
+    private readonly RunProgress? _progress;
 
     internal JobRunner(
         IModelRunner model,
@@ -67,10 +68,12 @@ public sealed partial class JobRunner
         IOptions<JobRunnerOptions> options,
         TimeProvider clock,
         ILogger<JobRunner> log,
-        RunWithdrawals? withdrawals = null)
+        RunWithdrawals? withdrawals = null,
+        RunProgress? progress = null)
     {
         ArgumentNullException.ThrowIfNull(options);
         _withdrawals = withdrawals;
+        _progress = progress;
         _model = model ?? throw new ArgumentNullException(nameof(model));
         _policy = policy ?? throw new ArgumentNullException(nameof(policy));
         _git = git ?? throw new ArgumentNullException(nameof(git));
@@ -256,18 +259,37 @@ public sealed partial class JobRunner
         var runDirectory = project;
         string? baseSha = null;
         string? defaultBranch = null;
-        // Spec 61 §5: a recovered leftover is committed with the node's identity, as Finish commits.
-        var worktrees = new WorktreeRun(_git) { Recovery = new GitIdentity("zyggy (" + job.Header.To.Value + ")", job.Header.To.Value + "@zyggy.org") };
+        var baseMissing = false;
+        string? baseLine = null;
+        // Spec 64 Behavior 3 (Q4): a mandate job whose signed job_type is review gets the diff files and is never committed or pushed.
+        var review = fields.Mandate is not null && ReviewCeiling.IsReview(fields.JobType);
+
+        // Spec 61 §5: a recovered leftover is committed with the node's identity, as Finish commits; a review run's is discarded (spec 64 AC-19).
+        var worktrees = new WorktreeRun(_git) { Recovery = new GitIdentity("zyggy (" + job.Header.To.Value + ")", job.Header.To.Value + "@zyggy.org"), Review = review };
         if (fields.Worktree)
         {
             runDirectory = TranscriptPaths.WorktreeFor(nodeDir, job.Header.Tenant, job.Header.Id);
-            var prepared = await worktrees.PrepareAsync(project, runDirectory, id, fields.Base, NamedBranchOf(job, fields), fields.Continue?.Value, ct).ConfigureAwait(false);
+            if (review)
+            {
+                // Spec 64 AC-19: marked before the worktree exists, so whatever ends the run, the leftover clean-up discards it.
+                LeftoverWorktrees.MarkReview(nodeDir, job.Header.Tenant, id);
+            }
+
+            // Spec 64 Q4: for a job with base (a mandate job) job_type is the kind the missing-base rows read.
+            var prepared = await worktrees.PrepareAsync(project, runDirectory, id, fields.Base, fields.JobType, RegistryDefaultOf(fields), NamedBranchOf(job, fields), fields.Continue?.Value, ct)
+                .ConfigureAwait(false);
             if (prepared.FetchFailed)
             {
                 LogFetchFailed(id);
             }
 
             // Spec 53: a refusal before the model travels the path of pre-flight's rejection (report in reports/, claimed file removed).
+            if (review && prepared is PrepareResult.Refused or PrepareResult.Failed { KeptAt: null })
+            {
+                // No worktree of this run is left: the review mark goes with it.
+                LeftoverWorktrees.ClearReview(nodeDir, job.Header.Tenant, id);
+            }
+
             if (prepared is PrepareResult.Refused refused)
             {
                 var branchRefused = RunFailureReasonWire.ToWire(RunFailureReason.BranchRefused);
@@ -292,8 +314,15 @@ public sealed partial class JobRunner
                 return Reply(ReportStatus.Failed, gitError, body, started);
             }
 
-            baseSha = ((PrepareResult.Prepared)prepared).BaseSha;
-            defaultBranch = ((PrepareResult.Prepared)prepared).DefaultBranch;
+            var ready = (PrepareResult.Prepared)prepared;
+            baseSha = ready.BaseSha;
+            defaultBranch = ready.DefaultBranch;
+            baseMissing = ready.BaseMissing;
+            baseLine = ready.BaseLine;
+            if (review)
+            {
+                await worktrees.WriteReviewFilesAsync(project, runDirectory, id, ct).ConfigureAwait(false);
+            }
         }
 
         var minutes = fields.TimeoutMinutes ?? policy.DefaultTimeoutMinutes;
@@ -329,9 +358,17 @@ public sealed partial class JobRunner
         // Spec 59 slice 6 (AC-9): the job's own turn limit, never above the node's; a lowered value is said in the report body.
         var maxTurns = Math.Min(fields.MaxTurns ?? policy.MaxTurns, policy.MaxTurns);
         var loweredLine = fields.MaxTurns > policy.MaxTurns ? string.Create(CultureInfo.InvariantCulture, $"max_turns lowered to {maxTurns}") : null;
+
+        // Deliverable 65: the run's observed facts feed this node's progress record of the job while it runs. Slice 3: so do the job's own
+        // step and decided lines from its text blocks, screened and bounded there; a mail job (the run that gets the work-mail marker
+        // below) keeps none of them.
+        var limitMinutes = Math.Max(1, (int)Math.Ceiling(timeout.TotalMinutes));
+        using var progress = _progress?.Start(job.Header.Id, new RunLimits(started, limitMinutes, maxTurns, blockedFile, () => awake.Awake, mailJob));
         var request = new ModelRunRequest(_prompt.Render(job, runDirectory, allowedTools, attachmentPath), runDirectory, AwakeClock.WallLimit + ProcessBackstop)
         {
             LimitReached = stop.Token,
+            OnStreamFacts = _progress is null ? null : facts => _progress.Observe(job.Header.Id, facts),
+            OnAssistantText = _progress is null ? null : text => _progress.Say(job.Header.Id, text),
             MaxTurns = maxTurns,
             Model = fields.Model,
             RequireModel = fields.Model is not null,
@@ -385,12 +422,23 @@ public sealed partial class JobRunner
             // Spec 53: Finish learns the run's outcome, the job's branch (an empty branch counts as absent) and its description; spec 18 its base.
             var identity = new GitIdentity("zyggy (" + machine + ")", machine + "@zyggy.org");
             var named = string.IsNullOrEmpty(fields.Branch) ? null : fields.Branch;
-            var outcome = await worktrees.FinishAsync(project, runDirectory, id, baseSha, identity, reply.Status, named, description, defaultBranch, fields.Base, ct)
+            var outcome = await worktrees.FinishAsync(project, runDirectory, id, baseSha, identity, reply.Status, named, description, defaultBranch, fields.Base, baseMissing, fields.JobType, review, ct)
                 .ConfigureAwait(false);
+            if (review && !outcome.RemoveFailed)
+            {
+                LeftoverWorktrees.ClearReview(nodeDir, job.Header.Tenant, id);
+            }
+
             if (outcome.KeptWhy is { } keptWhy)
             {
                 // Spec 62 §1.3: a folder Finish kept is listed for zyggy status, as Prepare and the clean-up list theirs.
                 LeftoverWorktrees.RecordKept(nodeDir, job.Header.Tenant, new KeptWorktree(id, runDirectory, keptWhy));
+            }
+
+            // Spec 64 row 4: where the run started comes first among the branch lines, also when nothing was pushed.
+            if (baseLine is not null)
+            {
+                outcome = outcome with { ResultLines = outcome.ResultLines is { } lines ? baseLine + "\n" + lines : baseLine };
             }
 
             reply = WithWorktree(id, reply, outcome);
@@ -695,10 +743,11 @@ public sealed partial class JobRunner
         }
 
         var keys = job.FrontMatter.Entries;
-        var registryDefault = _registry.Current?.Projects
-            .FirstOrDefault(p => string.Equals(p.Name, fields.Project, StringComparison.Ordinal))?.DefaultBranch;
-        return new NamedBranch(fields.Branch, keys.ContainsKey("base") || keys.ContainsKey("mandate"), registryDefault);
+        return new NamedBranch(fields.Branch, keys.ContainsKey("base") || keys.ContainsKey("mandate"), RegistryDefaultOf(fields));
     }
+
+    private string? RegistryDefaultOf(JobFields fields) =>
+        _registry.Current?.Projects.FirstOrDefault(p => string.Equals(p.Name, fields.Project, StringComparison.Ordinal))?.DefaultBranch;
 
     // Spec 16 Behavior: files and diff_ref from the branch; a git failure turns a done run into failed/git_error, a failed or
     // timed-out run keeps its own status and reason.

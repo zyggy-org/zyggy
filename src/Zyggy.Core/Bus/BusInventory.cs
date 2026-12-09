@@ -159,7 +159,47 @@ public sealed partial class BusInventory
             AttachedBytes = File.Exists(newestAttachment) ? new FileInfo(newestAttachment).Length : null,
             JobEnvelope = jobEnvelope?.Type == EnvelopeType.Job ? jobEnvelope : null,
             Withdrawals = PendingWithdrawalsOf(id),
+            Progress = state == TraceState.Claimed && where is not null ? await ProgressOfAsync(id, where, ct).ConfigureAwait(false) : null,
         };
+    }
+
+    /// <summary>
+    /// Deliverable 65: the newest accepted <c>progress</c> record about <paramref name="id"/> in <paramref name="holder"/>'s <c>progress/</c>
+    /// folder, the machine that holds the job's claim (BR-6).
+    /// </summary>
+    private async Task<Envelope.Envelope?> ProgressOfAsync(EnvelopeId id, MachineName holder, CancellationToken ct)
+    {
+        foreach ((string path, EnvelopeId file) in Envelopes(BusPaths.Progress(_me.Tenant, holder)).OrderByDescending(f => f.Id.Value, StringComparer.Ordinal))
+        {
+            byte[] bytes = await File.ReadAllBytesAsync(BusPaths.Resolve(_root, path), ct).ConfigureAwait(false);
+            if (EnvelopeParser.PeekHeader(bytes)?.InReplyTo != id)
+            {
+                continue;
+            }
+
+            if (await AcceptedProgressAsync(bytes, file, holder, ct).ConfigureAwait(false) is { } accepted)
+            {
+                return accepted;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Deliverable 65 (BR-6): the record when it verifies, its file name is its id, its type is <c>progress</c> and <c>from</c> is
+    /// <paramref name="folder"/>, the machine whose folder holds it; otherwise <see langword="null"/>. Whether that machine holds the job's
+    /// claim is the caller's check.
+    /// </summary>
+    private async Task<Envelope.Envelope?> AcceptedProgressAsync(byte[] bytes, EnvelopeId file, MachineName folder, CancellationToken ct)
+    {
+        EnvelopeResult result = await _signer.ParseAndVerifyAsync(bytes, _me.Tenant, ct).ConfigureAwait(false);
+        return result.IsAccepted
+            && result.Envelope!.Type == EnvelopeType.Progress
+            && result.Envelope.Header.Id == file
+            && result.Envelope.Header.From == folder
+            ? result.Envelope
+            : null;
     }
 
     /// <summary>Spec 61 slice 5: every withdrawal in any machine's <c>withdrawals/</c> whose <c>in_reply_to</c> is <paramref name="id"/>, oldest first.</summary>

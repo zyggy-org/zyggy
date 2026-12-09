@@ -171,6 +171,7 @@ public static class ServiceCollectionExtensions
                 {
                     RecallReach = node.RecallReach,
                     PrincipalDirectory = memory?.PrincipalDirectory,
+                    SilentMinutes = node.Supervision.SilentMinutes,
                 },
                 sp.GetRequiredService<TimeProvider>(),
                 log,
@@ -304,6 +305,7 @@ public static class ServiceCollectionExtensions
                 Done = string.IsNullOrEmpty(nodeDir) ? null : new ReportedDone(nodeDir, identity.Tenant),
                 Running = string.IsNullOrEmpty(nodeDir) ? null : new RunningJobs(nodeDir, identity.Tenant),
                 Withdrawals = sp.GetService<RunWithdrawals>(),
+                Progress = sp.GetService<RunProgress>(),
                 // Spec 61 §5: only the job runner's listener (the node) cleans its leftover worktrees.
                 Leftovers = string.IsNullOrEmpty(nodeDir) || sp.GetService<RunWithdrawals>() is null
                     ? null
