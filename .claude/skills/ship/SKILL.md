@@ -1,6 +1,6 @@
 ---
 name: ship
-description: "Use right after the owner approves a finished feature (the final review's report) or a bugfix, or says 'release'. Ships it end to end without further questions: push, PR to main with CI green, merge, version tag, tag CI green, package and publish the GitHub release, instance pin, upgrade Central and this laptop, run the spec's owner-run checks, record the evidence. Stops only on a red step or a step it cannot do, and then hands the owner exact commands."
+description: "Use right after the owner approves a finished feature (the final review's report) or a bugfix, or says 'release'. Ships it end to end without further questions: dev pushed, the pull request from dev to main with CI green, merged, version tag on main, tag CI green, package and publish the GitHub release, instance pin, upgrade Central and this laptop, run the spec's owner-run checks, record the evidence. Stops only on a red step or a step it cannot do, and then hands the owner exact commands."
 argument-hint: "What is being released, e.g. 'the discovery registry' or 'fix for context stdin'"
 ---
 
@@ -10,31 +10,34 @@ The release is the step after the spec-driven workflow's final review (`.claude/
 
 **In a Zyggy job run** (`ZYGGY_JOB` set; `CLAUDE.md` § Job runs) the job's TASK asking for the release is the owner's approval, and every step below runs without a prompt. There is no one to confirm a hand-off: put each step you cannot do into the REPORT as exact commands and carry on with the steps after it that do not depend on it. Never stop or restart the Node running the job; upgrade this machine last, started detached after the report (step 5), and the REPORT says it is scheduled.
 
+**The branch flow** (the owner's, since 2026-12-11; `CLAUDE.md` § Project settings, Working branch): work lands on `dev`; a feature branch is optional, carries a title and is merged into `dev` by Claude without a pull request; `dev` reaches `main` only through a pull request Claude opens; a release is made from `main`. Claude never commits or pushes `main`.
+
 This repository is public: release notes, scripts and commits carry placeholders only; machine names, the VM, resource group and instance values come from the private instance repository and auto-memory, never from this file.
 
 ## Never
 
-- force-push, push to `main` directly, delete or move a published tag, re-cut a published release (a broken release gets a new PATCH version);
+- force-push, push to `main` directly, rewrite `dev`'s pushed history (amend, rebase, reset), delete or move a published tag, re-cut a published release (a broken release gets a new PATCH version);
 - release with a red check, a warning, or an acceptance criterion the reviewer reported as not met;
 - commit secrets, or upload anything but the four release assets.
 
 ## 0. Preconditions
 
-- Every slice committed on the spec's branch (`feature/<NN>-<short-name>`, the fix on `fix/<short-name>`, or the job's `zyggy/<job-id>` branch), working tree clean, the feature gate green (`node .claude/hooks/verify.mjs --feature`).
+- Every slice committed and on `dev`: work done on a feature branch (`feature/<NN>-<short-name>`, a fix on `fix/<short-name>`) or on a job's branch (today `zyggy/<job-id>`, named by the node until spec 67's titled branches are built) is first merged into `dev` without a pull request (`git switch dev`, `git merge --no-ff <branch>`; from a job's worktree, merge `origin/dev` into the job's branch and `git push origin HEAD:dev`). Working tree clean, the feature gate green on `dev` (`node .claude/hooks/verify.mjs --feature`).
 - Feature: the final review ran (`new-feature` step 5): the code analysis clean on the changed code, `spec-reviewer` reported every acceptance criterion met (or the owner accepted the exceptions), and the owner approved.
-- `git log origin/main` — another session may have moved `main`; merge it into the branch and re-run the Verification Commands if it did.
+- `git fetch`, then `git log dev..origin/main` — a hotfix may have moved `main`; merge `origin/main` into `dev` and re-run the Verification Commands if it did.
+- `git log origin/main..dev` — `dev` may hold other accepted work besides this release; the release ships all of it, and the notes say so.
 
-## 1. Merge
+## 1. Merge `dev` into `main` by pull request
 
-1. `git push -u origin <branch>`.
-2. `gh pr create --base main` — title in plain words, body: what changed, the spec link, the reviewer's verdict, then the PR attribution line.
-3. `gh pr checks <n> --watch` — all green. Then `gh pr merge <n> --merge --delete-branch`. Branch protection refusing the merge → hand it to the owner.
+1. `git push origin dev` (never a force-push).
+2. `gh pr list --base main --head dev --state open` — reuse the open pull request from `dev` to `main` when there is one (edit its title and body); otherwise `gh pr create --base main --head dev` — title in plain words, body: what changed, the spec link, the reviewer's verdict, then the PR attribution line.
+3. `gh pr checks <n> --watch` — all green. Then `gh pr merge <n> --merge` (never `--delete-branch`: `dev` stays). Branch protection refusing the merge → hand it to the owner. Only the owner's release approval (or a job TASK that carries it) merges this pull request; without it the pull request stays open for the owner.
 
 ## 2. Tag
 
 The guard (`.claude/hooks/guard.mjs`) refuses every `git commit` and `git push` while `main` is checked out, so the tag is made on `origin/main` without switching to it:
 
-1. `git fetch origin --tags`, still on the merged branch (or `docs/release-v<x.y.z>`, created from `origin/main`).
+1. `git fetch origin --tags`, still on `dev`.
 2. Next version from the latest `v*` tag, SemVer pre-1.0: a deliverable → MINOR, a fix → PATCH. Say which and why in the report.
 3. `git tag -a v<x.y.z> origin/main -m "Release v<x.y.z> — <feature in words>"` and `git push origin v<x.y.z>`.
 4. Watch the tag's CI run (`gh run list --branch v<x.y.z>`, `gh run watch <id>`): both runners green, including the smoke step. Copy the `instance/zyggy.json` notice line the run prints.
@@ -62,5 +65,5 @@ Follow `zyggy-core/runbooks/install-node.md` "Upgrade" and the operating facts i
 
 1. Run the spec's owner-run checks you can run yourself (for example a `zyggy submit` round trip, `zyggy status`, a `discover --dry-run`), and quote the evidence.
 2. Ask the `project-manager` agent to flip the roadmap entry to Done.
-3. On a branch `docs/release-v<x.y.z>` from `origin/main`: add "<date>: shipped" to the spec's Status with the release version, tag CI run, Central and laptop versions, live-check evidence and what is left for the owner, plus the roadmap change; commit, push, PR, merge (a docs-only change runs no CI). Never push `main` directly.
+3. On `dev` (merge `origin/main` into it first, so the release's merge commit is in `dev`): add "<date>: shipped" to the spec's Status with the release version, tag CI run, Central and laptop versions, live-check evidence and what is left for the owner, plus the roadmap change; commit and push `dev`. It reaches `main` with the next pull request from `dev`; no pull request of its own. Never push `main` directly.
 4. Report in plain words: version, what shipped, where it runs, the evidence, and anything handed to the owner — with the approval report (`CLAUDE.md` § Project settings, Approval reports): the release chain merge → tag → GitHub release → pin → Central → laptop with each step's state and evidence, and the machines now on the new version.
