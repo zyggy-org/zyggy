@@ -1,6 +1,7 @@
 {
   "specsDir": "_specs",
   "protectedBranches": ["main"],
+  "workingBranch": "dev",
   "allowOnProtected": ["_specs/", ".claude/", "CLAUDE.md"],
   "verify": {
     "shell": null,
