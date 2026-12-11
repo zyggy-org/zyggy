@@ -2,11 +2,8 @@ using System.Text.Json;
 
 using Microsoft.Extensions.Logging;
 
-using NSubstitute;
-
 using Zyggy.Core.Configuration;
 using Zyggy.Core.Reminders;
-using Zyggy.Core.Supervision;
 using Zyggy.Core.Tests.Infrastructure;
 using Zyggy.Core.Tests.M365;
 
@@ -30,21 +27,9 @@ public sealed class FollowUpReplyCheckTests : IDisposable
 
     private readonly GraphFixture _graph = new(retries: 0);
 
-    private readonly INotifier _notifier = Substitute.For<INotifier>();
-
     private readonly RecordingLogger<FollowUpBounceCheck> _log = new();
 
-    private readonly List<OwnerNotice> _sent = [];
-
-    public FollowUpReplyCheckTests()
-    {
-        _notifier.NotifyAsync(Arg.Any<OwnerNotice>(), Arg.Any<CancellationToken>()).Returns(call =>
-        {
-            _sent.Add(call.Arg<OwnerNotice>());
-            return Task.CompletedTask;
-        });
-        _graph.Stub.Always("GET", NdrRoute, 200, Empty);
-    }
+    public FollowUpReplyCheckTests() => _graph.Stub.Always("GET", NdrRoute, 200, Empty);
 
     public void Dispose()
     {
@@ -79,7 +64,7 @@ public sealed class FollowUpReplyCheckTests : IDisposable
     private int NdrReads => _graph.Stub.To("REPORT").Count();
 
     private FollowUpBounceCheck Check(int bounceWindowHours = 48) =>
-        new(_graph.Reader, _notifier, _graph.Clock, _harness.Environment, ReminderHarness.FindTimeZone,
+        new(_graph.Reader, _graph.Clock, _harness.Environment, ReminderHarness.FindTimeZone,
             new FollowUpSettings { Enabled = true, BounceWindowHours = bounceWindowHours }, _log, TimeSpan.FromMilliseconds(200));
 
     private async Task RunAtAsync(FollowUpBounceCheck check, DateTimeOffset utc)
@@ -88,11 +73,11 @@ public sealed class FollowUpReplyCheckTests : IDisposable
         await check.RunAsync(TestContext.Current.CancellationToken);
     }
 
-    // AC-21: a message in the conversation from a recipient (to or cc, any case), received after the send → replied, closed, no notice.
+    // AC-21: a message in the conversation from a recipient (to or cc, any case), received after the send → replied, closed, untold.
     [Theory]
     [InlineData("Carol@example.org")]
     [InlineData("dave@example.org")]
-    public async Task Run_ReplyFromARecipient_RepliedNoNotice(string from)
+    public async Task Run_ReplyFromARecipient_RepliedUntold(string from)
     {
         // Arrange
         Seed(Item());
@@ -102,8 +87,8 @@ public sealed class FollowUpReplyCheckTests : IDisposable
         await RunAtAsync(Check(), Utc(30, 15));
 
         // Assert
-        new { State = Stored()["state"], Closed = Stored().GetValueOrDefault("closed"), Notices = _sent.Count }
-            .Should().BeEquivalentTo(new { State = "replied", Closed = "2026-09-30T15:00:00Z", Notices = 0 });
+        new { State = Stored()["state"], Closed = Stored().GetValueOrDefault("closed"), Told = Stored().GetValueOrDefault("told") }
+            .Should().BeEquivalentTo(new { State = "replied", Closed = "2026-09-30T15:00:00Z", Told = (string?)null });
     }
 
     // AC-21: a message from someone not among the recipients, or received before the send (the sent copy itself is from the owner), is no reply.
@@ -124,9 +109,9 @@ public sealed class FollowUpReplyCheckTests : IDisposable
         Stored()["state"].Should().Be("watching");
     }
 
-    // AC-21: no reply when the days have passed → no_reply, told once with the fixed line.
+    // AC-21; spec 67 AC-18: no reply when the days have passed → no_reply, told at that change and never again.
     [Fact]
-    public async Task Run_DaysPassedNoReply_NoReplyToldOnce()
+    public async Task Run_DaysPassedNoReply_NoReplyToldAtTheChange()
     {
         // Arrange
         Seed(Item(extra: Watch + ""","checked":"2026-10-05T09:00:00Z" """));
@@ -138,11 +123,8 @@ public sealed class FollowUpReplyCheckTests : IDisposable
         await RunAtAsync(check, Utc(5, 11));
 
         // Assert
-        new { State = Stored()["state"], Notices = _sent.Select(n => n.Subject + "|" + string.Join('|', n.Lines)) }.Should().BeEquivalentTo(new
-        {
-            State = "no_reply",
-            Notices = new[] { "Zyggy: 1 item for you|Mail follow-up F1: no reply in 5 days (sent Wed 30 Sep 12:00).|" + ReminderDueNotices.LastLine },
-        });
+        new { State = Stored()["state"], Told = Stored().GetValueOrDefault("told") }
+            .Should().BeEquivalentTo(new { State = "no_reply", Told = "2026-10-05T10:00:00Z" });
     }
 
     // AC-21: before the days have passed, no reply keeps watching, untold.
@@ -157,7 +139,7 @@ public sealed class FollowUpReplyCheckTests : IDisposable
         await RunAtAsync(Check(), Utc(5, 9));
 
         // Assert
-        new { State = Stored()["state"], Notices = _sent.Count }.Should().BeEquivalentTo(new { State = "watching", Notices = 0 });
+        new { State = Stored()["state"], Told = Stored().GetValueOrDefault("told") }.Should().BeEquivalentTo(new { State = "watching", Told = (string?)null });
     }
 
     // AC-21: with a reply watch ahead, the end of the bounce window does not close the follow-up.
@@ -240,8 +222,8 @@ public sealed class FollowUpReplyCheckTests : IDisposable
         await RunAtAsync(check, Utc(5, 11));
 
         // Assert
-        new { State = Stored()["state"], Errors = _log.AtLevel(LogLevel.Error).Count(), Notices = _sent.Count }
-            .Should().BeEquivalentTo(new { State = "watching", Errors = 1, Notices = 0 });
+        new { State = Stored()["state"], Errors = _log.AtLevel(LogLevel.Error).Count(), Told = Stored().GetValueOrDefault("told") }
+            .Should().BeEquivalentTo(new { State = "watching", Errors = 1, Told = (string?)null });
     }
 
     // AC-21: a reply on the conversation's second page counts (pages followed under the mailbox).

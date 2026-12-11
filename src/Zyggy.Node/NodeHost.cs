@@ -18,7 +18,6 @@ using Zyggy.Core.Processes;
 using Zyggy.Core.Registry;
 using Zyggy.Core.Reminders;
 using Zyggy.Core.Setup;
-using Zyggy.Core.Supervision;
 using Zyggy.Core.Tenancy;
 
 namespace Zyggy.Node;
@@ -210,27 +209,25 @@ public static class NodeHost
                 logger.ForContext<NodeHostMarker>().Warning("supervisor: off, supervision.enabled is false");
             }
 
-            // Spec 46 slice 6: Central's due check tells the owner of a due reminder through the owner mail of deliverable 18 (INotifier,
-            // registered by AddBusPickup when Central has an M365 instance); reminders.enabled false means no check at all. Slice 9: with
-            // followups.enabled the same timer runs the follow-up check (locate the sent copy, find its NDR, tell the owner).
+            // Spec 46 slice 6: Central's due check moves a reminder to due at its time; reminders.enabled false means no check at all.
+            // Spec 67 (D4): no owner mail, so it runs with or without an M365 instance. Slice 9: with followups.enabled and an M365
+            // instance the same timer runs the follow-up check (locate the sent copy, find its NDR, mark what ended badly as told).
             if (configuration.Reminders.Enabled)
             {
                 IReadOnlyDictionary<string, string?> reminderEnvironment = environment;
                 TimeOnly dayNotifyAt = configuration.Reminders.DayNotifyAt;
                 FollowUpSettings followUps = configuration.FollowUps;
+                bool instance = environment.TryGetValue("ZYGGY_INSTANCE_DIR", out string? instanceDir) && !string.IsNullOrEmpty(instanceDir);
                 builder.Services.AddSingleton<IHostedService>(sp => new ReminderNoticeTimer(
-                    sp.GetService<INotifier>() is { } notifier
-                        ? new ReminderDueNotices(
-                            notifier,
-                            sp.GetRequiredService<TimeProvider>(),
-                            reminderEnvironment,
-                            TimeZoneInfo.FindSystemTimeZoneById,
-                            dayNotifyAt,
-                            sp.GetRequiredService<ILogger<ReminderDueNotices>>())
-                        : null,
+                    new ReminderDueCheck(
+                        sp.GetRequiredService<TimeProvider>(),
+                        reminderEnvironment,
+                        TimeZoneInfo.FindSystemTimeZoneById,
+                        dayNotifyAt,
+                        sp.GetRequiredService<ILogger<ReminderDueCheck>>()),
                     sp.GetRequiredService<TimeProvider>(),
                     sp.GetRequiredService<ILogger<ReminderNoticeTimer>>(),
-                    followUps.Enabled && sp.GetService<INotifier>() is { } owner ? () => OpenFollowUps(sp, owner, reminderEnvironment, followUps) : null));
+                    followUps.Enabled && instance ? () => OpenFollowUps(sp, reminderEnvironment, followUps) : null));
             }
         }
         builder.Services.AddJobDispatcher();
@@ -298,18 +295,18 @@ public static class NodeHost
     internal static string LogDirectory(string nodeDir) => Path.GetFullPath(Path.Join(nodeDir, "logs"));
 
     /// <summary>
-    /// Spec 46 slice 9: Central's follow-up check over the instance's read-only Graph reader (metadata GETs only) and the owner mail; a
-    /// reader that does not open is the reason there is no check yet.
+    /// Spec 46 slice 9: Central's follow-up check over the instance's read-only Graph reader (metadata GETs only); a reader that does not
+    /// open is the reason there is no check yet.
     /// </summary>
     private static (FollowUpBounceCheck? Check, string? Error) OpenFollowUps(
-        IServiceProvider sp, INotifier owner, IReadOnlyDictionary<string, string?> environment, FollowUpSettings settings)
+        IServiceProvider sp, IReadOnlyDictionary<string, string?> environment, FollowUpSettings settings)
     {
         TimeProvider clock = sp.GetRequiredService<TimeProvider>();
         (Core.M365.Graph.IGraphReader? reader, string? error) = Core.Bus.ServiceCollectionExtensions.OpenGraphReader(
             environment, clock, sp.GetRequiredService<IProcessRunner>(), sp.GetRequiredService<ItemDriveOptions>());
         return reader is null
             ? (null, error)
-            : (new FollowUpBounceCheck(reader, owner, clock, environment, TimeZoneInfo.FindSystemTimeZoneById, settings, sp.GetRequiredService<ILogger<FollowUpBounceCheck>>()), null);
+            : (new FollowUpBounceCheck(reader, clock, environment, TimeZoneInfo.FindSystemTimeZoneById, settings, sp.GetRequiredService<ILogger<FollowUpBounceCheck>>()), null);
     }
 
     private static Serilog.Core.Logger CreateLogger(NodeConfiguration configuration, string logDirectory) =>

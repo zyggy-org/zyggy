@@ -42,6 +42,23 @@ public sealed class RemindVerbListTests : IDisposable
             "R1 due Sun 20 Dec 2026 (day) open: third\n"));
     }
 
+    // Spec 67 AC-18: a reminder an older node stored as notified reads due in the text list; --json and the store keep "notified".
+    [Theory]
+    [InlineData(false, "R1 due Sun 29 Nov 2026 09:00 (time) due: call acme\n")]
+    [InlineData(true, "notified")]
+    public async Task List_StoredNotified_TextSaysDueJsonKeepsTheStoredWord(bool json, string expected)
+    {
+        // Arrange
+        _harness.WriteStore("""{"schema":1,"next":2,"items":[{"id":"R1","text":"call acme","due_utc":"2026-11-29T08:00:00Z","due_local":"2026-11-29T09:00","kind":"time","state":"notified","created":"2026-11-28T10:00:00Z","changed":"2026-11-28T10:00:00Z","notified":"2026-11-29T08:00:00Z"}]}""");
+
+        // Act
+        var (_, console) = await _harness.RunAsync(json ? ["list", "--json"] : ["list"]);
+
+        // Assert
+        (json ? JsonDocument.Parse(console.Stdout).RootElement.GetProperty("state").GetString() : console.Stdout, _harness.Items()[0]["state"])
+            .Should().Be((expected, "notified"));
+    }
+
     // AC-3
     [Fact]
     public async Task List_Default_LeavesOutDoneAndCancelled()

@@ -47,19 +47,12 @@ public static class ServiceCollectionExtensions
 
         services.TryAddSingleton(new ItemDriveOptions());
 
-        // Deliverable 18 ("Mail", "Record"): with an M365 instance, Central's node mails the owner through Graph — the edge opened on the
-        // first send — and hands its decisions to the morning brief in the brief directory. Without one, neither exists.
+        // Deliverable 18 ("Record"): with an M365 instance, Central's node hands its decisions to the morning brief in the brief directory.
+        // Spec 67 (D4): no owner mail, so no notifier is registered.
         if (configuration.Environment is { } instance
             && instance.TryGetValue("ZYGGY_INSTANCE_DIR", out string? instanceDir) && !string.IsNullOrEmpty(instanceDir))
         {
             services.TryAddSingleton(new OwnerViewPaths(new BriefPaths(instance).Decided));
-            services.TryAddSingleton<INotifier>(sp =>
-            {
-                TimeProvider clock = sp.GetRequiredService<TimeProvider>();
-                IProcessRunner processes = sp.GetRequiredService<IProcessRunner>();
-                ItemDriveOptions driveOptions = sp.GetRequiredService<ItemDriveOptions>();
-                return new LazyNotifier(() => OpenMail(instance, clock, processes, driveOptions));
-            });
         }
 
         services.TryAddSingleton(sp =>
@@ -141,15 +134,7 @@ public static class ServiceCollectionExtensions
             JobRunnerOptions runs = sp.GetRequiredService<IOptions<JobRunnerOptions>>().Value;
             ILogger<SupervisorWake> log = sp.GetService<ILoggerFactory>()?.CreateLogger<SupervisorWake>() ?? NullLogger<SupervisorWake>.Instance;
             string nodeDir = runs.NodeDir ?? node.EffectiveNodeDir;
-            OwnerMailOptions mail = sp.GetService<IOptions<OwnerMailOptions>>()?.Value ?? new OwnerMailOptions();
-            OwnerNotifier? owner = sp.GetService<INotifier>() is { } notifier
-                ? new OwnerNotifier(
-                    notifier,
-                    sp.GetRequiredService<TimeProvider>(),
-                    Path.Join(nodeDir, "owner-mail.json"),
-                    sp.GetService<ILoggerFactory>()?.CreateLogger<OwnerNotifier>() ?? NullLogger<OwnerNotifier>.Instance,
-                    mail)
-                : null;
+            OwnerMailOptions owner = sp.GetService<IOptions<OwnerMailOptions>>()?.Value ?? new OwnerMailOptions();
             return new SupervisorWake(
                 sp.GetRequiredService<BusInventory>(),
                 sp.GetRequiredService<DecisionWriter>(),
@@ -176,40 +161,17 @@ public static class ServiceCollectionExtensions
                 sp.GetRequiredService<TimeProvider>(),
                 log,
                 sp.GetRequiredService<SettingsInUse>(),
-                owner,
                 sp.GetService<OwnerViewPaths>()?.DecidedFile,
-                mail);
+                owner);
         });
         services.TryAddSettingsInUse();
         return services;
     }
 
     /// <summary>
-    /// Spec 41 (plan A13, A14; founding spec §8 Graph-certificate row as amended by W41-12): the instance's M365 session and its Graph
-    /// reader with no throttling retries — the key read only by <see cref="GraphTokenClient"/>; the drive writer is never taken from the
-    /// parts. A load error is the "not configured" detail.
-    /// </summary>
-    /// <summary>
-    /// Deliverable 18 (D7; founding spec §8 m365 rule as amended): the owner mail over the instance's M365 session — the key read only by
-    /// <see cref="GraphTokenClient"/>, no throttling retries, the recipient the instance's own mailbox. A load error is the reason the send fails.
-    /// </summary>
-    private static (INotifier? Notifier, string? Error) OpenMail(
-        IReadOnlyDictionary<string, string?> environment, TimeProvider clock, IProcessRunner processes, ItemDriveOptions options)
-    {
-        var context = new M365VerbContext(environment, clock, TimeZoneInfo.FindSystemTimeZoneById, processes, options.GraphHandlerFactory?.Invoke(), options.CheckKeyOwnership);
-        (M365Session? session, _, string? error) = M365Session.Load(context, baseOnly: false);
-        if (session is null)
-        {
-            return (null, error ?? "the M365 configuration did not load");
-        }
-
-        GraphParts parts = session.CreateGraph(context, retries: 0);
-        return (new MailNotifier(parts.Tokens, parts.Http, session.Configuration.Mailbox), null);
-    }
-
-    /// <summary>
-    /// The instance's read-only Graph reader (spec 41 A13; spec 46 slice 9 for the node's follow-up check), no throttling retries; a load
-    /// error is the reason it is absent.
+    /// The instance's read-only Graph reader (spec 41 A13, A14; founding spec §8 Graph-certificate row as amended by W41-12; spec 46 slice 9
+    /// for the node's follow-up check): the key read only by <see cref="GraphTokenClient"/>, no throttling retries; the drive writer is
+    /// never taken from the parts. A load error is the reason it is absent.
     /// </summary>
     internal static (IGraphReader? Reader, string? Error) OpenGraphReader(
         IReadOnlyDictionary<string, string?> environment, TimeProvider clock, IProcessRunner processes, ItemDriveOptions options)

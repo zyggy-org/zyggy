@@ -51,8 +51,11 @@ internal sealed record Reminder(
     /// <summary><c>R&lt;n&gt; due &lt;weekday&gt; &lt;local due&gt; (&lt;day|time&gt;)</c>, the line <c>add</c> prints.</summary>
     public string DueLine => $"{Id} due {DueDisplay} ({ReminderWire.ToWire(Kind)})";
 
-    /// <summary>The line <c>list</c> and <c>change</c> print: the due line, the state and the text, then the reference.</summary>
-    public string ListLine => $"{DueLine} {ReminderWire.ToWire(State)}: {Text}" + (Ref is null ? string.Empty : $" (ref: {Ref})");
+    /// <summary>
+    /// The line <c>list</c> and <c>change</c> print: the due line, the state and the text, then the reference. A reminder an older node
+    /// stored as <c>notified</c> reads <c>due</c> (spec 67 BR-17); the store and <c>--json</c> keep the stored word.
+    /// </summary>
+    public string ListLine => $"{DueLine} {ReminderWire.ToWire(State == ReminderState.Notified ? ReminderState.Due : State)}: {Text}" + (Ref is null ? string.Empty : $" (ref: {Ref})");
 }
 
 /// <summary>The store's strings for kinds, states and times (spec 46 Storage).</summary>

@@ -3,14 +3,14 @@ using Zyggy.Core.Reminders;
 namespace Zyggy.Node;
 
 /// <summary>
-/// Spec 46 slice 6: Central's due check on the node service — one run at start (what came due while the node was down is told at once),
-/// then one a minute. Registered only on Central with <c>reminders.enabled</c>. Without an owner channel (no M365 instance on Central)
-/// there is no notice: the node logs once that notices are off and the brief still shows what is due. Slice 9: with
-/// <c>followups.enabled</c> the same tick then runs the follow-up check, over a Graph reader opened on its first run; a reader that does
-/// not open is logged once and tried again at the next tick.
+/// Spec 46 slice 6: Central's due check on the node service — one run at start (what came due while the node was down becomes due at
+/// once), then one a minute. Registered only on Central with <c>reminders.enabled</c>, with or without an M365 instance; nothing is sent
+/// (spec 67 BR-17): a due reminder is shown by <c>zyggy remind list</c> and the brief. Slice 9: with <c>followups.enabled</c> and an M365
+/// instance the same tick then runs the follow-up check, over a Graph reader opened on its first run; a reader that does not open is
+/// logged once and tried again at the next tick.
 /// </summary>
 internal sealed partial class ReminderNoticeTimer(
-    ReminderDueNotices? notices,
+    ReminderDueCheck check,
     TimeProvider clock,
     ILogger<ReminderNoticeTimer> logger,
     Func<(FollowUpBounceCheck? Check, string? Error)>? openFollowUps = null) : BackgroundService
@@ -25,20 +25,14 @@ internal sealed partial class ReminderNoticeTimer(
     /// <inheritdoc/>
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        if (notices is null)
-        {
-            LogNoticesOff();
-            return;
-        }
-
         try
         {
             while (true)
             {
-                await notices.RunAsync(stoppingToken).ConfigureAwait(false);
-                if (FollowUps() is { } check)
+                await check.RunAsync(stoppingToken).ConfigureAwait(false);
+                if (FollowUps() is { } followUps)
                 {
-                    await check.RunAsync(stoppingToken).ConfigureAwait(false);
+                    await followUps.RunAsync(stoppingToken).ConfigureAwait(false);
                 }
 
                 await Task.Delay(Tick, clock, stoppingToken).ConfigureAwait(false);
@@ -57,18 +51,15 @@ internal sealed partial class ReminderNoticeTimer(
             return _followUps;
         }
 
-        (FollowUpBounceCheck? check, string? error) = openFollowUps();
-        if (check is null && error != _openError)
+        (FollowUpBounceCheck? followUps, string? error) = openFollowUps();
+        if (followUps is null && error != _openError)
         {
             LogFollowUpsOff(error);
         }
 
         _openError = error;
-        return _followUps = check;
+        return _followUps = followUps;
     }
-
-    [LoggerMessage(Level = LogLevel.Warning, Message = "reminders: notices off, no M365 instance on this node (the brief still shows due reminders)")]
-    private partial void LogNoticesOff();
 
     [LoggerMessage(Level = LogLevel.Error, Message = "follow-ups: check off, the Graph reader did not open (tried again each minute): {Error}")]
     private partial void LogFollowUpsOff(string? error);

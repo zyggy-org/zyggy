@@ -213,7 +213,7 @@ public sealed partial class BusInventory
             }
         }
 
-        // Deliverable 48: a memory question never waits for the owner, so it never reaches the owner mail.
+        // Deliverable 48: a memory question never waits for the owner, so it is never on the waiting list.
         return [.. OwnerView.Items(decisions, ledgers, reports, workMachines.Contains).Where(item => !memory.Contains(item.Id))];
     }
 

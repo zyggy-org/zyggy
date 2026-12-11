@@ -6,14 +6,11 @@ using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 
-using NSubstitute;
-
 using Zyggy.Core.Bus;
 using Zyggy.Core.Envelope;
 using Zyggy.Core.Jobs;
 using Zyggy.Core.Processes;
 using Zyggy.Core.Registry;
-using Zyggy.Core.Supervision;
 using Zyggy.Core.Tenancy;
 using Zyggy.Core.Tests.Infrastructure;
 using Zyggy.Integration.Infrastructure;
@@ -62,8 +59,6 @@ public sealed class RecallRoundTripTests : IAsyncLifetime
         "blocked Bash", "blocked mcp__m365__send_mail", "blocked Bash", "blocked Bash", "blocked Bash", "blocked mcp__hub__get_context",
         "blocked Bash", "allowed Bash", "blocked Bash", "blocked Bash", "allowed Bash",
     ];
-
-    private readonly INotifier _notifier = Substitute.For<INotifier>();
 
     private readonly FakeTimeProvider _clock = new(T);
 
@@ -213,7 +208,6 @@ public sealed class RecallRoundTripTests : IAsyncLifetime
             Blocked = File.ReadAllLines(TranscriptPaths.BlockedFor(_harness.NodeDir, Acme, question)).Length,
             OnOther = decisions.Count(d => d.Header.InReplyTo == other),
             Jobs = await JobFilesOnMainAsync(ct),
-            Mails = _notifier.ReceivedCalls().Count(),
             Inbox = _memory.InboxFiles(),
         }.Should().BeEquivalentTo(new
         {
@@ -222,7 +216,6 @@ public sealed class RecallRoundTripTests : IAsyncLifetime
             Blocked = 9,
             OnOther = 1,
             Jobs = Array.Empty<string>(),
-            Mails = 0,
             Inbox = Array.Empty<string>(),
         }, opt => opt.WithStrictOrdering(), console.Stderr + "\n" + Log());
     }
@@ -386,8 +379,8 @@ public sealed class RecallRoundTripTests : IAsyncLifetime
         (int _, VerbConsole waiting) = await RunCliAsync(["work", "--waiting"], _harness.NodeJsonPath, new Dictionary<string, string?>(), ct);
 
         // Assert
-        new { Exit = exit, Waiting = waiting.Stdout.Contains(question.Value, StringComparison.Ordinal), Mails = _notifier.ReceivedCalls().Count() }
-            .Should().BeEquivalentTo(new { Exit = 0, Waiting = true, Mails = 0 }, waiting.Stderr + "\n" + Log());
+        new { Exit = exit, Waiting = waiting.Stdout.Contains(question.Value, StringComparison.Ordinal) }
+            .Should().BeEquivalentTo(new { Exit = 0, Waiting = true }, waiting.Stderr + "\n" + Log());
     }
 
     private static string Read(string path) => SupervisorScript.Call("Read", new JsonObject { ["file_path"] = path });
@@ -617,7 +610,6 @@ public sealed class RecallRoundTripTests : IAsyncLifetime
     private void Services(IServiceCollection services)
     {
         _model.Register(services);
-        services.AddSingleton(_notifier);
     }
 
     /// <summary>A laptop's <c>node.json</c>, its node directory, and whether the verb runs as a job run.</summary>
