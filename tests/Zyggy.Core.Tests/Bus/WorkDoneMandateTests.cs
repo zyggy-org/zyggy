@@ -52,6 +52,20 @@ public sealed class WorkDoneMandateTests
         paused.Should().BeFalse();
     }
 
+    // A report written at the very instant of the resume counts as before it.
+    [Fact]
+    public void Paused_ThreeFailuresTheLastAtTheResume_NotPaused()
+    {
+        // Arrange
+        MandateLedger ledger = Ledger(Failed(1), Failed(2), Failed(3)) with { Resumed = T0.AddMinutes(1) };
+
+        // Act
+        bool paused = ledger.Paused;
+
+        // Assert
+        paused.Should().BeFalse();
+    }
+
     private static MandateLedger Ledger(params MandateReportEntry[] reports) => new(MandateId, null, true, false, [], reports, null);
 
     private static MandateReportEntry WorkDone(int n) => Failed(n) with { Reason = "git_error", WorkDone = true };

@@ -92,7 +92,19 @@ public sealed class ReportWorkStatusTests
         EnvelopeResult result = EnvelopeParser.Parse(EnvelopeText.From(Golden.Md(Name)).WithValue(key, value).ToBytes(), Acme);
 
         // Assert
-        (result.Rejection?.Reason, result.Rejection?.Field).Should().Be((EnvelopeRejectionReason.InvalidField, "work_status"));
+        (result.Rejection?.Reason, result.Rejection?.Field, result.Rejection?.Detail)
+            .Should().Be((EnvelopeRejectionReason.InvalidField, "work_status", "field must be done, and only when status is not done"));
+    }
+
+    // A work_status that is not a scalar is refused, never read as absent.
+    [Fact]
+    public void Parse_WorkStatusAList_Refused()
+    {
+        // Act
+        EnvelopeResult result = EnvelopeParser.Parse(EnvelopeText.From(Golden.Md(Name)).WithValue("work_status", "[done]").ToBytes(), Acme);
+
+        // Assert
+        result.IsAccepted.Should().BeFalse();
     }
 
     [Fact]
@@ -105,13 +117,21 @@ public sealed class ReportWorkStatusTests
         (result.Rejection?.Reason, result.Rejection?.Field).Should().Be((EnvelopeRejectionReason.InvalidField, "work_status"));
     }
 
-    [Theory]
-    [InlineData(ReportStatus.Done, null, ReportStatus.Done)]
-    [InlineData(ReportStatus.Failed, "git_error", ReportStatus.Failed)]
-    public void CreateReport_WorkStatusBreaksItsRule_Throws(ReportStatus status, string? reason, ReportStatus work)
+    [Fact]
+    public void CreateReport_WorkStatusBesideStatusDone_Throws()
     {
         // Act
-        Action act = () => Model.CreateReport(Header, new ReportFields(status, reason, WorkStatus: work), ReadOnlyMemory<byte>.Empty);
+        Action act = () => Model.CreateReport(Header, new ReportFields(ReportStatus.Done, WorkStatus: ReportStatus.Done), ReadOnlyMemory<byte>.Empty);
+
+        // Assert
+        act.Should().Throw<ArgumentException>().Which.Message.Should().Be("work_status is done, and only on a report that is not done. (Parameter 'work_status')");
+    }
+
+    [Fact]
+    public void CreateReport_WorkStatusNotDone_Throws()
+    {
+        // Act
+        Action act = () => Model.CreateReport(Header, new ReportFields(ReportStatus.Failed, "git_error", WorkStatus: ReportStatus.Failed), ReadOnlyMemory<byte>.Empty);
 
         // Assert
         act.Should().Throw<ArgumentException>().Which.ParamName.Should().Be("work_status");
@@ -140,6 +160,86 @@ public sealed class ReportWorkStatusTests
 
         // Assert
         words.Should().Be("work done, housekeeping failed: git_error: " + new string('x', 189));
+    }
+
+    // The model's own text before the finish's lines is never the named line.
+    [Fact]
+    public void For_ModelTextThenGitError_NamesTheGitErrorLine()
+    {
+        // Act
+        string? words = WorkStatusWording.For(Fields, "summary: fine\ngit_error: push (refused)\n");
+
+        // Assert
+        words.Should().Be("work done, housekeeping failed: git_error: push (refused)");
+    }
+
+    // A work_status other than done is refused with its rule.
+    [Fact]
+    public void Parse_WorkStatusFailed_InvalidFieldWithItsRule()
+    {
+        // Act
+        EnvelopeResult result = EnvelopeParser.Parse(EnvelopeText.From(Golden.Md(Name)).WithValue("work_status", "failed").ToBytes(), Acme);
+
+        // Assert
+        result.Rejection!.Detail.Should().Be("field must be done, and only when status is not done");
+    }
+
+    // Only a branch line counts: a model line that says "not pushed" is not the finish's line.
+    [Fact]
+    public void For_ModelLineSaysNotPushed_NamesTheFinishLine()
+    {
+        // Act
+        string? words = WorkStatusWording.For(Fields, "summary: the docs were not pushed\nbranch zyggy/a kept locally, not pushed: push\n");
+
+        // Assert
+        words.Should().Be("work done, housekeeping failed: branch zyggy/a kept locally, not pushed: push");
+    }
+
+    // A line of exactly 200 characters is kept whole.
+    [Fact]
+    public void For_GitLineOf200Characters_KeptWhole()
+    {
+        // Arrange
+        string line = "git_error: " + new string('y', 189);
+
+        // Act
+        string? words = WorkStatusWording.For(Fields, line + "\n");
+
+        // Assert
+        words.Should().Be("work done, housekeeping failed: " + line);
+    }
+
+    // With no failure line and no reason the wording still names git_error.
+    [Fact]
+    public void For_NoFailureLineNoReason_NamesGitError()
+    {
+        // Act
+        string? words = WorkStatusWording.For(Fields with { Reason = null }, "summary: fine\n");
+
+        // Assert
+        words.Should().Be("work done, housekeeping failed: git_error");
+    }
+
+    // A reason other than git_error is named as it is.
+    [Fact]
+    public void For_NoFailureLineOtherReason_NamesTheReason()
+    {
+        // Act
+        string? words = WorkStatusWording.For(Fields with { Reason = "timeout" }, "summary: fine\n");
+
+        // Assert
+        words.Should().Be("work done, housekeeping failed: timeout");
+    }
+
+    // A branch line that was pushed is not a failure line.
+    [Fact]
+    public void For_BranchLineWithoutNot_Skipped()
+    {
+        // Act
+        string? words = WorkStatusWording.For(Fields, "branch zyggy/a pushed at 1, not  odd\n");
+
+        // Assert
+        words.Should().Be("work done, housekeeping failed: git_error");
     }
 
     [Theory]

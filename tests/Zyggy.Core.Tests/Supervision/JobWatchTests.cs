@@ -146,6 +146,21 @@ public sealed class JobWatchTests : IDisposable
         lines.Should().Equal("- job " + report.Job.Value + " on home-laptop reported work done, housekeeping failed: git_error: commit (fatal: lock): zyggy report " + report.Report.Value);
     }
 
+    // Spec 67 AC-6: a done report without work_status keeps its plain line, with nothing after the status.
+    [Fact]
+    public void Record_DoneReportWithoutReason_PlainLine()
+    {
+        // Arrange
+        WatchedReport report = Report(Now.AddMinutes(-3));
+        JobWatch.Record(File1, Input(reports: [report]), 15, Now);
+
+        // Act
+        string[] lines = [.. JobWatch.Take(File1).Select(l => l.Line)];
+
+        // Assert
+        lines.Should().Equal("- job " + report.Job.Value + " on home-laptop reported done: zyggy report " + report.Report.Value);
+    }
+
     // AC-25: the thresholds — silent at silentMinutes by activity or by the record's age, near at 80 % of time or turns; one before, not.
     [Theory]
     [InlineData(15, 1, 3, 5, "silent for 15 min, 3 of 30 min used")]

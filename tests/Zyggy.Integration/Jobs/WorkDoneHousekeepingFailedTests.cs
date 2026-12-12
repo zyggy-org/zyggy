@@ -98,9 +98,9 @@ public sealed class WorkDoneHousekeepingFailedTests : IAsyncLifetime
             written.Report.Reason,
             written.Report.WorkStatus,
             Exits = (statusExit, reportExit, workExit),
-            StatusVerb = status.Stdout.Contains(Wording, StringComparison.Ordinal),
-            Report = report.Stdout.Contains("\n" + Wording, StringComparison.Ordinal) || report.Stdout.StartsWith(Wording, StringComparison.Ordinal),
-            Work = work.Stdout.Contains(Wording, StringComparison.Ordinal),
+            StatusVerb = status.Stdout.Contains("state   reported by home-laptop: " + Wording, StringComparison.Ordinal),
+            Report = report.Stdout.Contains("reason: git_error\n" + Wording, StringComparison.Ordinal),
+            Work = work.Stdout.Split('\n').Any(l => l.Contains("  last report ", StringComparison.Ordinal) && l.Contains(Wording, StringComparison.Ordinal) && l.Contains("  answers " + job + "  ", StringComparison.Ordinal)),
         }.Should().BeEquivalentTo(
             new
             {
