@@ -120,7 +120,13 @@ public sealed partial class BusInventory
                         if (claimed && job.Header.From == MachineName.Central
                             && await ProgressOfAsync(id, machine, ct).ConfigureAwait(false) is { Progress: { } record } progress)
                         {
-                            running.Add(new WatchedJob(id, machine, progress.Header.Created, record));
+                            // Spec 67 BR-5: the project and the newest step line (compared, never told) go with the record.
+                            var newestStep = ProgressRules.Lines(progress.BodyText).LastOrDefault(l => l.Kind == "step");
+                            running.Add(new WatchedJob(id, machine, progress.Header.Created, record)
+                            {
+                                Project = fields.Project,
+                                NewestStep = newestStep.Kind is null ? null : newestStep.Time + " " + newestStep.Text,
+                            });
                         }
                     }
                 }
@@ -213,7 +219,7 @@ public sealed partial class BusInventory
             }
         }
 
-        // Deliverable 48: a memory question never waits for the owner, so it never reaches the owner mail.
+        // Deliverable 48: a memory question never waits for the owner, so it is never on the waiting list.
         return [.. OwnerView.Items(decisions, ledgers, reports, workMachines.Contains).Where(item => !memory.Contains(item.Id))];
     }
 

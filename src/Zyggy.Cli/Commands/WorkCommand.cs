@@ -195,7 +195,7 @@ internal static class WorkCommand
         {
             sb.Append("  ").Append(progress.ElapsedMinutes.ToString(CultureInfo.InvariantCulture)).Append('/').Append(progress.LimitMinutes.ToString(CultureInfo.InvariantCulture))
                 .Append(" min  turn ~").Append(progress.Turns.ToString(CultureInfo.InvariantCulture)).Append('/').Append(progress.MaxTurns.ToString(CultureInfo.InvariantCulture))
-                .Append("  active ").Append(HealthRules.Age(now, progress.LastActivity)).Append('\n');
+                .Append("  active ").Append(HealthRules.Age(now, progress.LastActivity)).Append(StatusCommand.ChangedFacts(progress).Replace(", ", "  ", StringComparison.Ordinal)).Append('\n');
         }
 
         if (ProgressRules.Lines(record.BodyText).LastOrDefault(l => l.Kind == "step") is { Text: { } step })

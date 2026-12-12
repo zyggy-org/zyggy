@@ -117,7 +117,8 @@ public sealed class JobToolSetRoundTripTests : IAsyncLifetime
         }.Should().BeEquivalentTo(new
         {
             Status = ReportStatus.Done,
-            BlockedLine = "blocked: 6 tool call(s) outside this job's rules (Bash: not in allowed_tools ×3, WebSearch: not in allowed_tools ×2, Skill: not in allowed_tools ×1)",
+            BlockedLine = "blocked: 6 tool call(s) outside this job's rules (Bash: not in allowed_tools ×3, WebSearch: not in allowed_tools ×2, Skill: not in allowed_tools ×1). "
+                + "Source: this job's tool list. Unblock: the sender adds Bash, Skill, WebSearch to the job's allowed tools (under a mandate: to its tool ceiling).",
             Log = "blocked Skill\nblocked Bash\nallowed TodoWrite\nblocked WebSearch\nblocked Bash\nallowed SubagentHandback\nblocked WebSearch\nblocked Bash\nallowed TaskCreate\n",
         });
     }

@@ -12,7 +12,14 @@ namespace Zyggy.Core.Supervision;
 /// <param name="Machine">The machine that holds the claim and wrote the record.</param>
 /// <param name="RecordCreated">When the record was written.</param>
 /// <param name="Record">The record's facts.</param>
-internal sealed record WatchedJob(EnvelopeId Job, MachineName Machine, DateTimeOffset RecordCreated, ProgressFields Record);
+internal sealed record WatchedJob(EnvelopeId Job, MachineName Machine, DateTimeOffset RecordCreated, ProgressFields Record)
+{
+    /// <summary>Gets the job's project as its envelope names it (spec 67 BR-5); <see langword="null"/> when unknown.</summary>
+    public string? Project { get; init; }
+
+    /// <summary>Gets the newest step line of the record as its time and text (spec 67 BR-5), compared only, never told; <see langword="null"/> for none.</summary>
+    public string? NewestStep { get; init; }
+}
 
 /// <summary>A verified report to Central under a mandate.</summary>
 /// <param name="Report">The report's id.</param>
@@ -90,7 +97,16 @@ internal static class JobWatch
     /// <returns>How many lines were added for the session.</returns>
     /// <exception cref="IOException">The node folder cannot be created or the file cannot be written.</exception>
     /// <exception cref="UnauthorizedAccessException">The file cannot be written.</exception>
-    public static int Record(string file, JobWatchInput input, int silentMinutes, DateTimeOffset now)
+    public static int Record(string file, JobWatchInput input, int silentMinutes, DateTimeOffset now) => Record(file, input, silentMinutes, 5, now);
+
+    /// <summary>As <see cref="Record(string, JobWatchInput, int, DateTimeOffset)"/>, with the <c>changed</c> event of spec 67 BR-5 at most once per <paramref name="tellMinutes"/> per job.</summary>
+    /// <param name="file">The watch file.</param>
+    /// <param name="input">What the pass read from the bus.</param>
+    /// <param name="silentMinutes">Central's <c>supervision.silentMinutes</c>.</param>
+    /// <param name="tellMinutes">Central's <c>supervision.tellMinutes</c>.</param>
+    /// <param name="now">The pass's time.</param>
+    /// <returns>How many lines were added for the session.</returns>
+    public static int Record(string file, JobWatchInput input, int silentMinutes, int tellMinutes, DateTimeOffset now)
     {
         ArgumentNullException.ThrowIfNull(input);
         using FileStream? held = Lock(file);
@@ -124,9 +140,10 @@ internal static class JobWatch
         foreach (WatchedJob job in input.Running)
         {
             Watch(state, job, TimeSpan.FromMinutes(silentMinutes), now);
+            Changed(state, job, TimeSpan.FromMinutes(tellMinutes), now);
         }
 
-        int added = state.Pending.Count - before;
+        int added = Math.Max(0, state.Pending.Count - before);
         state.Pending = Trim(state.Pending, now);
         Save(file, state);
         return added;
@@ -237,6 +254,75 @@ internal static class JobWatch
         }
     }
 
+    // Spec 67 BR-5: what a running job changed, told at most once per tellMinutes (first tellMinutes after its run started) and only when
+    // its facts differ from those last told. A job keeps at most one waiting changed line: a newer one replaces it. Facts only: a record
+    // whose node publishes none of the new facts, or whose facts are all 0, is not told. The newest step line is compared, never told.
+    private static void Changed(State state, WatchedJob job, TimeSpan tell, DateTimeOffset now)
+    {
+        ProgressFields r = job.Record;
+        if (r.Commits is null && r.FilesTouched is null && r.TestsPassed is null || now - job.RecordCreated > Horizon)
+        {
+            return;
+        }
+
+        string line = ChangedLine(job);
+        if (line.Length == 0)
+        {
+            return;
+        }
+
+        JobState seen = state.Jobs[job.Job.Value];
+        string facts = string.Create(CultureInfo.InvariantCulture, $"{r.Commits}|{r.FilesTouched}|{r.TestsPassed}|{r.TestsFailed}|{r.DecidedTotal}|{r.Blocked}|{job.NewestStep}");
+        DateTimeOffset since = seen.ToldAt ?? r.Started;
+        if (now - since < tell || string.Equals(seen.ToldFacts, facts, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        string key = "changed:" + job.Job.Value;
+        state.Pending.RemoveAll(l => string.Equals(l.Key, key, StringComparison.Ordinal));
+        state.Pending.Add(new WatchLine(key, job.RecordCreated, line));
+        seen.ToldAt = now;
+        seen.ToldFacts = facts;
+    }
+
+    // `- job <id> (<project>) on <machine>: <parts>: zyggy status --id <id>`, each part left out when its fact is absent or 0; empty when
+    // every part is.
+    private static string ChangedLine(WatchedJob job)
+    {
+        ProgressFields r = job.Record;
+        var parts = new List<string>();
+        if (r.Commits is > 0)
+        {
+            parts.Add(string.Create(CultureInfo.InvariantCulture, $"{r.Commits} commit(s)"));
+        }
+
+        if (r.FilesTouched is > 0)
+        {
+            parts.Add(string.Create(CultureInfo.InvariantCulture, $"{r.FilesTouched} file(s) changed"));
+        }
+
+        if (r.TestsPassed is { } passed && r.TestsFailed is { } failed && passed + failed > 0)
+        {
+            parts.Add(string.Create(CultureInfo.InvariantCulture, $"tests {passed} passed {failed} failed"));
+        }
+
+        if (r.DecidedTotal > 0)
+        {
+            parts.Add(string.Create(CultureInfo.InvariantCulture, $"{r.DecidedTotal} question(s) settled"));
+        }
+
+        if (r.Blocked > 0)
+        {
+            parts.Add(string.Create(CultureInfo.InvariantCulture, $"{r.Blocked} blocked"));
+        }
+
+        return parts.Count == 0
+            ? string.Empty
+            : "- job " + job.Job.Value + (job.Project is { Length: > 0 } project ? " (" + project + ")" : string.Empty) + " on " + job.Machine.Value + ": "
+                + string.Join(", ", parts) + ": zyggy status --id " + job.Job.Value;
+    }
+
     // A report or decision event: told once, and only when it was written inside the horizon of the moment it is first seen.
     private static void Add(State state, string key, DateTimeOffset at, DateTimeOffset now, string line)
     {
@@ -327,5 +413,9 @@ internal static class JobWatch
         public bool NearTime { get; set; }
 
         public bool NearTurns { get; set; }
+
+        public DateTimeOffset? ToldAt { get; set; }
+
+        public string? ToldFacts { get; set; }
     }
 }

@@ -363,7 +363,12 @@ public sealed partial class JobRunner
         // step and decided lines from its text blocks, screened and bounded there; a mail job (the run that gets the work-mail marker
         // below) keeps none of them.
         var limitMinutes = Math.Max(1, (int)Math.Ceiling(timeout.TotalMinutes));
-        using var progress = _progress?.Start(job.Header.Id, new RunLimits(started, limitMinutes, maxTurns, blockedFile, () => awake.Awake, mailJob));
+        using var progress = _progress?.Start(job.Header.Id, new RunLimits(started, limitMinutes, maxTurns, blockedFile, () => awake.Awake, mailJob)
+        {
+            // Spec 67 BR-4: only a worktree job's commits and files are counted, from the commit its branch started at.
+            Worktree = fields.Worktree ? runDirectory : null,
+            StartPoint = fields.Worktree ? baseSha : null,
+        });
         var request = new ModelRunRequest(_prompt.Render(job, runDirectory, allowedTools, attachmentPath), runDirectory, AwakeClock.WallLimit + ProcessBackstop)
         {
             LimitReached = stop.Token,
@@ -455,7 +460,7 @@ public sealed partial class JobRunner
             hasResultLines = true;
         }
 
-        reply = WithBlocked(id, reply, blockedFile, hasResultLines);
+        reply = WithRefusals(id, reply, blockedFile, result.PermissionDenialTools, hasResultLines);
         LogFinished(id, reply, result);
         return reply;
     }
@@ -803,8 +808,10 @@ public sealed partial class JobRunner
         }
     }
 
-    // Spec 15 Behavior: one result line when the hook refused calls, after the worktree lines; the status stays the run's own.
-    private JobReply WithBlocked(string id, JobReply reply, string blockedFile, bool hasResultLines)
+    // Spec 15 Behavior: one result line when the hook refused calls, after the worktree lines; the status stays the run's own. Spec 67
+    // slice 2: that line ends with where the refusals come from and what unblocks them (BR-2), and Claude Code's own refusals the hook
+    // did not make get a "denied:" line after it (BR-3).
+    private JobReply WithRefusals(string id, JobReply reply, string blockedFile, IReadOnlyList<string> denialTools, bool hasResultLines)
     {
         string[] lines;
         try
@@ -817,23 +824,65 @@ public sealed partial class JobRunner
             return reply;
         }
 
-        if (lines.Length == 0)
+        var refusals = lines.Select(Refusal).ToArray();
+        var added = (lines.Length > 0 ? BlockedLine(refusals) : string.Empty) + DeniedLine(refusals, denialTools);
+        if (added.Length == 0)
         {
             return reply;
         }
 
-        // Spec 62 AC-14: the count per tool and rule, most first (a tie keeps the first seen first), at most five.
-        var counts = lines.Select(Refusal).GroupBy(r => r, StringComparer.Ordinal)
-            .OrderByDescending(g => g.Count())
-            .Take(MaxBlockedKinds)
-            .Select(g => string.Create(CultureInfo.InvariantCulture, $"{g.Key} ×{g.Count()}"));
-        var line = $"blocked: {lines.Length} tool call(s) outside this job's rules ({string.Join(", ", counts)})\n";
-        var body = Encoding.UTF8.GetString(reply.Body.Span) + (hasResultLines ? string.Empty : "\n") + line;
+        var body = Encoding.UTF8.GetString(reply.Body.Span) + (hasResultLines ? string.Empty : "\n") + added;
         return reply with { Body = Encoding.UTF8.GetBytes(body) };
     }
 
-    // A blocked-calls line is "<tool>: <rule> (<detail>)"; the report names the tool and the rule, never the detail (it may quote a path or command).
-    private static string Refusal(string line)
+    private static string BlockedLine((string? Tool, string? Rule)[] refusals)
+    {
+        // Spec 62 AC-14: the count per tool and rule, most first (a tie keeps the first seen first), at most five.
+        var counts = refusals.Select(r => r.Tool is null ? "unknown" : r.Tool + ": " + r.Rule).GroupBy(r => r, StringComparer.Ordinal)
+            .OrderByDescending(g => g.Count())
+            .Take(MaxBlockedKinds)
+            .Select(g => string.Create(CultureInfo.InvariantCulture, $"{g.Key} ×{g.Count()}"));
+        var line = new StringBuilder(string.Create(CultureInfo.InvariantCulture, $"blocked: {refusals.Length} tool call(s) outside this job's rules ({string.Join(", ", counts)})."));
+
+        // Spec 67 BR-2: each sentence at most once, the tool list first, naming every tool refused under it; a line that names no
+        // rule is no grant's to unblock either.
+        var listed = refusals.Where(r => r.Rule == HookDecision.NotAllowedRule).Select(r => r.Tool!).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+        if (listed.Length > 0)
+        {
+            line.Append(' ').Append(HookDecision.ToolListSource(string.Join(", ", listed)));
+        }
+
+        if (refusals.Any(r => r.Rule != HookDecision.NotAllowedRule))
+        {
+            line.Append(' ').Append(HookDecision.SafetyRuleSource);
+        }
+
+        return line.Append('\n').ToString();
+    }
+
+    // Spec 67 BR-3: per tool, Claude Code's denials minus the hook's refusals of that tool, never below 0; most first, a tie first seen.
+    private static string DeniedLine((string? Tool, string? Rule)[] refusals, IReadOnlyList<string> denialTools)
+    {
+        var byHook = refusals.Where(r => r.Tool is not null).GroupBy(r => r.Tool!, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
+        var left = denialTools.GroupBy(t => t, StringComparer.Ordinal)
+            .Select(g => (Tool: g.Key, Count: g.Count() - byHook.GetValueOrDefault(g.Key)))
+            .Where(d => d.Count > 0)
+            .OrderByDescending(d => d.Count)
+            .ToArray();
+        if (left.Length == 0)
+        {
+            return string.Empty;
+        }
+
+        var counts = left.Select(d => string.Create(CultureInfo.InvariantCulture, $"{d.Tool} ×{d.Count}"));
+        return string.Create(
+            CultureInfo.InvariantCulture,
+            $"denied: {left.Sum(d => d.Count)} tool call(s) by the project's own rules or Claude Code ({string.Join(", ", counts)}). Nobody answers a question inside a job. Unblock: the project allows the action for jobs.\n");
+    }
+
+    // A blocked-calls line is "<tool>: <rule> (<detail>)"; the report names the tool and the rule, never the detail (it may quote a path
+    // or command). A line that names no known rule has neither.
+    private static (string? Tool, string? Rule) Refusal(string line)
     {
         foreach (var rule in BlockedRules)
         {
@@ -841,11 +890,11 @@ public sealed partial class JobRunner
             var at = line.IndexOf(marker, StringComparison.Ordinal);
             if (at >= 0)
             {
-                return line[..at] + ": " + rule;
+                return (line[..at], rule);
             }
         }
 
-        return "unknown";
+        return (null, null);
     }
 
     // The spec's Report mapping table: done with the summary; timeout with the partial text; model_unavailable for a job's model that did

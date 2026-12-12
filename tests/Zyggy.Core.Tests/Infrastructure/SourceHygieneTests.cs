@@ -1557,8 +1557,8 @@ public sealed partial class SourceHygieneTests
     }
 
     // AC-27 (spec 46, slice 7, reminder rows): the Cli README documents the `remind` verbs with their exits, the two `reminders.*`
-    // node.json keys, and one troubleshooting row per reminder failure mode of the spec (store unreadable, time zone missing, notice
-    // refused, an unattended refusal, notices off).
+    // node.json keys, and one troubleshooting row per reminder failure mode of the spec (store unreadable, time zone missing, an
+    // unattended refusal); spec 67 (D4) removed the mail rows (notice refused, notices off), which the README no longer holds.
     [Fact]
     public void Readmes_RemindVerbsAndKeysDocumented()
     {
@@ -1570,20 +1570,21 @@ public sealed partial class SourceHygieneTests
             "| `remind change <R-id> [--due …] [--text …]`", "| `remind done <R-id>` · `remind cancel <R-id>`", "| `remind repair`",
             "`R<n> due <weekday> <local due> (day\\|time)`", "Exit 0 · 3 configuration", "· 4 usage", "· 5 refused", "· 6 unknown id",
             "| `reminders.enabled`", "| `reminders.dayNotifyAt`",
-            "## Troubleshooting — Reminders", "| Reminder store unreadable", "| Reminder time zone missing", "| Reminder notice not sent",
-            "| Reminder refused in an unattended run", "| Reminder notices off",
+            "## Troubleshooting — Reminders", "| Reminder store unreadable", "| Reminder time zone missing",
+            "| Reminder refused in an unattended run",
         ];
+        string[] gone = ["| Reminder notice not sent", "| Reminder notices off", "| No mail from Central"];
 
         // Act
-        var missing = needles.Where(n => !cli.Contains(n, StringComparison.Ordinal)).ToList();
+        var wrong = needles.Where(n => !cli.Contains(n, StringComparison.Ordinal)).Concat(gone.Where(n => cli.Contains(n, StringComparison.Ordinal))).ToList();
 
         // Assert
-        missing.Should().BeEmpty();
+        wrong.Should().BeEmpty();
     }
 
     // AC-27 (spec 46, slice 12, follow-up rows): the Cli README documents the `followup` verbs with their exits, the four `followups.*`
     // node.json keys, the bounce watch `m365 log` adds, and one troubleshooting row per follow-up failure mode of the spec (check failing,
-    // unmatched, notice refused, not recorded by `m365 log`, the check off).
+    // unmatched, not recorded by `m365 log`, the check off); spec 67 (D4) removed the "notice refused" mail row.
     [Fact]
     public void Readmes_FollowUpVerbsAndKeysDocumented()
     {
@@ -1596,15 +1597,16 @@ public sealed partial class SourceHygieneTests
             "`followup: --days must be 1 to <max> (followups.maxReplyDays)`", "`F<n> is <state> and takes no reply watch`",
             "| `followups.enabled`", "| `followups.locateWindowMinutes`", "| `followups.bounceWindowHours`", "| `followups.maxReplyDays`",
             "`recipient_name`", "never an address",
-            "## Troubleshooting — Mail follow-ups", "| Follow-up check failing", "| Mail follow-up unmatched", "| Follow-up notice not sent",
+            "## Troubleshooting — Mail follow-ups", "| Follow-up check failing", "| Mail follow-up unmatched",
             "| Follow-up not recorded", "| Follow-up check off",
         ];
+        string[] gone = ["| Follow-up notice not sent"];
 
         // Act
-        var missing = needles.Where(n => !cli.Contains(n, StringComparison.Ordinal)).ToList();
+        var wrong = needles.Where(n => !cli.Contains(n, StringComparison.Ordinal)).Concat(gone.Where(n => cli.Contains(n, StringComparison.Ordinal))).ToList();
 
         // Assert
-        missing.Should().BeEmpty();
+        wrong.Should().BeEmpty();
     }
 
     // AC-17 (spec 55, slice 6): the Node and Core READMEs document the changed `discovery.exclude` rule (an excluded folder is not published)

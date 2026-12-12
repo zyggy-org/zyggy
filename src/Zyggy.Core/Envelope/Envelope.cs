@@ -118,6 +118,10 @@ public sealed class Envelope
         AddOptional(entries, "tool", progress.Tool);
         AddOptional(entries, "tool_since", Timestamp(progress.ToolSince));
         AddOptional(entries, "lines_withheld", Invariant(progress.LinesWithheld));
+        AddOptional(entries, "commits", Invariant(progress.Commits));
+        AddOptional(entries, "files_touched", Invariant(progress.FilesTouched));
+        AddOptional(entries, "tests_passed", Invariant(progress.TestsPassed));
+        AddOptional(entries, "tests_failed", Invariant(progress.TestsFailed));
         return Create(entries, header, body);
     }
 

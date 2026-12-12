@@ -1046,9 +1046,19 @@ public static class EnvelopeParser
                 || !MandatoryInt("decided_total", 0, out int decidedTotal)
                 || !Text("tool", false, out string? tool)
                 || !Timestamp("tool_since", false, out DateTimeOffset? toolSince)
-                || !Int("lines_withheld", 0, out int? withheld))
+                || !Int("lines_withheld", 0, out int? withheld)
+                || !Int("commits", 0, out int? commits)
+                || !Int("files_touched", 0, out int? filesTouched)
+                || !Int("tests_passed", 0, out int? testsPassed)
+                || !Int("tests_failed", 0, out int? testsFailed))
             {
                 return false;
+            }
+
+            // Spec 67 BR-4: the two test numbers come from one line, so together or not at all.
+            if (testsPassed is null != testsFailed is null)
+            {
+                return Reject(FieldReader.Invalid(testsPassed is null ? "tests_failed" : "tests_passed", "tests_passed and tests_failed come together"));
             }
 
             if (tool is not null && !ProgressRules.IsToolName(tool))
@@ -1066,7 +1076,13 @@ public static class EnvelopeParser
                 return Reject(FieldReader.Invalid("body", "must be at most 25 lines of at most 260 characters"));
             }
 
-            progress = new ProgressFields(seq, started!.Value, elapsed, limit, turns, maxTurns, lastActivity!.Value, blocked, decidedTotal, tool, toolSince, withheld);
+            progress = new ProgressFields(seq, started!.Value, elapsed, limit, turns, maxTurns, lastActivity!.Value, blocked, decidedTotal, tool, toolSince, withheld)
+            {
+                Commits = commits,
+                FilesTouched = filesTouched,
+                TestsPassed = testsPassed,
+                TestsFailed = testsFailed,
+            };
             return true;
         }
 
