@@ -23,7 +23,7 @@ A feature name and, optionally, user stories or acceptance criteria. If `_specs/
    - the code analysis the project declares in `CLAUDE.md` § Project settings (the **Analysis** line, for .NET the build with the built-in analyzers and `dotnet format --verify-no-changes`; its findings on the feature's changed code fixed with the **Fix analysis**, test first where a fix touches logic, never by weakening, disabling or suppressing a rule, then the feature gate again); findings it cannot fix go to `artifacts/<FeatureName>-analysis.md`, one line each, for the final review report; when no analysis is declared, say "no code analysis declared" and skip it; when it cannot run, say what is missing and why;
    - the `spec-reviewer` agent, given only the spec path, the diff range and that analysis file, compares the full diff with the spec; it answers with one line and writes its report to `artifacts/<FeatureName>-reviewer-report.md`: read the file and relay the report to the user as it is; when a slice is ⚠️, `security-review` runs once with it over the whole diff, never per slice;
    - an end-to-end browser test is optional, at most once per feature.
-   The user reviews that report, then pushes the spec's branch and completes the pull request; the spec's Status gets "<date>: shipped".
+   The user reviews that report; the spec's branch is merged into `dev` by Claude, without a pull request, and `dev` is pushed (`.claude/rules/spec-driven.md` § One branch per spec); `dev` reaches the main line through a pull request, which Claude may open; the spec's Status gets "<date>: shipped".
 
 Phases 1 and 2 run in one conversation, because the interview builds on the findings. Phase 3 does not continue in it: the spec, not the conversation, has to carry the context.
 

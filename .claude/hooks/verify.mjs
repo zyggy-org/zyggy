@@ -6,10 +6,16 @@
 //   node .claude/hooks/verify.mjs --slice <test>...   the slice gate: every command but the format check
 //                                                     (verify.format), the integration command (verify.integration)
 //                                                     filtered to the named tests; red when the filter matches zero tests
+//   node .claude/hooks/verify.mjs --reference <test>... the reference gate of a port (BR-17): the commands of
+//                                                     verify.reference, run against the original with the values of
+//                                                     verify.reference.env, its integration command filtered as in the
+//                                                     slice gate; never records the tree as verified
 // Kit 3.0.0: the format check (dotnet format --verify-no-changes) never runs in the slice gate; it runs once per feature,
 // in the final review (the feature gate, then the Analysis), like the analyzers.
 //   --verbose (with either gate)                      every command's full output; by default one line per command
-//                                                     and, for a failing one, its failing tests and at most 30 lines
+//                                                     with the test count lines under it (3.25.0), and, for a failing one, its failing tests and at most 30 lines;
+//                                                     with either, for a red dotnet test that names no failing test
+//                                                     (a quiet one), the command that shows their messages (3.22.0)
 // Kit 2.6.4: no red check (2.6.1 and 2.6.2 removed); the slice's tests prove they can fail through the mutation check of
 // the dotnet-shared pack (scripts/mutation-check.mjs), which build-slice runs after the slice gate.
 // Also imported by guard.mjs, which refuses a slice file (_specs/<Feature>/slice-<n>.md, written by builds before kit 2.6.0)
@@ -115,6 +121,47 @@ export function failingTests(output) {
   return found;
 }
 
+/**
+ * PortLessons BR-41 (kit 3.25.0): the count lines a test runner prints even at quiet verbosity, one per test project:
+ * VSTest's `Passed!  - Failed: 0, Passed: 42, Skipped: 0, Total: 42, …` (spaces folded), and the Microsoft testing
+ * platform's `Test run summary: Passed! - <assembly>` with its total, failed, succeeded and skipped lines folded into it.
+ */
+export function testCounts(output) {
+  const lines = output.split(/\r?\n/);
+  const counts = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const vstest = /^\s*((?:Passed|Failed)!\s+-\s+Failed:\s*\d+,\s*Passed:\s*\d+,\s*Skipped:\s*\d+,\s*Total:\s*\d+.*?)\s*$/.exec(lines[i]);
+    if (vstest) {
+      counts.push(vstest[1].replace(/\s+/g, ' '));
+      continue;
+    }
+    const mtp = /^\s*Test run summary:\s*(.+?)\s*$/.exec(lines[i]);
+    if (!mtp) continue;
+    const parts = [];
+    for (let j = i + 1; j < lines.length && j <= i + 8; j += 1) {
+      const part = /^\s*(total|failed|succeeded|skipped):\s*(\d+)\s*$/.exec(lines[j]);
+      if (part) parts.push(`${part[1]}: ${part[2]}`);
+    }
+    counts.push(`${mtp[1]}${parts.length ? ` (${parts.join(', ')})` : ''}`);
+  }
+  return counts;
+}
+
+/**
+ * PortLessons BR-28 (kit 3.22.0): the command that shows a red `dotnet test`'s failing tests with their messages, which a
+ * quiet run (`-v q`) leaves out: the same command without its quiet verbosity, with the gate's environment values as
+ * `-e NAME=value` right after `dotnet test` (the reference gate's PARITY_TARGET), and a console logger at normal
+ * verbosity. Null for a command that is no `dotnet test`.
+ */
+export function messagesCommand(command, env = {}) {
+  const at = /\bdotnet\s+test\b/.exec(command);
+  if (!at) return null;
+  const end = at.index + at[0].length;
+  const values = Object.entries(env ?? {}).map(([name, value]) => ` -e ${name}=${/\s/.test(String(value)) ? `"${value}"` : value}`).join('');
+  const rest = command.slice(end).replace(/\s(?:-v|--verbosity)\s+q(?:uiet)?\b/g, '');
+  return `${command.slice(0, end)}${values}${rest} --logger "console;verbosity=normal"`;
+}
+
 /** A test name the slice gate puts into a shell command: letters, digits, _ . : - only. */
 const TEST_NAME = /^[\w.:-]+$/;
 
@@ -142,6 +189,13 @@ const FORMAT_CHECK = '\\bdotnet\\s+format\\b';
  * Throws on a slice gate without tests, on a test name with other characters, or on an unknown integration command.
  */
 export function gateCommands(config, gate = { mode: 'feature' }) {
+  if (gate.mode === 'reference') {
+    const reference = config.verify?.reference;
+    if (!reference) throw new Error(`no verify.reference in ${CONFIG}: the reference gate needs the commands that run the tests against the original`);
+    if ((gate.tests ?? []).length === 0) throw new Error('the reference gate needs the parity tests to run against the original: --reference <test> [<test>...]');
+    const plan = gateCommands({ verify: { ...reference, format: config.verify?.format } }, { mode: 'slice', tests: gate.tests });
+    return { ...plan, mode: 'reference', env: reference.env ?? {} };
+  }
   const verify = config.verify ?? {};
   const commands = verify.commands ?? [];
   if (gate.mode !== 'slice') return { mode: 'feature', commands, skipped: [], integrationTests: null, note: null, filtered: null, noTests: null };
@@ -176,9 +230,14 @@ export function gateCommands(config, gate = { mode: 'feature' }) {
  * A command fails on a non-zero exit code, or when its output matches verify.failPattern; the slice gate's filtered
  * integration command also fails when its output says the filter matched zero tests.
  */
+/** The unit of work the gates speak of: the process's (config.process.unit, a port's roadmap item), else the slice. */
+export function unitOfWork(config) {
+  return config?.process?.unit || 'slice';
+}
+
 export function runVerify(root, config, onResult = () => {}, gate = { mode: 'feature' }) {
   const verify = config.verify ?? {};
-  const { commands, filtered, noTests } = gateCommands(config, gate);
+  const { commands, filtered, noTests, env } = gateCommands(config, gate);
   const noTestsPattern = noTests ? new RegExp(noTests, 'i') : null;
   const failPattern = verify.failPattern ? new RegExp(verify.failPattern, 'm') : null;
   const results = [];
@@ -188,13 +247,18 @@ export function runVerify(root, config, onResult = () => {}, gate = { mode: 'fea
       shell: verify.shell || true,
       encoding: 'utf8',
       maxBuffer: 256 * 1024 * 1024,
+      ...(env ? { env: { ...process.env, ...env } } : {}),
     });
     const output = `${run.stdout ?? ''}${run.stderr ?? ''}`;
     let reason = null;
     if (run.error) reason = `could not start: ${run.error.message}`;
     else if (run.status !== 0) reason = `exit code ${run.status}`;
     else if (failPattern && failPattern.test(output)) reason = `output matches failPattern /${verify.failPattern}/`;
-    else if (command === filtered && noTestsPattern?.test(output)) reason = 'the filter matched zero tests: the slice is not done until --slice names its integration test class';
+    else if (command === filtered && noTestsPattern?.test(output)) {
+      reason = gate.mode === 'reference'
+        ? 'the filter matched zero tests: the reference gate proves nothing until --reference names parity tests the original runs'
+        : `the filter matched zero tests: the ${unitOfWork(config)} is not done until --slice names its integration test class`;
+    }
     // output stays the last 40 lines the guard shows; fullOutput is for the printout (--verbose, the failing tests).
     const result = { command, ok: reason === null, reason, output: tail(output), fullOutput: output };
     results.push(result);
@@ -230,8 +294,9 @@ if (isMain) {
   let gate;
   if (flag === undefined || (flag === '--feature' && tests.length === 0)) gate = { mode: 'feature' };
   else if (flag === '--slice') gate = { mode: 'slice', tests };
+  else if (flag === '--reference') gate = { mode: 'reference', tests };
   else {
-    console.error('Usage: node .claude/hooks/verify.mjs [--feature | --slice <test> [<test>...]] [--verbose]');
+    console.error('Usage: node .claude/hooks/verify.mjs [--feature | --slice <test> [<test>...] | --reference <test> [<test>...]] [--verbose]');
     process.exit(1);
   }
   let plan;
@@ -242,8 +307,10 @@ if (isMain) {
     process.exit(1);
   }
   const label = plan.mode === 'slice'
-    ? `slice gate (integration tests: ${plan.integrationTests.join(', ')})`
-    : 'feature gate (every Verification Command, every integration test)';
+    ? `${unitOfWork(config)} gate (integration tests: ${plan.integrationTests.join(', ')})`
+    : plan.mode === 'reference'
+      ? `reference gate (against the original; tests: ${plan.integrationTests.join(', ')})`
+      : 'feature gate (every Verification Command, every integration test)';
   if (verbose) console.log(`Running the ${label}.`);
   if (plan.note) console.log(`Note: ${plan.note}.`);
   for (const command of plan.skipped) console.log(`SKIP  ${command}  (the format check runs once per feature, in the final review)`);
@@ -251,8 +318,14 @@ if (isMain) {
   const outcome = runVerify(root, config, (r) => {
     if (verbose && r.fullOutput.trim()) console.log(r.fullOutput.trimEnd());
     console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.command}${r.ok ? '' : `  (${r.reason})`}`);
-    if (r.ok || verbose) return;
+    // PortLessons BR-41 (kit 3.25.0): the counts a quiet test run prints, so a report needs no second, verbose run.
+    if (!verbose) for (const count of testCounts(r.fullOutput)) console.log(`      ${count}`);
+    if (r.ok) return;
     const failed = failingTests(r.fullOutput);
+    // PortLessons BR-28 (kit 3.22.0): a quiet dotnet test names no failing test; say which command shows their messages.
+    const messages = failed.length === 0 ? messagesCommand(r.command, plan.env) : null;
+    if (messages) console.log(`The failing tests' messages: ${messages}`);
+    if (verbose) return;
     if (failed.length > 0) {
       console.log(`Failing tests (${failed.length}):`);
       for (const t of failed) console.log(`  ${t.name}${t.assertion ? `\n    ${t.assertion}` : ''}`);
@@ -261,8 +334,13 @@ if (isMain) {
     if (excerpt) console.log(`Last ${Math.min(EXCERPT, excerpt.split('\n').length)} lines of its output (--verbose for all):\n${excerpt}`);
   }, gate);
   if (outcome.empty) {
-    console.error(`No commands under "verify.commands" in ${CONFIG}.`);
+    console.error(`No commands under "${plan.mode === 'reference' ? 'verify.reference.commands' : 'verify.commands'}" in ${CONFIG}.`);
     process.exit(1);
+  }
+  if (plan.mode === 'reference') {
+    // The reference gate proves the tests against the original, not the project: the verified tree stays as it is.
+    console.log(`Verification ${outcome.ok ? 'green' : 'red'}: ${label}.`);
+    process.exit(outcome.ok ? 0 : 1);
   }
   const ran = { gate: plan.mode, integrationTests: plan.integrationTests ?? 'all' };
   if (outcome.ok) {

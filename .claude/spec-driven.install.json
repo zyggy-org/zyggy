@@ -1,5 +1,9 @@
 {
-  "kitVersion": "3.0.0",
+  "kitVersion": "3.29.0",
+  "updatedFrom": "3.0.0",
+  "kit": {
+    "commit": "bb5cf649a574076be90f3ab1eaf1f78bf8abfb57"
+  },
   "level": 3,
   "manualSkills": false,
   "packs": [
@@ -8,20 +12,20 @@
   "files": {
     ".claude/agents/spec-critic.md": "4a568176c928a8c8c1fcbd09509f4765ea06d2f166610a8dd69cb23cd78ccef8",
     ".claude/agents/spec-reviewer.md": "4d4053d0e40782daabe6e4123b3ea0f061682ba7591803cc9b99c927ea1b2c8b",
-    ".claude/hooks/guard.mjs": "719793735ebe075940f2be65ab06695510e546f7db349b6f1e7781991077cc5c",
-    ".claude/hooks/verify.mjs": "f88ea24ace8029a4efcf26c143009cc8b956ca763925f50ef9743d0da19b0bbb",
+    ".claude/hooks/guard.mjs": "ad63eb04b9606a3fc4431e501d24a1acfe11f65ed213901658470ed30e3dc7d7",
+    ".claude/hooks/verify.mjs": "6c5b358ed64e97ada6b10ecf8d23ebeade09f6b57081d2c98252477d9f4fa6dc",
     ".claude/templates/settings-fragment.json": "6ab2e306b807607ca66bbc8eb8c651e3317a78d6c68b46ecda12799d2a8201e6",
-    ".claude/templates/spec-driven.json": "a92fe0b45798c8f230473197bb97d9fc6ca2b1d8c15232a4e7c29ebdde11ab49",
+    ".claude/templates/spec-driven.json": "b5122c9ab25ac310dd12555fd8b5144ed29d6c4fde2ec1f954ffd0e3f8cfb9a0",
     ".claude/skills/amend-spec/SKILL.md": "9ac9cdbbce3d53a81101f873e5822623ae78c15242f59badcb1405636fde184a",
-    ".claude/skills/bugfix/SKILL.md": "11d50b0d217e98986c0419b427d4faeaca5313ec72d131c4a550fd1fe59e0584",
+    ".claude/skills/bugfix/SKILL.md": "b605ee046b268d42aef31d01455eb6f2f7e149264581833fa0c3b47fc85f36ae",
     ".claude/skills/build-slice/SKILL.md": "e072e116e00009ea1a34ccc5e75ef760d28b344fa37db53527e3636ff875f4b8",
     ".claude/skills/investigate/SKILL.md": "a45435ceca53f2e34fb581bc0176e163c967e8f31aaaef316d153a63b16523eb",
-    ".claude/skills/new-feature/SKILL.md": "d7933f70d1ac04b0bca26f21298223cd48fe27e6faf1db96af8dae84bba6fc85",
+    ".claude/skills/new-feature/SKILL.md": "e2b271fb83f02793afc90673f3993ac0339af68bdafdbca019307995236f3df6",
     ".claude/skills/write-spec/SKILL.md": "28cc2acbf98110d191aabdcdbe8d3b8543a8fb1b93c61893e15202f31d710b89",
-    ".claude/templates/project-settings.md": "682024611c23c4cf5c8826eb666af6ae3e4d0b45a9cab0b8de4b9d2ead5fffd6",
+    ".claude/templates/project-settings.md": "e9135e0f39c7f5aa9ae1795df1eda5ac2f48dcc4eebbc260141b42f5762a2944",
     ".claude/templates/spec-template.md": "b203016ce0744bf93c56b89943112e4ef07380807ba1de27cef6c77c0265731c",
-    ".claude/rules/spec-driven.md": "684320e47456deee6a199e77349b8fe94eb48e2e5c8d9b69ae2948cefd00e08c",
-    ".claude/rules/testing-for-agents.md": "0e04a728f73dadea73a367d46edaa2c9de7edbb9c38dfcfd0f56cf0671082a70",
+    ".claude/rules/spec-driven.md": "ba15c9bca0e7c3e192ff12d9ce502ab7664cdb6ff065c2aab7ad19490bba8dd5",
+    ".claude/rules/testing-for-agents.md": "7a32a29dbb849cfd1a5b3b2b5294b6db18aeef69a4f8420920daa0665c728119",
     "scripts/mutation-check.mjs": "f9f4f5f7b434ffe9e2487a6b789bd0cf3b8c1c64b23364172ac8076765947523"
   },
   "addedAsk": [
