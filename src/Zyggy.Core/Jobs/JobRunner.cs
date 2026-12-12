@@ -363,7 +363,12 @@ public sealed partial class JobRunner
         // step and decided lines from its text blocks, screened and bounded there; a mail job (the run that gets the work-mail marker
         // below) keeps none of them.
         var limitMinutes = Math.Max(1, (int)Math.Ceiling(timeout.TotalMinutes));
-        using var progress = _progress?.Start(job.Header.Id, new RunLimits(started, limitMinutes, maxTurns, blockedFile, () => awake.Awake, mailJob));
+        using var progress = _progress?.Start(job.Header.Id, new RunLimits(started, limitMinutes, maxTurns, blockedFile, () => awake.Awake, mailJob)
+        {
+            // Spec 67 BR-4: only a worktree job's commits and files are counted, from the commit its branch started at.
+            Worktree = fields.Worktree ? runDirectory : null,
+            StartPoint = fields.Worktree ? baseSha : null,
+        });
         var request = new ModelRunRequest(_prompt.Render(job, runDirectory, allowedTools, attachmentPath), runDirectory, AwakeClock.WallLimit + ProcessBackstop)
         {
             LimitReached = stop.Token,

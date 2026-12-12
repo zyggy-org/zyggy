@@ -11,11 +11,13 @@ public sealed class JobPromptTests
 
     private static readonly DateTimeOffset Deadline = new(2026, 10, 20, 8, 0, 0, TimeSpan.Zero);
 
-    // Spec 65 slice 3 (AC-8): the two marker lines every model job is asked for, and what such a line never holds.
+    // Spec 65 slice 3 (AC-8): the marker lines every model job is asked for, and what such a line never holds; spec 67 AC-4 (BR-4): the
+    // tests line after each test run.
     private const string StatusLines =
         "While you work, write these lines in your own reply text, each on a line of its own and never through a tool:\n"
         + "ZYGGY-STEP: <what you are doing now>, at each new phase of the work;\n"
-        + "ZYGGY-DECIDED: <question> -> <answer>, because <why>, each time you settle a question by yourself.\n"
+        + "ZYGGY-DECIDED: <question> -> <answer>, because <why>, each time you settle a question by yourself;\n"
+        + "ZYGGY-TESTS: <n> passed, <n> failed, <what ran>, after each test run.\n"
         + "Such a line holds no file content, no secret and no personal data.\n";
 
     private readonly JobPrompt _prompt = new();

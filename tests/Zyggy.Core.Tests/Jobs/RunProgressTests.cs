@@ -39,6 +39,8 @@ public sealed class RunProgressTests : IDisposable
     [InlineData("blocked", 2, true)]
     [InlineData("a kept line", 2, true)]
     [InlineData("lines_withheld", 2, true)]
+    [InlineData("tests", 2, true)]
+    [InlineData("tests", 1, false)]
     [InlineData("nothing", 2, false)]
     [InlineData("nothing", 9, false)]
     [InlineData("nothing", 10, true)]
@@ -196,6 +198,11 @@ public sealed class RunProgressTests : IDisposable
         if (fact is "a kept line" or "every fact")
         {
             progress.Say(Job, "ZYGGY-STEP: writing tests");
+        }
+
+        if (fact is "tests")
+        {
+            progress.Say(Job, "ZYGGY-TESTS: 5 passed, 0 failed, unit");
         }
 
         if (fact is "lines_withheld")

@@ -400,6 +400,29 @@ internal static partial class StatusCommand
             sb.Append(", ").Append(progress.Blocked.ToString(CultureInfo.InvariantCulture)).Append(" blocked");
         }
 
+        sb.Append(ChangedFacts(progress));
+        return sb.ToString();
+    }
+
+    /// <summary>Spec 67 BR-4: what the job changed, each part only when the record carries it: commits, files, tests.</summary>
+    internal static string ChangedFacts(ProgressFields progress)
+    {
+        var sb = new StringBuilder();
+        if (progress.Commits is { } commits)
+        {
+            sb.Append(", ").Append(commits.ToString(CultureInfo.InvariantCulture)).Append(" commit(s)");
+        }
+
+        if (progress.FilesTouched is { } files)
+        {
+            sb.Append(", ").Append(files.ToString(CultureInfo.InvariantCulture)).Append(" file(s) changed");
+        }
+
+        if (progress.TestsPassed is { } passed && progress.TestsFailed is { } failed)
+        {
+            sb.Append(", tests ").Append(passed.ToString(CultureInfo.InvariantCulture)).Append(" passed ").Append(failed.ToString(CultureInfo.InvariantCulture)).Append(" failed");
+        }
+
         return sb.ToString();
     }
 

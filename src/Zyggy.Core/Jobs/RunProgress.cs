@@ -13,7 +13,14 @@ namespace Zyggy.Core.Jobs;
 /// <param name="BlockedFile">The run's blocked-calls file, one line per refused call; <see langword="null"/> for none.</param>
 /// <param name="Awake">The awake time the run has used so far.</param>
 /// <param name="MailJob">Whether the run is a mail job (it gets the work-mail marker): then none of its lines is kept (slice 3).</param>
-internal sealed record RunLimits(DateTimeOffset Started, int LimitMinutes, int MaxTurns, string? BlockedFile, Func<TimeSpan> Awake, bool MailJob = false);
+internal sealed record RunLimits(DateTimeOffset Started, int LimitMinutes, int MaxTurns, string? BlockedFile, Func<TimeSpan> Awake, bool MailJob = false)
+{
+    /// <summary>Gets a worktree job's folder (spec 67 BR-4), whose commits and files are counted; <see langword="null"/> for another job.</summary>
+    public string? Worktree { get; init; }
+
+    /// <summary>Gets the commit the worktree job's branch started from; with <see cref="Worktree"/> or the counts are left out.</summary>
+    public string? StartPoint { get; init; }
+}
 
 /// <summary>A progress record that is due for a live run: its job, the fields and the body (the job's kept lines, or empty) to publish.</summary>
 internal sealed record DueRecord(EnvelopeId Job, ProgressFields Fields, string Body = "");
@@ -39,6 +46,7 @@ internal sealed class RunProgress
     private readonly bool _enabled;
     private readonly TimeSpan _every;
     private readonly Func<string, bool> _isSecret;
+    private readonly Git.GitClient? _git;
     private readonly ConcurrentDictionary<string, LiveRun> _runs = new(StringComparer.Ordinal);
 
     /// <summary>Creates the per-node state.</summary>
@@ -49,9 +57,11 @@ internal sealed class RunProgress
     /// The node's secret patterns, which every line passes before it is kept (slice 3); <see langword="null"/> when the node has none
     /// loaded, and then no line is kept at all (fail closed): each counts as withheld.
     /// </param>
-    public RunProgress(TimeProvider clock, bool enabled = true, int progressMinutes = 2, SecretPatterns? patterns = null)
+    /// <param name="git">Spec 67 BR-4: the git client that counts a worktree job's commits and files; <see langword="null"/> counts nothing.</param>
+    public RunProgress(TimeProvider clock, bool enabled = true, int progressMinutes = 2, SecretPatterns? patterns = null, Git.GitClient? git = null)
     {
         _clock = clock ?? throw new ArgumentNullException(nameof(clock));
+        _git = git;
         ArgumentOutOfRangeException.ThrowIfLessThan(progressMinutes, 1);
         _enabled = enabled;
         _every = TimeSpan.FromMinutes(progressMinutes);
@@ -105,9 +115,63 @@ internal sealed class RunProgress
     /// <returns>The jobs' ids.</returns>
     public IReadOnlyCollection<EnvelopeId> Live() => [.. _runs.Values.Select(r => r.Job)];
 
-    /// <summary>The records due now, one per live run at most, in no particular order.</summary>
+    /// <summary>The records due now, one per live run at most, in no particular order; a worktree run's commits and files are not counted.</summary>
     /// <returns>The due records; empty when supervision is disabled.</returns>
-    public IReadOnlyList<DueRecord> Due()
+    public IReadOnlyList<DueRecord> Due() => Collect(static _ => null);
+
+    /// <summary>
+    /// The records due now (spec 67 BR-4): first each live worktree run's commits and files are counted with git, taking no lock; a git
+    /// failure leaves the two counts out of that record and delays nothing.
+    /// </summary>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The due records; empty when supervision is disabled.</returns>
+    public async Task<IReadOnlyList<DueRecord>> DueAsync(CancellationToken ct)
+    {
+        if (!_enabled)
+        {
+            return [];
+        }
+
+        var counts = new Dictionary<string, (int, int)?>(StringComparer.Ordinal);
+        foreach (LiveRun run in _runs.Values)
+        {
+            if (run.Facts is not null && _git is not null && run.Limits is { Worktree: { } worktree, StartPoint: { } start })
+            {
+                counts[run.Job.Value] = await CountAsync(_git, worktree, start, ct).ConfigureAwait(false);
+            }
+        }
+
+        return Collect(run => counts.GetValueOrDefault(run.Job.Value));
+    }
+
+    // Spec 67 BR-4: commits on the branch since its start point, and the files committed, changed or new (ignored ones left out), each
+    // git call with --no-optional-locks so the job's own commit never meets a lock this count holds. Any failure gives no counts.
+    internal static async Task<(int Commits, int Files)?> CountAsync(Git.GitClient git, string worktree, string start, CancellationToken ct)
+    {
+        try
+        {
+            Git.GitResult commits = await git.RunAsync(worktree, ["--no-optional-locks", "rev-list", "--count", start + "..HEAD"], null, ct).ConfigureAwait(false);
+            Git.GitResult changed = await git.RunAsync(worktree, ["--no-optional-locks", "diff", "--name-only", "-z", "--no-renames", start], null, ct).ConfigureAwait(false);
+            Git.GitResult added = await git.RunAsync(worktree, ["--no-optional-locks", "ls-files", "-z", "--others", "--exclude-standard"], null, ct).ConfigureAwait(false);
+            if (!commits.Succeeded || !changed.Succeeded || !added.Succeeded
+                || !int.TryParse(commits.Stdout.Trim(), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int count))
+            {
+                return null;
+            }
+
+            int files = changed.Stdout.TrimEnd('\r', '\n').Split('\0', StringSplitOptions.RemoveEmptyEntries)
+                .Concat(added.Stdout.TrimEnd('\r', '\n').Split('\0', StringSplitOptions.RemoveEmptyEntries))
+                .Distinct(StringComparer.Ordinal)
+                .Count();
+            return (count, files);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            return null;
+        }
+    }
+
+    private List<DueRecord> Collect(Func<LiveRun, (int Commits, int Files)?> counted)
     {
         if (!_enabled)
         {
@@ -126,14 +190,23 @@ internal sealed class RunProgress
             int decidedTotal;
             int withheld;
             string body;
+            (int Passed, int Failed)? tests;
             lock (run.Lines)
             {
                 decidedTotal = run.Lines.DecidedTotal;
                 withheld = run.Lines.Withheld;
                 body = run.Lines.Body;
+                tests = run.Lines.Tests;
             }
 
-            ProgressFields fields = Fields(run, facts, run.LastFields?.Seq + 1 ?? 1, decidedTotal, withheld);
+            (int Commits, int Files)? count = counted(run);
+            ProgressFields fields = Fields(run, facts, run.LastFields?.Seq + 1 ?? 1, decidedTotal, withheld) with
+            {
+                Commits = count?.Commits,
+                FilesTouched = count?.Files,
+                TestsPassed = tests?.Passed,
+                TestsFailed = tests?.Failed,
+            };
             if (run.LastFields is not { } last || run.LastAt is not { } at
                 || now - at >= SilentEvery
                 || (now - at >= _every && (Moved(last, fields) || !string.Equals(run.LastBody, body, StringComparison.Ordinal))))
@@ -169,7 +242,11 @@ internal sealed class RunProgress
         || last.ToolSince != now.ToolSince
         || last.Blocked != now.Blocked
         || last.DecidedTotal != now.DecidedTotal
-        || last.LinesWithheld != now.LinesWithheld;
+        || last.LinesWithheld != now.LinesWithheld
+        || last.Commits != now.Commits
+        || last.FilesTouched != now.FilesTouched
+        || last.TestsPassed != now.TestsPassed
+        || last.TestsFailed != now.TestsFailed;
 
     private static ProgressFields Fields(LiveRun run, StreamFacts facts, int seq, int decidedTotal, int withheld) =>
         new(

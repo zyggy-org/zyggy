@@ -46,6 +46,9 @@ internal sealed record SupervisorWakeOptions(
 
     /// <summary>Gets <c>supervision.silentMinutes</c> (deliverable 65): how long a running job's activity or record may be old before it is told as silent.</summary>
     public int SilentMinutes { get; init; } = 15;
+
+    /// <summary>Gets <c>supervision.tellMinutes</c> (spec 67 BR-5): the least minutes between two <c>changed</c> lines of one running job.</summary>
+    public int TellMinutes { get; init; } = 5;
 }
 
 /// <summary>
@@ -362,7 +365,7 @@ internal sealed partial class SupervisorWake : IDisposable
         try
         {
             JobWatchInput input = await _inventory.JobWatchAsync(ct).ConfigureAwait(false);
-            _ = JobWatch.Record(JobWatch.FileFor(_options.NodeDir, _me.Tenant), input, _options.SilentMinutes, now);
+            _ = JobWatch.Record(JobWatch.FileFor(_options.NodeDir, _me.Tenant), input, _options.SilentMinutes, _options.TellMinutes, now);
             _watchFailing = false;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or BusBusyException)

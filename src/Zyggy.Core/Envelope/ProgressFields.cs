@@ -29,7 +29,20 @@ public sealed record ProgressFields(
     int DecidedTotal = 0,
     string? Tool = null,
     DateTimeOffset? ToolSince = null,
-    int? LinesWithheld = null);
+    int? LinesWithheld = null)
+{
+    /// <summary>Gets the <c>commits</c> (spec 67 BR-4): the commits on a worktree job's branch since its start point; written only when known.</summary>
+    public int? Commits { get; init; }
+
+    /// <summary>Gets the <c>files_touched</c> (spec 67 BR-4): files committed, changed or new since the start point, ignored ones left out; written only when known.</summary>
+    public int? FilesTouched { get; init; }
+
+    /// <summary>Gets the <c>tests_passed</c> (spec 67 BR-4): from the job's newest kept <c>ZYGGY-TESTS:</c> line; with <see cref="TestsFailed"/> or neither.</summary>
+    public int? TestsPassed { get; init; }
+
+    /// <summary>Gets the <c>tests_failed</c> (spec 67 BR-4): from the job's newest kept <c>ZYGGY-TESTS:</c> line; with <see cref="TestsPassed"/> or neither.</summary>
+    public int? TestsFailed { get; init; }
+}
 
 /// <summary>The shape rules of a <c>progress</c> record (deliverable 65, BR-1 and BR-4), shared by the parser and the node that writes one.</summary>
 internal static class ProgressRules

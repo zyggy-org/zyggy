@@ -456,7 +456,8 @@ public sealed partial class BusListener : IDisposable
             return;
         }
 
-        foreach (DueRecord due in Progress.Due())
+        // Spec 67 BR-4: the due check awaits the worktree runs' git counts, which take no lock.
+        foreach (DueRecord due in await Progress.DueAsync(ct).ConfigureAwait(false))
         {
             string? failedAt;
             bool written = false;

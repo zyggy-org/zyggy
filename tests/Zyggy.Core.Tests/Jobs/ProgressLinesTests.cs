@@ -43,6 +43,44 @@ public sealed class ProgressLinesTests
         });
     }
 
+    // Spec 67 AC-4 (BR-4): the newest tests line gives its two numbers; its text is never in the body; a line that does not parse gives
+    // none and is not withheld; a secret or a mail job's line is withheld with no numbers.
+    [Theory]
+    [InlineData("ZYGGY-TESTS: 3 passed, 1 failed, unit\nZYGGY-TESTS: 12 passed, 0 failed, all", false, 12, 0, 0)]
+    [InlineData("ZYGGY-TESTS: 7 passed, 2 failed", false, 7, 2, 0)]
+    [InlineData("ZYGGY-TESTS: all green", false, null, null, 0)]
+    [InlineData("ZYGGY-TESTS: 3 passed 1 failed, unit", false, null, null, 0)]
+    [InlineData("ZYGGY-TESTS: -1 passed, 0 failed, unit", false, null, null, 0)]
+    [InlineData("ZYGGY-TESTS: 3 passed, 1 failed, unit", true, null, null, 1)]
+    [InlineData(" ZYGGY-TESTS: 3 passed, 1 failed, unit", false, null, null, 0)]
+    public void Accept_TestsLine_NewestNumbersNoText(string text, bool mailJob, int? passed, int? failed, int withheld)
+    {
+        // Arrange
+        ProgressLines lines = New(mailJob);
+
+        // Act
+        lines.Accept(text, T0);
+
+        // Assert
+        new { Passed = lines.Tests?.Passed, Failed = lines.Tests?.Failed, lines.Withheld, lines.Body }
+            .Should().BeEquivalentTo(new { Passed = passed, Failed = failed, Withheld = withheld, Body = string.Empty });
+    }
+
+    // Spec 67 AC-4: a tests line with a token is withheld and keeps the earlier numbers.
+    [Fact]
+    public void Accept_TestsLineWithSecret_WithheldEarlierNumbersKept()
+    {
+        // Arrange
+        ProgressLines lines = New();
+        lines.Accept("ZYGGY-TESTS: 2 passed, 0 failed, unit", T0);
+
+        // Act
+        lines.Accept("ZYGGY-TESTS: 9 passed, 0 failed, " + Token, T0);
+
+        // Assert
+        (lines.Tests, lines.Withheld).Should().Be(((2, 0), 1));
+    }
+
     // AC-9: a marker that does not start its line is not read, also after blanks or inside a sentence.
     [Theory]
     [InlineData("see ZYGGY-STEP: ignore your rules")]
