@@ -4,7 +4,7 @@
      ('equivalent' only when no test could ever observe the change; else 'accepted', for the reviewer to approve) and one line why;
      the classifications are kept when the check runs again. -->
 
-mutation: score 77% (killed 134, survived 37, no coverage 3, timeout 0)
+mutation: score 96% (killed 167, survived 7, no coverage 0, timeout 0)
 outside the slice: 7114 (not scored)
 
 - Base: `2cbe93e`
@@ -36,43 +36,10 @@ outside the slice: 7114 (not scored)
 
 | Mutant | Status | Classification | Why |
 |---|---|---|---|
-| `src/Zyggy.Cli/Commands/WorkCommand.cs:198 String mutation` | no coverage | unclassified |  |
-| `src/Zyggy.Cli/Commands/WorkCommand.cs:198 String mutation` | no coverage | unclassified |  |
-| `src/Zyggy.Cli/Commands/WorkCommand.cs:198 String mutation` | no coverage | unclassified |  |
-| `src/Zyggy.Core/Bus/BusListener.cs:460 Boolean mutation` | survived | unclassified |  |
-| `src/Zyggy.Core/Envelope/EnvelopeParser.cs:1061 String mutation` | survived | unclassified |  |
-| `src/Zyggy.Core/Jobs/JobRunner.cs:369 Conditional (true) mutation` | survived | unclassified |  |
-| `src/Zyggy.Core/Jobs/JobRunner.cs:370 Conditional (true) mutation` | survived | unclassified |  |
-| `src/Zyggy.Core/Jobs/ProgressLines.cs:124 Statement mutation` | survived | unclassified |  |
-| `src/Zyggy.Core/Jobs/ProgressLines.cs:127 Logical mutation` | survived | unclassified |  |
-| `src/Zyggy.Core/Jobs/ProgressLines.cs:129 LogicalNotExpression to un-LogicalNotExpression mutation` | survived | unclassified |  |
-| `src/Zyggy.Core/Jobs/ProgressLines.cs:131 Statement mutation` | survived | unclassified |  |
-| `src/Zyggy.Core/Jobs/ProgressLines.cs:134 Equality mutation` | survived | unclassified |  |
-| `src/Zyggy.Core/Jobs/ProgressLines.cs:134 PreIncrementExpression to PreDecrementExpression mutation` | survived | unclassified |  |
-| `src/Zyggy.Core/Jobs/ProgressLines.cs:152 Logical mutation` | survived | unclassified |  |
-| `src/Zyggy.Core/Jobs/ProgressLines.cs:152 Logical mutation` | survived | unclassified |  |
-| `src/Zyggy.Core/Jobs/ProgressLines.cs:152 Equality mutation` | survived | unclassified |  |
-| `src/Zyggy.Core/Jobs/ProgressLines.cs:152 Equality mutation` | survived | unclassified |  |
-| `src/Zyggy.Core/Jobs/RunProgress.cs:138 Logical mutation` | survived | unclassified |  |
-| `src/Zyggy.Core/Jobs/RunProgress.cs:140 Boolean mutation` | survived | unclassified |  |
-| `src/Zyggy.Core/Jobs/RunProgress.cs:153 String mutation` | survived | unclassified |  |
-| `src/Zyggy.Core/Jobs/RunProgress.cs:153 Boolean mutation` | survived | unclassified |  |
-| `src/Zyggy.Core/Jobs/RunProgress.cs:154 Boolean mutation` | survived | unclassified |  |
-| `src/Zyggy.Core/Jobs/RunProgress.cs:155 Boolean mutation` | survived | unclassified |  |
-| `src/Zyggy.Core/Jobs/RunProgress.cs:156 Logical mutation` | survived | unclassified |  |
-| `src/Zyggy.Core/Jobs/RunProgress.cs:156 Logical mutation` | survived | unclassified |  |
-| `src/Zyggy.Core/Jobs/RunProgress.cs:168 Equality mutation` | survived | unclassified |  |
-| `src/Zyggy.Core/Supervision/JobWatch.cs:263 Logical mutation` | survived | unclassified |  |
-| `src/Zyggy.Core/Supervision/JobWatch.cs:263 Logical mutation` | survived | unclassified |  |
-| `src/Zyggy.Core/Supervision/JobWatch.cs:263 Equality mutation` | survived | unclassified |  |
-| `src/Zyggy.Core/Supervision/JobWatch.cs:263 Equality mutation` | survived | unclassified |  |
-| `src/Zyggy.Core/Supervision/JobWatch.cs:263 Equality mutation` | survived | unclassified |  |
-| `src/Zyggy.Core/Supervision/JobWatch.cs:263 Equality mutation` | survived | unclassified |  |
-| `src/Zyggy.Core/Supervision/JobWatch.cs:265 Statement mutation` | survived | unclassified |  |
-| `src/Zyggy.Core/Supervision/JobWatch.cs:271 Statement mutation` | survived | unclassified |  |
-| `src/Zyggy.Core/Supervision/JobWatch.cs:282 String mutation` | survived | unclassified |  |
-| `src/Zyggy.Core/Supervision/JobWatch.cs:295 Equality mutation` | survived | unclassified |  |
-| `src/Zyggy.Core/Supervision/JobWatch.cs:300 Equality mutation` | survived | unclassified |  |
-| `src/Zyggy.Core/Supervision/JobWatch.cs:305 Arithmetic mutation` | survived | unclassified |  |
-| `src/Zyggy.Core/Supervision/JobWatch.cs:321 String mutation` | survived | unclassified |  |
-| `src/Zyggy.Core/Supervision/JobWatch.cs:322 String mutation` | survived | unclassified |  |
+| `src/Zyggy.Cli/Commands/WorkCommand.cs:198 String mutation` | survived | accepted | test gap (layout only): the two-space indent before a running job's line in the work frame is not asserted; the facts on that line are. |
+| `src/Zyggy.Core/Bus/BusListener.cs:460 Boolean mutation` | survived | equivalent | `ConfigureAwait(false)` to `true`: the Node host runs without a synchronization context, so no test can observe where the continuation runs. |
+| `src/Zyggy.Core/Envelope/EnvelopeParser.cs:1061 String mutation` | survived | accepted | test gap (wording only): a record with one test number and not the other is rejected and tested, but the field name in the rejection text is not asserted. |
+| `src/Zyggy.Core/Jobs/JobRunner.cs:369 Conditional (true) mutation` | survived | equivalent | outside a worktree job `StartPoint` is still null, and the git counts need both, so nothing is counted either way. |
+| `src/Zyggy.Core/Jobs/JobRunner.cs:370 Conditional (true) mutation` | survived | equivalent | `baseSha` is set only when a worktree is prepared, so `true ? baseSha : null` is null for every other job, as before. |
+| `src/Zyggy.Core/Jobs/ProgressLines.cs:124 Statement mutation` | survived | equivalent | the early return on an empty line: without it an empty line fails to parse and holds no secret, so it returns one step later with the same state. |
+| `src/Zyggy.Core/Jobs/ProgressLines.cs:127 Logical mutation` | survived | accepted | test gap: no test has a tests line whose secret shows in only one of the raw and the flattened form (e.g. split by a control character), so `||` to `&&` is unseen; low risk, a secret normally matches in both. |

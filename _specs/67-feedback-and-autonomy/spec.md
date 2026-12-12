@@ -192,9 +192,9 @@ The What happens diagram shows the main flow only; walls (slice 10), renewal (sl
 
 | # | Slice | Criteria | Outer test | Human check | State |
 |---|-------|----------|------------|-------------|-------|
-| 1 | ⚠️ A report says in plain words what changed, what it means and what is to decide | AC-1 | The AC-1 round trip | Send any job; read `zyggy report <id>` | todo |
-| 2 | ⚠️ A refusal says who refused and what unblocks it | AC-2, AC-3 | A job that calls a tool outside its list, and one denied by the project | Read the `blocked:` and `denied:` lines of such a report | todo |
-| 3 | ⚠️ Central says, at the owner's next line and at most every five minutes, what a running job changed (O4, O5, O10) | AC-4, AC-5 | A worktree job that commits and reports tests; Central's frame after 5 minutes | Run a build job; after 5 minutes type any line in Central | todo |
+| 1 | ⚠️ A report says in plain words what changed, what it means and what is to decide | AC-1 | The AC-1 round trip | Send any job; read `zyggy report <id>` | accepted (by the supervisor, 2026-12-12) |
+| 2 | ⚠️ A refusal says who refused and what unblocks it | AC-2, AC-3 | A job that calls a tool outside its list, and one denied by the project | Read the `blocked:` and `denied:` lines of such a report | accepted (by the supervisor, 2026-12-12) |
+| 3 | ⚠️ Central says, at the owner's next line and at most every five minutes, what a running job changed (O4, O5, O10) | AC-4, AC-5 | A worktree job that commits and reports tests; Central's frame after 5 minutes | Run a build job; after 5 minutes type any line in Central | built and verified, not yet accepted |
 | 4 | ⚠️ A job whose work is done is not shown as failed work | AC-6 | The commit-failure round trip | `zyggy status --id` of such a job | todo |
 | 5 | A submit with an empty task is refused | AC-7 | The five bodies | `zyggy submit --to home-laptop --project x -` | todo |
 | 6 | ⚠️ A mandate step is driven once | AC-8 | Two submits for one step | Repeat a `submit --mandate` line | todo |
