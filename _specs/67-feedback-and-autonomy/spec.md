@@ -194,9 +194,9 @@ The What happens diagram shows the main flow only; walls (slice 10), renewal (sl
 |---|-------|----------|------------|-------------|-------|
 | 1 | ⚠️ A report says in plain words what changed, what it means and what is to decide | AC-1 | The AC-1 round trip | Send any job; read `zyggy report <id>` | accepted (by the supervisor, 2026-12-12) |
 | 2 | ⚠️ A refusal says who refused and what unblocks it | AC-2, AC-3 | A job that calls a tool outside its list, and one denied by the project | Read the `blocked:` and `denied:` lines of such a report | accepted (by the supervisor, 2026-12-12) |
-| 3 | ⚠️ Central says, at the owner's next line and at most every five minutes, what a running job changed (O4, O5, O10) | AC-4, AC-5 | A worktree job that commits and reports tests; Central's frame after 5 minutes | Run a build job; after 5 minutes type any line in Central | built and verified, not yet accepted |
-| 4 | ⚠️ A job whose work is done is not shown as failed work | AC-6 | The commit-failure round trip | `zyggy status --id` of such a job | todo |
-| 5 | A submit with an empty task is refused | AC-7 | The five bodies | `zyggy submit --to home-laptop --project x -` | todo |
+| 3 | ⚠️ Central says, at the owner's next line and at most every five minutes, what a running job changed (O4, O5, O10) | AC-4, AC-5 | A worktree job that commits and reports tests; Central's frame after 5 minutes | Run a build job; after 5 minutes type any line in Central | accepted (by the supervisor, 2026-12-12) |
+| 4 | ⚠️ A job whose work is done is not shown as failed work | AC-6 | The commit-failure round trip | `zyggy status --id` of such a job | accepted (by the supervisor, 2026-12-12) |
+| 5 | A submit with an empty task is refused | AC-7 | The five bodies | `zyggy submit --to home-laptop --project x -` | accepted (by the supervisor, 2026-12-12) |
 | 6 | ⚠️ A mandate step is driven once | AC-8 | Two submits for one step | Repeat a `submit --mandate` line | todo |
 | 7 | ⚠️ A job's branch carries a title (D2) | AC-9 | A described job, a mandate step, a continue, a submit without title | `git branch -r` on a test project after a job | todo |
 | 8 | ⚠️ Zyggy merges into `dev` and opens the pull request to `main` (D1; O1, O2, O9) | AC-10, AC-11 | A job started from `dev`, the merge task, the promote grant | A mandate round on a test project | todo |
@@ -205,7 +205,7 @@ The What happens diagram shows the main flow only; walls (slice 10), renewal (sl
 | 11 | ⚠️ A mandate asks for renewal a day before it ends | AC-15 | Clock to 23 hours before expiry, renew | `zyggy mandate renew` on a test mandate | todo |
 | 12 | ⚠️ Default caps are high (O6) | AC-16 | Grant without the options | `zyggy mandate show` | todo |
 | 13 | ⚠️ Central upgrades itself after one root step (O7) | AC-17 | Request, apply from a local release | Owner, once: install the unit; then a release upgrades Central | held: its own critic read first |
-| 14 | ⚠️ Central's node sends the owner no mail (D4) | AC-18 | A waiting item, a due reminder and a bounced follow-up with the Graph handler recording | After the release: a test reminder comes due, no mail arrives, the brief shows it | built and verified (slice gate green, mutation 92.6 %), not yet accepted |
+| 14 | ⚠️ Central's node sends the owner no mail (D4) | AC-18 | A waiting item, a due reminder and a bounced follow-up with the Graph handler recording | After the release: a test reminder comes due, no mail arrives, the brief shows it | accepted (by the supervisor, 2026-12-12) |
 
 ## Scaffold
 
