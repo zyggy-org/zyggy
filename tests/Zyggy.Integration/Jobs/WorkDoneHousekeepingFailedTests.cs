@@ -3,7 +3,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Zyggy.Core.Bus;
 using Zyggy.Core.Configuration;
 using Zyggy.Core.Envelope;
-using Zyggy.Core.Jobs;
 using Zyggy.Core.Registry;
 using Zyggy.Core.Tests.Infrastructure;
 using Zyggy.Integration.Cli;
@@ -116,6 +115,26 @@ public sealed class WorkDoneHousekeepingFailedTests : IAsyncLifetime
     }
 
     // AC-6: three reports whose work was done but whose finish failed do not pause the mandate: the next submit is accepted.
+    // BR-6: a run that itself failed and whose finish fails too keeps its own status and reason and carries no work_status.
+    [Fact]
+    public async Task Finish_CommitFailsAfterFailedRun_NoWorkStatusAndRunKeepsItsOwnReason()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using ServiceProvider laptop = await LaptopAsync(ct, "error");
+        string mandate = await GrantAsync(ct);
+        await SubmitAsync(mandate, "slice 1", ct);
+
+        // Act
+        await ProcessAsync(laptop, ct);
+
+        // Assert
+        Model written = await SingleReportAsync(ct);
+        new { written.Report!.Status, written.Report.Reason, written.Report.WorkStatus }.Should().BeEquivalentTo(
+            new { Status = ReportStatus.Failed, Reason = "claude_error", WorkStatus = (ReportStatus?)null },
+            written.BodyText);
+    }
+
     [Fact]
     public async Task Submit_AfterThreeWorkDoneHousekeepingFailed_MandateStaysActive()
     {
@@ -148,11 +167,11 @@ public sealed class WorkDoneHousekeepingFailedTests : IAsyncLifetime
         _held.Clear();
     }
 
-    private async Task<ServiceProvider> LaptopAsync(CancellationToken ct)
+    private async Task<ServiceProvider> LaptopAsync(CancellationToken ct, string scenario = "done")
     {
         var environment = new Dictionary<string, string>
         {
-            ["ZYGGY_FAKE_CLAUDE_SCENARIO"] = "done",
+            ["ZYGGY_FAKE_CLAUDE_SCENARIO"] = scenario,
             ["ZYGGY_FAKE_CLAUDE_EDITS"] = "+left.txt\tleft",
         };
         foreach ((string name, string? value) in _harness.Bus.GitEnvironment)
