@@ -1128,7 +1128,8 @@ public sealed partial class BusListener : IDisposable
                 reply.MaxTurns,
                 reply.CacheWriteTokens,
                 reply.CacheReadTokens,
-                accepted.Job.Job?.JobType);
+                accepted.Job.Job?.JobType,
+                reply.WorkStatus);
             await SignAndWriteAsync(new UnsignedResult(accepted, fields, reply, 0) { Withdrawal = withdrawalPath }, deferredBefore, ct).ConfigureAwait(false);
         }
 

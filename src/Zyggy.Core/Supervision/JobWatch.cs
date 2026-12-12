@@ -27,7 +27,8 @@ internal sealed record WatchedJob(EnvelopeId Job, MachineName Machine, DateTimeO
 /// <param name="Machine">The machine that wrote it.</param>
 /// <param name="Status">Its status.</param>
 /// <param name="Reason">Its reason, when it names one.</param>
-internal sealed record WatchedReport(EnvelopeId Report, EnvelopeId Job, MachineName Machine, ReportStatus Status, string? Reason);
+/// <param name="WorkNote">The <c>work done, housekeeping failed: …</c> wording of a report with <c>work_status: done</c> (spec 67, BR-6).</param>
+internal sealed record WatchedReport(EnvelopeId Report, EnvelopeId Job, MachineName Machine, ReportStatus Status, string? Reason, string? WorkNote = null);
 
 /// <summary>A decision of Central under a mandate (any kind but <c>resume</c>).</summary>
 /// <param name="Decision">The decision's id.</param>
@@ -333,8 +334,8 @@ internal static class JobWatch
     }
 
     private static string ReportedLine(WatchedReport report) =>
-        "- job " + report.Job.Value + " on " + report.Machine.Value + " reported " + EnvelopeWire.ToWire(report.Status)
-        + (report.Reason is { Length: > 0 } reason ? " (" + reason + ")" : string.Empty)
+        "- job " + report.Job.Value + " on " + report.Machine.Value + " reported "
+        + (report.WorkNote ?? EnvelopeWire.ToWire(report.Status) + (report.Reason is { Length: > 0 } reason ? " (" + reason + ")" : string.Empty))
         + ": zyggy report " + report.Report.Value;
 
     private static string DecidedLine(WatchedDecision decision) =>

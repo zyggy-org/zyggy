@@ -288,6 +288,7 @@ internal static partial class StatusCommand
             TraceState.Claimed => "claimed by " + machine + " since " + AgeOrNever(now, trace.Job?.Created),
             TraceState.Rejected => "rejected by " + machine + ": " + (trace.Reports.LastOrDefault(r => r.Verified && r.Status == ReportStatus.Rejected)?.Reason ?? trace.Job?.Problem ?? "unknown"),
             TraceState.Reported when trace.Reports.LastOrDefault(r => r.Verified)?.Reason == "withdrawn" => "withdrawn, reported by " + machine,
+            TraceState.Reported when trace.Reports.LastOrDefault(r => r.Verified)?.WorkNote is { } work => "reported by " + machine + ": " + work,
             TraceState.Reported => "reported by " + machine,
             _ => "unknown",
         }).Append('\n');
@@ -482,7 +483,8 @@ internal static partial class StatusCommand
     private static string Route(EnvelopeSummary e) => (e.From?.Value ?? "?") + "→" + (e.To?.Value ?? "?");
 
     private static string StatusText(EnvelopeSummary r) =>
-        r.Status is { } status
+        r.WorkNote is { } work ? work
+        : r.Status is { } status
             ? EnvelopeWire.ToWire(status) + (r.Reason is { } reason ? " " + reason : string.Empty)
             : r.Type is { } type ? EnvelopeWire.ToWire(type) : "?";
 

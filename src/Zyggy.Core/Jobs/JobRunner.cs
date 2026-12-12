@@ -772,7 +772,8 @@ public sealed partial class JobRunner
             LogWorktreeFailed(id, step);
             if (reply.Status == ReportStatus.Done)
             {
-                updated = updated with { Status = ReportStatus.Failed, Reason = RunFailureReasonWire.ToWire(RunFailureReason.GitError) };
+                // Spec 67 BR-6: the work itself was done; only the housekeeping failed.
+                updated = updated with { Status = ReportStatus.Failed, Reason = RunFailureReasonWire.ToWire(RunFailureReason.GitError), WorkStatus = ReportStatus.Done };
             }
         }
 

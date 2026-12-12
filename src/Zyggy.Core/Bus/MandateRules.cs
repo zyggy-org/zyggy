@@ -119,7 +119,14 @@ public sealed record MandateJobEntry(EnvelopeId Id, DateTimeOffset Created, stri
 /// <param name="JobType">The <c>job_type</c> copied from its job; <see langword="null"/> when it carries none.</param>
 /// <param name="Pushed"><see langword="true"/> when it lists <c>files_changed</c>: the run pushed work (spec 64 final review).</param>
 public sealed record MandateReportEntry(
-    EnvelopeId Id, EnvelopeId Job, DateTimeOffset Created, ReportStatus Status, string? Reason, string? Step, bool UsageLimit, bool ModelStarted, string? JobType = null, bool Pushed = false);
+    EnvelopeId Id, EnvelopeId Job, DateTimeOffset Created, ReportStatus Status, string? Reason, string? Step, bool UsageLimit, bool ModelStarted, string? JobType = null, bool Pushed = false)
+{
+    /// <summary>
+    /// Gets a value indicating whether the report carries <c>work_status: done</c> (spec 67, BR-6): the work was done and only the
+    /// housekeeping failed, so it does not count toward the pause.
+    /// </summary>
+    public bool WorkDone { get; init; }
+}
 
 /// <summary>
 /// Everything a bus checkout says about one mandate (deliverable 18): the file, the open jobs and the reports that carry its id, and
@@ -181,7 +188,7 @@ public sealed record MandateLedger(
     {
         get
         {
-            MandateReportEntry[] newest = [.. Reports.Where(r => r.ModelStarted && !IsWithdrawn(r) && (Resumed is null || r.Created > Resumed)).OrderByDescending(r => r.Id.Value, StringComparer.Ordinal).Take(PauseAfter)];
+            MandateReportEntry[] newest = [.. Reports.Where(r => r.ModelStarted && !IsWithdrawn(r) && !r.WorkDone && (Resumed is null || r.Created > Resumed)).OrderByDescending(r => r.Id.Value, StringComparer.Ordinal).Take(PauseAfter)];
             return newest.Length == PauseAfter && newest.All(r => r.Status != ReportStatus.Done);
         }
     }

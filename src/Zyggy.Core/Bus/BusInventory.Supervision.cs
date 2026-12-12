@@ -146,7 +146,7 @@ public sealed partial class BusInventory
                 {
                     mandateOf[id] = mandate;
                     mandateOf.TryAdd(job, mandate);
-                    reports.Add(new WatchedReport(id, job, report.Header.From, fields.Status, fields.Reason));
+                    reports.Add(new WatchedReport(id, job, report.Header.From, fields.Status, fields.Reason, WorkStatusWording.For(fields, report.BodyText)));
                 }
             }
 

@@ -225,6 +225,12 @@ internal static class ReportCommand
             sb.Append("reason: ").Append(reason).Append('\n');
         }
 
+        // Spec 67 BR-6: a done run whose finish failed is not shown as failed work.
+        if (WorkStatusWording.For(fields, report.BodyText) is { } work)
+        {
+            sb.Append(work).Append('\n');
+        }
+
         sb.Append("files_changed: ").Append(fields.FilesChanged is { Count: > 0 } files ? string.Join(", ", files) : None).Append('\n');
         sb.Append("diff_ref: ").Append(fields.DiffRef ?? None).Append('\n');
         sb.Append("cost_usd: ").Append(fields.CostUsd is { } cost ? cost.ToString(CultureInfo.InvariantCulture) : None).Append('\n');

@@ -143,7 +143,16 @@ internal static class WorkCommand
             if (machine.LastReport is { } report)
             {
                 sb.Append("  last report ").Append(report.Id.Value).Append("  ");
-                if (report.Verified && report.Status is { } status)
+                if (report.Verified && report.WorkNote is { } work)
+                {
+                    // Spec 67 BR-6: a done run whose finish failed is not shown as failed work.
+                    sb.Append(work);
+                    if (report.InReplyTo is { } answered)
+                    {
+                        sb.Append("  answers ").Append(answered.Value);
+                    }
+                }
+                else if (report.Verified && report.Status is { } status)
                 {
                     sb.Append(EnvelopeWire.ToWire(status));
                     if (report.Reason is not null)

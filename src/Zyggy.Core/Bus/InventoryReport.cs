@@ -28,6 +28,10 @@ public sealed record MachineCounts(MachineName Machine, int Queued, int Claimed,
 /// <param name="Project">A verified job's or item's <c>project</c> (the trace line prints it).</param>
 /// <param name="Priority">A verified envelope's <c>priority</c>.</param>
 /// <param name="Via">A verified item's <c>via</c> (spec 41 AC-44).</param>
+/// <param name="WorkNote">
+/// A verified report's <c>work done, housekeeping failed: …</c> wording when it carries <c>work_status: done</c> (spec 67, BR-6);
+/// <see langword="null"/> otherwise.
+/// </param>
 public sealed record EnvelopeSummary(
     string RelativePath,
     EnvelopeId Id,
@@ -43,7 +47,8 @@ public sealed record EnvelopeSummary(
     string? Problem,
     string? Project = null,
     EnvelopePriority? Priority = null,
-    ItemRoute? Via = null);
+    ItemRoute? Via = null,
+    string? WorkNote = null);
 
 /// <summary>Where a job stands (spec 08 AC-5): the §4 state machine read back from the files.</summary>
 public enum TraceState

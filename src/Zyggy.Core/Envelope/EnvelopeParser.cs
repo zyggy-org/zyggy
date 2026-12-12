@@ -722,7 +722,24 @@ public static class EnvelopeParser
                 return false;
             }
 
-            report = new ReportFields(status, reason, started, finished, duration, cost, inputTokens, outputTokens, numTurns, model, filesChanged, diffRef, mandate, step, fileName, fileSha256, maxTurns, cacheWriteTokens, cacheReadTokens, jobType);
+            // Spec 67 BR-6: work_status is done or absent, and only beside a status that is not done.
+            if (!Text("work_status", false, out string? workText))
+            {
+                return false;
+            }
+
+            ReportStatus? workStatus = null;
+            if (workText is not null)
+            {
+                if (!string.Equals(workText, EnvelopeWire.ToWire(ReportStatus.Done), StringComparison.Ordinal) || status == ReportStatus.Done)
+                {
+                    return Reject(FieldReader.Invalid("work_status", "must be done, and only when status is not done"));
+                }
+
+                workStatus = ReportStatus.Done;
+            }
+
+            report = new ReportFields(status, reason, started, finished, duration, cost, inputTokens, outputTokens, numTurns, model, filesChanged, diffRef, mandate, step, fileName, fileSha256, maxTurns, cacheWriteTokens, cacheReadTokens, jobType, workStatus);
             return true;
         }
 

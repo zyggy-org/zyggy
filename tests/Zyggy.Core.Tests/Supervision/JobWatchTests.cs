@@ -126,6 +126,26 @@ public sealed class JobWatchTests : IDisposable
             "- escalate (verified) under mandate " + unknown.Mandate.Value + ", unknown machine, on " + unknown.InReplyTo.Value);
     }
 
+    // Spec 67 AC-6 (BR-6): a report whose work was done and whose housekeeping failed is told in those words, not as failed work.
+    [Fact]
+    public void Record_WorkDoneReport_HousekeepingWording()
+    {
+        // Arrange
+        WatchedReport report = Report(Now.AddMinutes(-3)) with
+        {
+            Status = ReportStatus.Failed,
+            Reason = "git_error",
+            WorkNote = "work done, housekeeping failed: git_error: commit (fatal: lock)",
+        };
+        JobWatch.Record(File1, Input(reports: [report]), 15, Now);
+
+        // Act
+        string[] lines = [.. JobWatch.Take(File1).Select(l => l.Line)];
+
+        // Assert
+        lines.Should().Equal("- job " + report.Job.Value + " on home-laptop reported work done, housekeeping failed: git_error: commit (fatal: lock): zyggy report " + report.Report.Value);
+    }
+
     // AC-25: the thresholds — silent at silentMinutes by activity or by the record's age, near at 80 % of time or turns; one before, not.
     [Theory]
     [InlineData(15, 1, 3, 5, "silent for 15 min, 3 of 30 min used")]
