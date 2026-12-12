@@ -30,6 +30,21 @@ internal sealed record HookDecision(bool Allowed, string Rule, string Detail)
 
     public const int MaxDetail = 120;
 
+    /// <summary>Spec 67 BR-2: the sentence that ends a refusal under every rule but <see cref="NotAllowedRule"/>.</summary>
+    public const string SafetyRuleSource = "Source: a node safety rule. No grant unblocks it.";
+
+    /// <summary>Spec 67 BR-2: the sentence that ends a refusal under <see cref="NotAllowedRule"/>, naming every tool it refused.</summary>
+    /// <param name="tools">The refused tools, already joined (<c>Agent, WebFetch</c>).</param>
+    /// <returns>The sentence.</returns>
+    public static string ToolListSource(string tools) =>
+        $"Source: this job's tool list. Unblock: the sender adds {tools} to the job's allowed tools (under a mandate: to its tool ceiling).";
+
+    /// <summary>Spec 67 BR-2: where a refusal under <paramref name="rule"/> of <paramref name="tool"/> comes from and what unblocks it.</summary>
+    /// <param name="rule">The rule the call was refused under.</param>
+    /// <param name="tool">The refused tool, one line.</param>
+    /// <returns>The tool-list sentence for <see cref="NotAllowedRule"/>, else <see cref="SafetyRuleSource"/>.</returns>
+    public static string SourceOf(string rule, string tool) => rule == NotAllowedRule ? ToolListSource(tool) : SafetyRuleSource;
+
     public static HookDecision Allow { get; } = new(true, string.Empty, string.Empty);
 
     public static HookDecision Deny(string rule, string detail) => new(false, rule, OneLine(detail));

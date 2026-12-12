@@ -12,7 +12,8 @@ namespace Zyggy.Core.Jobs;
 /// the call to the job's <c>allowed_tools</c>, to writes inside the run directory and to no network program unless allowed.
 /// </summary>
 /// <remarks>
-/// Allow: exit 0, no output. Deny: exit 2, one stderr line <c>zyggy: blocked &lt;tool&gt;: &lt;rule&gt; (&lt;detail&gt;)</c>, and one
+/// Allow: exit 0, no output. Deny: exit 2, one stderr line <c>zyggy: blocked &lt;tool&gt;: &lt;rule&gt; (&lt;detail&gt;). &lt;source and way out&gt;</c>
+/// (spec 67 BR-2), and one
 /// line <c>&lt;tool&gt;: &lt;rule&gt; (&lt;detail&gt;)</c> appended to the blocked-calls file. It fails closed: bad arguments, bad
 /// input and every exception are a deny with the rule <c>hook error</c>; no path returns anything but 0 or 2.
 /// </remarks>
@@ -72,10 +73,12 @@ public sealed class JobHookVerb(bool ignoreCase)
 
     private static async Task<int> DenyAsync(VerbIo io, string? blockedFile, string tool, HookDecision decision)
     {
-        var line = $"{HookDecision.OneLine(tool)}: {decision.Rule} ({decision.Detail})\n";
+        var name = HookDecision.OneLine(tool);
+        var line = $"{name}: {decision.Rule} ({decision.Detail})\n";
         try
         {
-            await io.Error.WriteAsync("zyggy: blocked " + line).ConfigureAwait(false);
+            // Spec 67 BR-2: the job is told where the refusal comes from and what unblocks it; the blocked-calls file keeps the bare line.
+            await io.Error.WriteAsync($"zyggy: blocked {line[..^1]}. {HookDecision.SourceOf(decision.Rule, name)}\n").ConfigureAwait(false);
         }
 #pragma warning disable CA1031 // The deny stands even when stderr is gone.
         catch (Exception)
