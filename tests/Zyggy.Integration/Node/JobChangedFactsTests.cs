@@ -290,6 +290,23 @@ public sealed class JobChangedFactsTests : IAsyncLifetime
         }, frame + Log());
     }
 
+    // AC-4: `zyggy work` ends a running job's line with what it changed, each fact as the record carries it.
+    [Fact]
+    public async Task Work_RecordWithWhatChanged_LineEndsWithTheFacts()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        SeededJob job = await SeedRunningJobAsync(ct);
+        await SeedRecordAsync(job.Id, started: T.AddMinutes(-3), commits: 2, files: 3, passed: 10, failed: 1, ct: ct);
+
+        // Act
+        var (exit, work) = await _harness.RunAsync(["work"], _harness.CentralNodeJson, ct: ct);
+
+        // Assert
+        string line = work.Stdout.Split('\n').Single(l => l.StartsWith("  job " + job.Id.Value, StringComparison.Ordinal));
+        (exit, line.EndsWith(" ago  2 commit(s)  3 file(s) changed  tests 10 passed 1 failed", StringComparison.Ordinal)).Should().Be((0, true), work.Stdout);
+    }
+
     // AC-5: supervision.tellMinutes 0 or 31 refuses Central's start, naming the key; 1 and 30 are read.
     [Theory]
     [InlineData(0, false)]

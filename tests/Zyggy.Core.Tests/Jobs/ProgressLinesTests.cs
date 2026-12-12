@@ -53,6 +53,14 @@ public sealed class ProgressLinesTests
     [InlineData("ZYGGY-TESTS: -1 passed, 0 failed, unit", false, null, null, 0)]
     [InlineData("ZYGGY-TESTS: 3 passed, 1 failed, unit", true, null, null, 1)]
     [InlineData(" ZYGGY-TESTS: 3 passed, 1 failed, unit", false, null, null, 0)]
+    [InlineData("ZYGGY-TESTS: 2 passed, 1 failed, a\nZYGGY-TESTS: all green", false, 2, 1, 0)]
+    [InlineData("ZYGGY-TESTS: 3 passed now, 1 failed", false, null, null, 0)]
+    [InlineData("ZYGGY-TESTS: 3 failed, 1 passed", false, null, null, 0)]
+    [InlineData("ZYGGY-TESTS: 1234567890 passed, 0 failed", false, null, null, 0)]
+    [InlineData("ZYGGY-TESTS: 123456789 passed, 0 failed", false, 123456789, 0, 0)]
+    [InlineData("ZYGGY-TESTS: 3x passed, 0 failed", false, null, null, 0)]
+    [InlineData("ZYGGY-TESTS: 3 passed", false, null, null, 0)]
+    [InlineData("ZYGGY-TESTS: passed, 0 failed", false, null, null, 0)]
     public void Accept_TestsLine_NewestNumbersNoText(string text, bool mailJob, int? passed, int? failed, int withheld)
     {
         // Arrange
@@ -64,6 +72,22 @@ public sealed class ProgressLinesTests
         // Assert
         new { Passed = lines.Tests?.Passed, Failed = lines.Tests?.Failed, lines.Withheld, lines.Body }
             .Should().BeEquivalentTo(new { Passed = passed, Failed = failed, Withheld = withheld, Body = string.Empty });
+    }
+
+    // Spec 67 AC-4: a tests line after 200 marker lines read is withheld like a step line, with no numbers.
+    [Fact]
+    public void Accept_TestsLineAfterTwoHundredRead_Withheld()
+    {
+        // Arrange
+        ProgressLines lines = New();
+        lines.Accept(string.Concat(Enumerable.Repeat("ZYGGY-STEP: s\n", 199)), T0);
+        lines.Accept("ZYGGY-TESTS: 1 passed, 0 failed, unit", T0);
+
+        // Act
+        lines.Accept("ZYGGY-TESTS: 2 passed, 0 failed, unit", T0);
+
+        // Assert
+        (lines.Tests, lines.Withheld).Should().Be(((1, 0), 1));
     }
 
     // Spec 67 AC-4: a tests line with a token is withheld and keeps the earlier numbers.
