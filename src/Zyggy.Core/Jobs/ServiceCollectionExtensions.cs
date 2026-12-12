@@ -57,7 +57,8 @@ public static class ServiceCollectionExtensions
                 sp.GetRequiredService<TimeProvider>(),
                 supervision?.Enabled ?? true,
                 supervision?.ProgressMinutes ?? 2,
-                sp.GetService<Memory.SecretPatterns>());
+                sp.GetService<Memory.SecretPatterns>(),
+                new Git.GitClient(sp.GetRequiredService<IProcessRunner>(), new GitClientOptions(), sp.GetRequiredService<TimeProvider>()));
         });
         services.AddSingleton(sp =>
         {

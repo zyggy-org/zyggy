@@ -13,7 +13,8 @@ namespace Zyggy.Integration.Node;
 /// Spec 46 slice 9, AC-16 (integration) and AC-18, end to end: the built <c>zyggy m365 log</c>, fed the PostToolUse hook JSON of an ok
 /// send, writes a <c>locating</c> follow-up into Central's state directory; the production node host as <c>central</c> with an M365
 /// instance, <c>reminders.enabled</c> and <c>followups.enabled</c>, over the stub Graph and a clock three minutes after the send, finds the
-/// Sent Items copy, sees the NDR in its conversation at the 2-minute check and mails the owner one fixed-text "not delivered" notice.
+/// Sent Items copy, sees the NDR in its conversation at the 2-minute check and marks the follow-up bounced and told, without a mail
+/// (spec 67, D4).
 /// </summary>
 public sealed class FollowUpBounceTests : IAsyncLifetime
 {
@@ -59,10 +60,10 @@ public sealed class FollowUpBounceTests : IAsyncLifetime
         await _memory.DisposeAsync();
     }
 
-    // AC-16 (integration), AC-18: the ok send logged by the binary is located, its NDR found, and one "not delivered" notice mailed to
-    // the owner's own mailbox with the send's local time and nothing of the subject or the addresses; the follow-up is bounced and told.
+    // AC-16 (integration), AC-18, as spec 67 (D4) changed it: the ok send logged by the binary is located and its NDR found; the
+    // follow-up is bounced and told, with metadata GETs only and no mail to the owner.
     [Fact]
-    public async Task LogThenNode_OkSendWithNdr_BouncedAndOneNotDeliveredNotice()
+    public async Task LogThenNode_OkSendWithNdr_BouncedAndToldWithoutMail()
     {
         // Arrange
         var ct = TestContext.Current.CancellationToken;
@@ -73,35 +74,26 @@ public sealed class FollowUpBounceTests : IAsyncLifetime
         _memory.Graph.Always("GET", NdrRoute, 200, Values(Ndr(sent.AddSeconds(90))));
 
         // Act
-        int exit = await _harness.RunUntilAsync(() => Task.FromResult(Sends().Count == 1 && Stored("told") is not null), Limit, ct, Services);
+        int exit = await _harness.RunUntilAsync(() => Task.FromResult(Stored("told") is not null), Limit, ct, Services);
 
         // Assert
-        RecordedRequest send = Sends().Should().ContainSingle(Log()).Subject;
-        using JsonDocument body = JsonDocument.Parse(send.Body!);
-        JsonElement message = body.RootElement.GetProperty("message");
         new
         {
             LogExit = log.ExitCode,
             log.Stderr,
             Exit = exit,
-            Subject = message.GetProperty("subject").GetString(),
-            Content = message.GetProperty("body").GetProperty("content").GetString(),
-            To = message.GetProperty("toRecipients")[0].GetProperty("emailAddress").GetProperty("address").GetString(),
-            Leak = send.Body!.Contains(Subject, StringComparison.Ordinal) || send.Body.Contains("example.org", StringComparison.Ordinal),
             State = Stored("state"),
             Conversation = Stored("conversation_id"),
-            NonGetReads = _memory.Graph.Requests.Count(r => r.Uri.Host == "graph.microsoft.com" && r.Method != HttpMethod.Get && !r.Uri.AbsolutePath.EndsWith("/sendMail", StringComparison.Ordinal)),
+            Sends = Sends().Count,
+            NonGetReads = _memory.Graph.Requests.Count(r => r.Uri.Host == "graph.microsoft.com" && r.Method != HttpMethod.Get),
         }.Should().BeEquivalentTo(new
         {
             LogExit = 0,
             Stderr = string.Empty,
             Exit = 0,
-            Subject = "Zyggy: 1 item for you",
-            Content = "Mail follow-up F1: not delivered (sent " + sent.UtcDateTime.ToString("ddd d MMM HH:mm", CultureInfo.InvariantCulture) + ").\nAsk Zyggy \"list reminders\" or \"list follow-ups\".\n",
-            To = Mailbox,
-            Leak = false,
             State = "bounced",
             Conversation = "CONV1",
+            Sends = 0,
             NonGetReads = 0,
         }, Log());
     }

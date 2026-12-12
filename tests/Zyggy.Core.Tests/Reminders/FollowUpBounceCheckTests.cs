@@ -2,11 +2,8 @@ using System.Text.Json;
 
 using Microsoft.Extensions.Logging;
 
-using NSubstitute;
-
 using Zyggy.Core.Configuration;
 using Zyggy.Core.Reminders;
-using Zyggy.Core.Supervision;
 using Zyggy.Core.Tests.Infrastructure;
 using Zyggy.Core.Tests.M365;
 
@@ -28,20 +25,7 @@ public sealed class FollowUpBounceCheckTests : IDisposable
     // No retry inside one read: a one-shot transport failure fails the read, as an outage would.
     private readonly GraphFixture _graph = new(retries: 0);
 
-    private readonly INotifier _notifier = Substitute.For<INotifier>();
-
     private readonly RecordingLogger<FollowUpBounceCheck> _log = new();
-
-    private readonly List<OwnerNotice> _sent = [];
-
-    public FollowUpBounceCheckTests()
-    {
-        _notifier.NotifyAsync(Arg.Any<OwnerNotice>(), Arg.Any<CancellationToken>()).Returns(call =>
-        {
-            _sent.Add(call.Arg<OwnerNotice>());
-            return Task.CompletedTask;
-        });
-    }
 
     public void Dispose()
     {
@@ -83,7 +67,7 @@ public sealed class FollowUpBounceCheckTests : IDisposable
     }
 
     private FollowUpBounceCheck Check(int bounceWindowHours = 48) =>
-        new(_graph.Reader, _notifier, _graph.Clock, _harness.Environment, ReminderHarness.FindTimeZone,
+        new(_graph.Reader, _graph.Clock, _harness.Environment, ReminderHarness.FindTimeZone,
             new FollowUpSettings { Enabled = true, BounceWindowHours = bounceWindowHours }, _log, TimeSpan.FromMilliseconds(200));
 
     private async Task RunAtAsync(FollowUpBounceCheck check, DateTimeOffset utc)
@@ -147,9 +131,9 @@ public sealed class FollowUpBounceCheckTests : IDisposable
         Stored(0)["state"].Should().Be("locating");
     }
 
-    // AC-17: no copy by the end of the locate window → unmatched, told once.
+    // AC-17; spec 67 AC-18: no copy by the end of the locate window → unmatched, told at that change and never again.
     [Fact]
-    public async Task Run_NoCopyAtWindowEnd_UnmatchedToldOnce()
+    public async Task Run_NoCopyAtWindowEnd_UnmatchedToldAtTheChange()
     {
         // Arrange
         Seed(Item(1, "locating"));
@@ -162,11 +146,7 @@ public sealed class FollowUpBounceCheckTests : IDisposable
         await RunAtAsync(check, Utc(10, 11));
 
         // Assert
-        new { State = Stored(0)["state"], Notices = _sent.Select(n => (n.Subject, Lines: string.Join('|', n.Lines))) }.Should().BeEquivalentTo(new
-        {
-            State = "unmatched",
-            Notices = new[] { ("Zyggy: 1 item for you", "Mail follow-up F1: cannot be followed (not found in Sent Items).|" + ReminderDueNotices.LastLine) },
-        });
+        Stored(0).Should().Contain(new Dictionary<string, string> { ["state"] = "unmatched", ["told"] = "2026-09-30T10:10:00Z" });
     }
 
     // AC-17: two copies at the end of the window → unmatched.
@@ -206,9 +186,9 @@ public sealed class FollowUpBounceCheckTests : IDisposable
         checks.Should().Equal(Utc(10, 2), Utc(10, 5), Utc(10, 15), Utc(10, 30), Utc(11, 0), Utc(12, 0), Utc(13, 0));
     }
 
-    // AC-18: an NDR in the mail's conversation, received after the send → bounced, told once with the local send time.
+    // AC-18; spec 67 AC-18: an NDR in the mail's conversation, received after the send → bounced, told at that change, no mail.
     [Fact]
-    public async Task Run_NdrInTheConversation_BouncedToldOnce()
+    public async Task Run_NdrInTheConversation_BouncedToldAtTheChange()
     {
         // Arrange
         Seed(Item(1, "watching", extra: Located));
@@ -220,11 +200,7 @@ public sealed class FollowUpBounceCheckTests : IDisposable
         await RunAtAsync(check, Utc(10, 5));
 
         // Assert
-        new { State = Stored(0)["state"], Notices = _sent.Select(n => string.Join('|', n.Lines)) }.Should().BeEquivalentTo(new
-        {
-            State = "bounced",
-            Notices = new[] { "Mail follow-up F1: not delivered (sent Wed 30 Sep 12:00).|" + ReminderDueNotices.LastLine },
-        });
+        Stored(0).Should().Contain(new Dictionary<string, string> { ["state"] = "bounced", ["told"] = "2026-09-30T10:02:00Z" });
     }
 
     // AC-18: an NDR outside the conversation whose subject ends with the mail's subject → bounced.
@@ -288,7 +264,7 @@ public sealed class FollowUpBounceCheckTests : IDisposable
         await RunAtAsync(Check(bounceWindowHours: 1), Utc(11, 0));
 
         // Assert
-        new { State = Stored(0)["state"], Notices = _sent.Count }.Should().BeEquivalentTo(new { State = "closed", Notices = 0 });
+        new { State = Stored(0)["state"], Told = Stored(0).ContainsKey("told") }.Should().BeEquivalentTo(new { State = "closed", Told = false });
     }
 
     // AC-19: every Graph request of a full check (locate, then the NDR check, then the reply check of slice 10) is a GET whose $select
@@ -369,63 +345,28 @@ public sealed class FollowUpBounceCheckTests : IDisposable
         Stored(0)["state"].Should().Be("bounced");
     }
 
-    // AC-17, AC-18: a refused notice keeps the follow-up untold; it is told at the next check.
+    // Spec 67 AC-18 (Edge cases): a follow-up an older node left bounced and untold gets its told time at the first check; one already
+    // told keeps its time, and one still watching gets none.
     [Fact]
-    public async Task Run_NoticeRefusedOnce_ToldAtTheNextCheck()
+    public async Task Run_UntoldBouncedFromBeforeTheUpgrade_ToldAtTheFirstCheck()
     {
-        // Arrange
-        Seed(Item(1, "locating"));
-        _graph.Stub.Always("GET", CopiesRoute, 200, NoCopy);
-        var calls = 0;
-        _notifier.NotifyAsync(Arg.Any<OwnerNotice>(), Arg.Any<CancellationToken>()).Returns(call =>
-        {
-            if (calls++ == 0)
-            {
-                throw new InvalidOperationException("mailbox unreachable");
-            }
-
-            _sent.Add(call.Arg<OwnerNotice>());
-            return Task.CompletedTask;
-        });
-        var check = Check();
-        await RunAtAsync(check, Utc(10, 10));
+        // Arrange: F3 is watching and not due yet
+        Seed(
+            Item(1, "bounced", extra: Located + ""","closed":"2026-09-30T09:00:00Z" """),
+            Item(2, "no_reply", extra: Located + ""","told":"2026-09-29T11:00:00Z","closed":"2026-09-29T11:00:00Z" """),
+            Item(3, "watching", sent: "2026-09-30T10:09:00Z", extra: Located));
 
         // Act
-        await RunAtAsync(check, Utc(10, 11));
+        await RunAtAsync(Check(), Utc(10, 10));
 
         // Assert
-        new { Told = Stored(0).ContainsKey("told"), Notices = _sent.Count }.Should().BeEquivalentTo(new { Told = true, Notices = 1 });
+        new[] { Stored(0).GetValueOrDefault("told"), Stored(1).GetValueOrDefault("told"), Stored(2).GetValueOrDefault("told") }
+            .Should().Equal("2026-09-30T10:10:00Z", "2026-09-29T11:00:00Z", null);
     }
 
-    // AC-17, AC-18: a refused notice is tried again a minute later, not sooner, and logged once per failure streak.
+    // Spec 67 AC-18: two follow-ups unmatched at the same check are both told at that check.
     [Fact]
-    public async Task Run_NoticeRefusedStreaks_RetriedAfterAMinuteLoggedOncePerStreak()
-    {
-        // Arrange: F2 is sent later, so it is told after F1's streak has ended
-        Seed(Item(1, "locating"), Item(2, "locating", sent: "2026-09-30T10:05:00Z"));
-        _graph.Stub.Always("GET", CopiesRoute, 200, NoCopy);
-        var attempts = new List<DateTimeOffset>();
-        _notifier.NotifyAsync(Arg.Any<OwnerNotice>(), Arg.Any<CancellationToken>()).Returns(call =>
-        {
-            attempts.Add(_graph.Clock.GetUtcNow());
-            return attempts.Count is 1 or 2 or 4 ? throw new InvalidOperationException("mailbox unreachable") : Task.CompletedTask;
-        });
-        var check = Check();
-
-        // Act
-        foreach (var at in new[] { Utc(10, 10), Utc(10, 10, 30), Utc(10, 11), Utc(10, 12), Utc(10, 15) })
-        {
-            await RunAtAsync(check, at);
-        }
-
-        // Assert
-        new { attempts, Errors = _log.AtLevel(LogLevel.Error).Count() }
-            .Should().BeEquivalentTo(new { attempts = new[] { Utc(10, 10), Utc(10, 11), Utc(10, 12), Utc(10, 15) }, Errors = 2 });
-    }
-
-    // AC-17: two follow-ups unmatched at the same check share one notice, in id order.
-    [Fact]
-    public async Task Run_TwoUnmatchedAtOnce_OneNoticeInIdOrder()
+    public async Task Run_TwoUnmatchedAtOnce_BothToldAtTheChange()
     {
         // Arrange
         Seed(Item(1, "locating"), Item(2, "locating", subject: "Invoice 119"));
@@ -435,32 +376,7 @@ public sealed class FollowUpBounceCheckTests : IDisposable
         await RunAtAsync(Check(), Utc(10, 10));
 
         // Assert
-        _sent.Select(n => n.Subject + "|" + string.Join('|', n.Lines)).Should().Equal(
-            "Zyggy: 2 items for you"
-            + "|Mail follow-up F1: cannot be followed (not found in Sent Items)."
-            + "|Mail follow-up F2: cannot be followed (not found in Sent Items)."
-            + "|" + ReminderDueNotices.LastLine);
-    }
-
-    // AC-17: a follow-up cancelled while its notice is sent stays cancelled and untold; one never told is not marked told.
-    [Fact]
-    public async Task Run_CancelledWhileTheNoticeIsSent_NeitherMarkedTold()
-    {
-        // Arrange: F2 is watching and not due yet
-        Seed(Item(1, "locating"), Item(2, "watching", sent: "2026-09-30T10:09:00Z", extra: Located));
-        _graph.Stub.Always("GET", CopiesRoute, 200, NoCopy);
-        _notifier.NotifyAsync(Arg.Any<OwnerNotice>(), Arg.Any<CancellationToken>()).Returns(_ =>
-        {
-            File.WriteAllText(StoreFile, File.ReadAllText(StoreFile).Replace("\"state\": \"unmatched\"", "\"state\": \"cancelled\"", StringComparison.Ordinal));
-            return Task.CompletedTask;
-        });
-
-        // Act
-        await RunAtAsync(Check(), Utc(10, 10));
-
-        // Assert
-        new { F1 = Stored(0).ContainsKey("told"), F1State = Stored(0)["state"], F2 = Stored(1).ContainsKey("told") }
-            .Should().BeEquivalentTo(new { F1 = false, F1State = "cancelled", F2 = false });
+        new[] { Stored(0).GetValueOrDefault("told"), Stored(1).GetValueOrDefault("told") }.Should().Equal("2026-09-30T10:10:00Z", "2026-09-30T10:10:00Z");
     }
 
     // AC-17: the Sent Items read covers 2 minutes before the send to the end of the locate window; the NDR read starts at the send.

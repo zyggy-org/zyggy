@@ -12,6 +12,9 @@ namespace Zyggy.Core.Tests.Jobs.Hook;
 /// </summary>
 public sealed class JobHookVerbTests : IDisposable
 {
+    // Spec 67 BR-2 (AC-2): the stderr line ends with where the refusal comes from and what unblocks it.
+    private const string Safety = ". Source: a node safety rule. No grant unblocks it.\n";
+
     private readonly string _dir = Path.Combine(Path.GetTempPath(), "zyggy-hook-tests", Guid.NewGuid().ToString("N"));
 
     public JobHookVerbTests()
@@ -69,7 +72,7 @@ public sealed class JobHookVerbTests : IDisposable
         var exit = await RunAsync(console.Io, [.. Args("Bash"), "--work-mail"]);
 
         // Assert
-        (exit, console.Stderr).Should().Be((2, "zyggy: blocked Bash: outlook action in a job (zyggy outlook send --draft 1)\n"));
+        (exit, console.Stderr).Should().Be((2, "zyggy: blocked Bash: outlook action in a job (zyggy outlook send --draft 1)" + Safety));
     }
 
     // Without --work-mail the hook leaves outlook actions to zyggy itself (it refuses every send and move from a job).
@@ -96,7 +99,7 @@ public sealed class JobHookVerbTests : IDisposable
         var exit = await RunAsync(console.Io, Args("Read"));
 
         // Assert
-        (exit, console.Stdout, console.Stderr).Should().Be((2, "", "zyggy: blocked Bash: not in allowed_tools (rm -rf src)\n"));
+        (exit, console.Stdout, console.Stderr).Should().Be((2, "", "zyggy: blocked Bash: not in allowed_tools (rm -rf src). Source: this job's tool list. Unblock: the sender adds Bash to the job's allowed tools (under a mandate: to its tool ceiling).\n"));
     }
 
     [Fact]
@@ -124,7 +127,7 @@ public sealed class JobHookVerbTests : IDisposable
         var exit = await RunAsync(console.Io, Args("Write"));
 
         // Assert
-        (exit, console.Stderr).Should().Be((2, $"zyggy: blocked Write: write outside the project ({Path.Combine(_dir, "x.txt")})\n"));
+        (exit, console.Stderr).Should().Be((2, $"zyggy: blocked Write: write outside the project ({Path.Combine(_dir, "x.txt")})" + Safety));
     }
 
     [Fact]
@@ -176,7 +179,7 @@ public sealed class JobHookVerbTests : IDisposable
         var exit = await RunAsync(console.Io, Args("Read"));
 
         // Assert
-        (exit, console.Stderr).Should().Be((2, "zyggy: blocked unknown: hook error (hook input is not a PreToolUse call)\n"));
+        (exit, console.Stderr).Should().Be((2, "zyggy: blocked unknown: hook error (hook input is not a PreToolUse call)" + Safety));
     }
 
     // Space-separated argument lists; "r" stands for an absolute root, "relative" for a relative one.
@@ -219,7 +222,7 @@ public sealed class JobHookVerbTests : IDisposable
         var exit = await RunAsync(io, Args("Read"));
 
         // Assert
-        (exit, console.Stderr).Should().Be((2, "zyggy: blocked unknown: hook error (internal error)\n"));
+        (exit, console.Stderr).Should().Be((2, "zyggy: blocked unknown: hook error (internal error)" + Safety));
     }
 
     [Fact]

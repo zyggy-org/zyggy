@@ -118,6 +118,10 @@ public sealed class Envelope
         AddOptional(entries, "tool", progress.Tool);
         AddOptional(entries, "tool_since", Timestamp(progress.ToolSince));
         AddOptional(entries, "lines_withheld", Invariant(progress.LinesWithheld));
+        AddOptional(entries, "commits", Invariant(progress.Commits));
+        AddOptional(entries, "files_touched", Invariant(progress.FilesTouched));
+        AddOptional(entries, "tests_passed", Invariant(progress.TestsPassed));
+        AddOptional(entries, "tests_failed", Invariant(progress.TestsFailed));
         return Create(entries, header, body);
     }
 
@@ -224,6 +228,12 @@ public sealed class Envelope
             throw FieldError(report.FileName is null ? "file_name" : "file_sha256", "file_name and file_sha256 come together.");
         }
 
+        // Spec 67 BR-6: work_status is done or absent, and only beside a status that is not done.
+        if (report.WorkStatus is { } work && (work != ReportStatus.Done || report.Status == ReportStatus.Done))
+        {
+            throw FieldError("work_status", "work_status is done, and only on a report that is not done.");
+        }
+
         Dictionary<string, FrontMatterNode> entries = Common(header, EnvelopeType.Report);
         Add(entries, "status", EnvelopeWire.ToWire(report.Status));
         AddOptional(entries, "reason", report.Reason);
@@ -245,6 +255,7 @@ public sealed class Envelope
         AddOptional(entries, "file_name", report.FileName);
         AddOptional(entries, "file_sha256", report.FileSha256);
         AddOptional(entries, "job_type", report.JobType);
+        AddOptional(entries, "work_status", report.WorkStatus is { } done ? EnvelopeWire.ToWire(done) : null);
         return Create(entries, header, body);
     }
 

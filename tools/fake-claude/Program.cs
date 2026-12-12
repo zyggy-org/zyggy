@@ -74,6 +74,9 @@ var toolCallsText = Environment.GetEnvironmentVariable("ZYGGY_FAKE_CLAUDE_TOOL_C
 if (!string.IsNullOrEmpty(toolCallsText))
 {
     var toolLog = Environment.GetEnvironmentVariable("ZYGGY_FAKE_CLAUDE_TOOL_LOG");
+
+    // Spec 67 slice 2: what each hook wrote on stderr, the text Claude Code hands the model with a refusal, kept for the test.
+    var hookLog = Environment.GetEnvironmentVariable("ZYGGY_FAKE_CLAUDE_HOOK_LOG");
     var hooks = PreToolUseHooks(args);
 
     // Spec 18: what the allowed Read calls of this run returned, so a later `run` argument can carry it ("{read}") — the model
@@ -106,7 +109,7 @@ if (!string.IsNullOrEmpty(toolCallsText))
         }.ToJsonString();
 
         // Claude Code: exit 2 blocks the call; any other exit, or a hook that cannot start, is a non-blocking error and the call proceeds.
-        var blocked = hooks.Any(h => RunHook(h.Command, h.Args, input) == 2);
+        var blocked = hooks.Any(h => RunHook(h.Command, h.Args, input, hookLog) == 2);
         if (!blocked && toolName == "Write"
             && toolInput["file_path"]?.GetValue<string>() is { } filePath)
         {
@@ -309,7 +312,7 @@ static List<(string Command, List<string> Args)> PreToolUseHooks(string[] args)
     return hooks;
 }
 
-static int RunHook(string command, List<string> hookArgs, string input)
+static int RunHook(string command, List<string> hookArgs, string input, string? hookLog)
 {
     var info = new ProcessStartInfo(command)
     {
@@ -332,6 +335,11 @@ static int RunHook(string command, List<string> hookArgs, string input)
         process.StandardOutput.ReadToEnd();
         process.WaitForExit();
         Console.Error.Write(stderr.Result);
+        if (!string.IsNullOrEmpty(hookLog))
+        {
+            File.AppendAllText(hookLog, stderr.Result);
+        }
+
         return process.ExitCode;
     }
     catch (System.ComponentModel.Win32Exception)

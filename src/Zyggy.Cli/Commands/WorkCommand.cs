@@ -143,7 +143,16 @@ internal static class WorkCommand
             if (machine.LastReport is { } report)
             {
                 sb.Append("  last report ").Append(report.Id.Value).Append("  ");
-                if (report.Verified && report.Status is { } status)
+                if (report.Verified && report.WorkNote is { } work)
+                {
+                    // Spec 67 BR-6: a done run whose finish failed is not shown as failed work.
+                    sb.Append(work);
+                    if (report.InReplyTo is { } answered)
+                    {
+                        sb.Append("  answers ").Append(answered.Value);
+                    }
+                }
+                else if (report.Verified && report.Status is { } status)
                 {
                     sb.Append(EnvelopeWire.ToWire(status));
                     if (report.Reason is not null)
@@ -195,7 +204,7 @@ internal static class WorkCommand
         {
             sb.Append("  ").Append(progress.ElapsedMinutes.ToString(CultureInfo.InvariantCulture)).Append('/').Append(progress.LimitMinutes.ToString(CultureInfo.InvariantCulture))
                 .Append(" min  turn ~").Append(progress.Turns.ToString(CultureInfo.InvariantCulture)).Append('/').Append(progress.MaxTurns.ToString(CultureInfo.InvariantCulture))
-                .Append("  active ").Append(HealthRules.Age(now, progress.LastActivity)).Append('\n');
+                .Append("  active ").Append(HealthRules.Age(now, progress.LastActivity)).Append(StatusCommand.ChangedFacts(progress).Replace(", ", "  ", StringComparison.Ordinal)).Append('\n');
         }
 
         if (ProgressRules.Lines(record.BodyText).LastOrDefault(l => l.Kind == "step") is { Text: { } step })

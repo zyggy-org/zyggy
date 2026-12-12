@@ -33,6 +33,8 @@ internal sealed class ProgressLines(Func<string, bool> isSecret, bool mailJob)
     private const string StepMarker = "ZYGGY-STEP:";
     private const string DecidedMarker = "ZYGGY-DECIDED:";
 
+    private const string TestsMarker = "ZYGGY-TESTS:";
+
     private readonly Queue<(long Order, string Line)> _steps = new();
     private readonly Queue<(long Order, string Line)> _decided = new();
     private long _order;
@@ -43,6 +45,9 @@ internal sealed class ProgressLines(Func<string, bool> isSecret, bool mailJob)
 
     /// <summary>Gets the marker lines not kept: a secret, over the count, or a mail job's.</summary>
     public int Withheld { get; private set; }
+
+    /// <summary>Gets the numbers of the newest kept <c>ZYGGY-TESTS:</c> line (spec 67 BR-4), or <see langword="null"/> for none.</summary>
+    public (int Passed, int Failed)? Tests { get; private set; }
 
     /// <summary>Gets the record's body: the kept lines, <c>step|decided &lt;HH:mm&gt;Z &lt;text&gt;</c>, each ended by a line break; empty for none.</summary>
     public string Body
@@ -67,6 +72,12 @@ internal sealed class ProgressLines(Func<string, bool> isSecret, bool mailJob)
         ArgumentNullException.ThrowIfNull(text);
         foreach (string raw in text.Split('\n'))
         {
+            if (raw.StartsWith(TestsMarker, StringComparison.Ordinal))
+            {
+                AcceptTests(raw[TestsMarker.Length..]);
+                continue;
+            }
+
             (string Label, int Max, Queue<(long, string)> Kept, int Keep)? kind =
                 raw.StartsWith(StepMarker, StringComparison.Ordinal) ? ("step", StepMax, _steps, StepsKept)
                 : raw.StartsWith(DecidedMarker, StringComparison.Ordinal) ? ("decided", DecidedMax, _decided, DecidedKept)
@@ -101,6 +112,46 @@ internal sealed class ProgressLines(Func<string, bool> isSecret, bool mailJob)
                 DecidedTotal++;
             }
         }
+    }
+
+    // Spec 67 BR-4: `<n> passed, <n> failed, <what ran>`, read, bounded, screened and withheld like a step line; only the two numbers are
+    // kept, never the text. A line that does not parse gives nothing and counts as withheld only when it held a secret.
+    private void AcceptTests(string content)
+    {
+        string flat = Flatten(content);
+        if (flat.Length == 0)
+        {
+            return;
+        }
+
+        bool secret = isSecret(content) || isSecret(flat);
+        (int, int)? numbers = ParseTests(flat);
+        if (numbers is null && !secret)
+        {
+            return;
+        }
+
+        if (++_read > ReadMax || mailJob || secret)
+        {
+            Withheld++;
+            return;
+        }
+
+        Tests = numbers;
+    }
+
+    private static (int, int)? ParseTests(string flat)
+    {
+        string[] parts = flat.Split(',', 3, StringSplitOptions.TrimEntries);
+        return parts.Length >= 2 && Count(parts[0], "passed") is { } passed && Count(parts[1], "failed") is { } failed ? (passed, failed) : null;
+    }
+
+    private static int? Count(string part, string word)
+    {
+        string[] words = part.Split(' ');
+        return words.Length == 2 && words[1] == word && words[0].Length is > 0 and <= 9 && words[0].All(char.IsAsciiDigit)
+            ? int.Parse(words[0], NumberStyles.None, CultureInfo.InvariantCulture)
+            : null;
     }
 
     /// <summary>

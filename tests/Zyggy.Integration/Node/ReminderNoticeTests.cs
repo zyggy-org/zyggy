@@ -10,10 +10,9 @@ using Zyggy.Integration.Infrastructure;
 namespace Zyggy.Integration.Node;
 
 /// <summary>
-/// Spec 46 slice 6, AC-15, through the production host as <c>central</c> with an M365 instance and the stub Graph: with
-/// <c>reminders.enabled</c>, the node's due check sends a due reminder's notice as one Graph <c>sendMail</c> from the owner's own mailbox
-/// to itself, through the existing mail notifier, with the fixed text and never the reminder's text, and marks the reminder notified;
-/// with <c>reminders.enabled: false</c> there is no due check and no Graph call.
+/// Spec 46 slice 6, AC-15, as spec 67 (D4) changed it, through the production host as <c>central</c> with an M365 instance and the stub
+/// Graph: with <c>reminders.enabled</c>, the node's due check moves a due reminder to <c>due</c> and sends nothing; with
+/// <c>reminders.enabled: false</c> there is no due check and no Graph call. The run without an M365 instance is in <c>NoOwnerMailTests</c>.
 /// </summary>
 public sealed class ReminderNoticeTests : IAsyncLifetime
 {
@@ -58,39 +57,20 @@ public sealed class ReminderNoticeTests : IAsyncLifetime
         await _memory.DisposeAsync();
     }
 
-    // AC-15: one sendMail from and to the owner's own mailbox, the fixed subject and lines, nothing of the reminder's text; R1 is notified.
+    // AC-15 as spec 67 (D4) changed it: the timed reminder becomes due at its time and stays due; no sendMail, no Graph call at all.
     [Fact]
-    public async Task Run_RemindersEnabled_DueReminderMailedToTheOwnersOwnMailbox()
+    public async Task Run_RemindersEnabled_DueReminderBecomesDueWithoutMail()
     {
         // Arrange
         var ct = TestContext.Current.CancellationToken;
         WriteNodeJson(new JsonObject { ["enabled"] = true });
 
         // Act
-        int exit = await _harness.RunUntilAsync(() => Task.FromResult(Sends().Count == 1 && StoredState() == "notified"), Limit, ct, Services);
+        int exit = await _harness.RunUntilAsync(() => Task.FromResult(StoredState() == "due" && QuietFor(TimeSpan.FromSeconds(4))), Limit, ct, Services);
 
         // Assert
-        exit.Should().Be(0, Log());
-        RecordedRequest send = Sends().Should().ContainSingle(Log()).Subject;
-        using JsonDocument body = JsonDocument.Parse(send.Body!);
-        JsonElement message = body.RootElement.GetProperty("message");
-        new
-        {
-            Url = send.Uri.ToString(),
-            Subject = message.GetProperty("subject").GetString(),
-            Content = message.GetProperty("body").GetProperty("content").GetString(),
-            To = message.GetProperty("toRecipients")[0].GetProperty("emailAddress").GetProperty("address").GetString(),
-            Saved = body.RootElement.GetProperty("saveToSentItems").GetBoolean(),
-            Leak = send.Body!.Contains(Marker, StringComparison.Ordinal) || send.Body.Contains(RefMarker, StringComparison.Ordinal),
-        }.Should().BeEquivalentTo(new
-        {
-            Url = "https://graph.microsoft.com/v1.0/users/" + Mailbox + "/sendMail",
-            Subject = "Zyggy: 1 item for you",
-            Content = "Reminder R1 is due (" + DueLocal().ToString("ddd d MMM HH:mm", CultureInfo.InvariantCulture) + ").\nAsk Zyggy \"list reminders\" or \"list follow-ups\".\n",
-            To = Mailbox,
-            Saved = false,
-            Leak = false,
-        }, Log());
+        new { Exit = exit, State = StoredState(), Sends = Sends().Count, Graph = _memory.Graph.Requests.Count }
+            .Should().BeEquivalentTo(new { Exit = 0, State = "due", Sends = 0, Graph = 0 }, Log());
     }
 
     // AC-15: reminders.enabled false → no due check: no Graph call at all, and the reminder stays open.
@@ -108,28 +88,6 @@ public sealed class ReminderNoticeTests : IAsyncLifetime
         exit.Should().Be(0, Log());
         new { Graph = _memory.Graph.Requests.Count, State = StoredState() }.Should().BeEquivalentTo(new { Graph = 0, State = "open" }, Log());
     }
-
-    // AC-15 (Behavior, Delivery): no M365 instance on Central → no notice and no Graph call; the node says once that notices are off.
-    [Fact]
-    public async Task Run_RemindersEnabledWithoutM365Instance_NoticesOffLoggedOnceNoGraphCall()
-    {
-        // Arrange
-        var ct = TestContext.Current.CancellationToken;
-        Dictionary<string, string?> environment = _memory.Env(withInstanceDir: false);
-        environment["ZYGGY_STATE_DIR"] = StateDir;
-        _harness.Environment = environment;
-        WriteNodeJson(new JsonObject { ["enabled"] = true });
-
-        // Act
-        int exit = await _harness.RunUntilAsync(() => Task.FromResult(NoticesOffLines() == 1 && QuietFor(TimeSpan.FromSeconds(4))), Limit, ct, Services);
-
-        // Assert
-        exit.Should().Be(0, Log());
-        new { Off = NoticesOffLines(), Graph = _memory.Graph.Requests.Count, State = StoredState() }
-            .Should().BeEquivalentTo(new { Off = 1, Graph = 0, State = "open" }, Log());
-    }
-
-    private int NoticesOffLines() => _harness.LogLines.Count(l => l.Contains("reminders: notices off", StringComparison.Ordinal));
 
     private void WriteNodeJson(JsonObject reminders)
     {

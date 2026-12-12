@@ -4,8 +4,6 @@ using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 
-using NSubstitute;
-
 using Zyggy.Core.Bus;
 using Zyggy.Core.Envelope;
 using Zyggy.Core.Models;
@@ -24,7 +22,7 @@ namespace Zyggy.Integration.Node;
 /// Spec 48 slice 1 (AC-2..AC-4, AC-6, AC-25) through the production host as <c>central</c> over a bare repository: a signed
 /// <c>topic: memory</c> question on the bus is answered by the wake with <c>tools/fake-claude</c>, from the asker's reach only, in an
 /// empty folder with fixed tools; every refusal of Behavior §1 is a node-written <c>refuse</c> without a model run; two runs without a
-/// decision end in a node-written <c>refuse</c>, never in the waiting list or the owner mail.
+/// decision end in a node-written <c>refuse</c>, never in the waiting list.
 /// </summary>
 public sealed class MemoryRequestWakeTests : IAsyncLifetime
 {
@@ -41,8 +39,6 @@ public sealed class MemoryRequestWakeTests : IAsyncLifetime
     private static readonly MachineName WorkLaptop = MachineName.Parse("work-laptop");
 
     private static readonly TimeSpan Limit = TimeSpan.FromSeconds(90);
-
-    private readonly INotifier _notifier = Substitute.For<INotifier>();
 
     private readonly List<string> _links = [];
 
@@ -208,7 +204,7 @@ public sealed class MemoryRequestWakeTests : IAsyncLifetime
         exit.Should().Be(0, Log());
         Model decision = (await DecisionsAsync(ct)).Single();
         IReadOnlyList<OwnerItem> waiting = await WaitingAsync(ct);
-        new { decision.Decision!.Kind, decision.Header.InReplyTo, decision.BodyText, Runs = _model.Calls, Waiting = waiting.Count, Mails = _notifier.ReceivedCalls().Count() }
+        new { decision.Decision!.Kind, decision.Header.InReplyTo, decision.BodyText, Runs = _model.Calls, Waiting = waiting.Count }
             .Should().BeEquivalentTo(new
             {
                 Kind = DecisionKind.Refuse,
@@ -216,7 +212,6 @@ public sealed class MemoryRequestWakeTests : IAsyncLifetime
                 BodyText = "memory request not answered (1 blocked calls)\n",
                 Runs = 2,
                 Waiting = 0,
-                Mails = 0,
             }, Log());
     }
 
@@ -411,7 +406,6 @@ public sealed class MemoryRequestWakeTests : IAsyncLifetime
     private void Services(IServiceCollection services)
     {
         _model.Register(services);
-        services.AddSingleton(_notifier);
     }
 
     private async Task<IReadOnlyList<Model>> DecisionsAsync(CancellationToken ct)

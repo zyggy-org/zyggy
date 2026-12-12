@@ -58,6 +58,7 @@ public sealed class ProgressEnvelopeTests
     [InlineData("progress")]
     [InlineData("progress-tool")]
     [InlineData("progress-lines")]
+    [InlineData("progress-facts")]
     public async Task ProgressGolden_CanonicalBytesAndSignatureEqualTheFiles_AndVerify(string name)
     {
         // Arrange
@@ -123,6 +124,75 @@ public sealed class ProgressEnvelopeTests
         // Assert
         EnvelopeWriter.Serialize(signed.Envelope!).Should().Equal(Golden.Md("progress-lines"));
     }
+
+    // Spec 67 AC-4 (BR-4): the record with what changed reads back to commits, files_touched and the two test numbers.
+    [Fact]
+    public void Parse_ProgressFactsGolden_CommitsFilesAndTests()
+    {
+        // Act
+        EnvelopeResult result = EnvelopeParser.Parse(Golden.Md("progress-facts"), Acme);
+
+        // Assert
+        result.IsAccepted.Should().BeTrue(result.Rejection?.ToString());
+        result.Envelope!.Progress.Should().BeEquivalentTo(FactsFields);
+    }
+
+    // Spec 67 AC-4 (BR-4): the factory writes the four new facts only with a value and signs to the golden's exact bytes.
+    [Fact]
+    public async Task CreateProgress_FactsGoldenFields_SignsToTheGoldenBytes()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var signer = new EnvelopeSigner(await TestKeys.StoreWithBothAsync(ct));
+
+        // Act
+        EnvelopeResult signed = await signer.SignAsync(
+            Model.CreateProgress(
+                new EnvelopeHeader(Acme, EnvelopeId.Parse("01M9A00000FFFFFFFFFFFFFFFF"), HomeLaptop, MachineName.Central, new DateTimeOffset(2026, 12, 12, 10, 20, 0, TimeSpan.Zero), InReplyTo: JobId),
+                FactsFields,
+                System.Text.Encoding.UTF8.GetBytes("step 10:18Z running the unit tests\n")),
+            TestKeys.Acme1,
+            ct);
+
+        // Assert
+        EnvelopeWriter.Serialize(signed.Envelope!).Should().Equal(Golden.Md("progress-facts"));
+    }
+
+    // Spec 67 BR-4: the new counts are 0 or more, and the two test numbers come together.
+    [Theory]
+    [InlineData("commits", "-1", "commits")]
+    [InlineData("files_touched", "-1", "files_touched")]
+    [InlineData("tests_passed", "x", "tests_passed")]
+    public void Parse_ProgressFactBreaksItsRule_InvalidFieldNamed(string key, string value, string field)
+    {
+        // Act
+        EnvelopeResult result = EnvelopeParser.Parse(EnvelopeText.From(Golden.Md("progress-facts")).WithValue(key, value).ToBytes(), Acme);
+
+        // Assert
+        (result.Rejection?.Reason, result.Rejection?.Field).Should().Be((EnvelopeRejectionReason.InvalidField, field));
+    }
+
+    // Spec 67 BR-4: one test number alone is refused, naming the other.
+    [Theory]
+    [InlineData("tests_passed", "tests_failed")]
+    [InlineData("tests_failed", "tests_passed")]
+    public void Parse_ProgressOneTestNumberAlone_Refused(string key, string missing)
+    {
+        // Act
+        EnvelopeResult result = EnvelopeParser.Parse(EnvelopeText.From(Golden.Md("progress-facts")).WithoutKey(missing).ToBytes(), Acme);
+
+        // Assert
+        (result.Rejection?.Reason, result.Rejection?.Field).Should().Be((EnvelopeRejectionReason.InvalidField, key));
+    }
+
+    private static readonly ProgressFields FactsFields =
+        new(5, new DateTimeOffset(2026, 12, 12, 10, 3, 0, TimeSpan.Zero), 17, 60, 11, 60, new DateTimeOffset(2026, 12, 12, 10, 19, 30, TimeSpan.Zero), 0, 1)
+        {
+            Commits = 3,
+            FilesTouched = 5,
+            TestsPassed = 41,
+            TestsFailed = 2,
+        };
 
     private const string LinesBody =
         "step 10:12Z slice 2: writing the scaffold script tests\n"
