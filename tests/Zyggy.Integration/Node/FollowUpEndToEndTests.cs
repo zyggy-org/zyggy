@@ -14,8 +14,8 @@ namespace Zyggy.Integration.Node;
 /// Spec 46 slice 11, AC-22 and AC-9 (follow-up part), end to end over one state directory: the built <c>zyggy m365 log</c> records two
 /// ok sends from their PostToolUse hook JSON; the owner sets a 5-day reply watch on the second with the built <c>zyggy followup reply</c>;
 /// a brief is made; Central's production node host, over the stub Graph, finds both Sent Items copies, sees the first mail's NDR three
-/// minutes after the send and mails a "not delivered" notice; run again five days and an hour later, it finds no reply to the second and
-/// mails a "no reply" notice. The next brief, made in process by <c>zyggy m365 brief</c> (every day a weekend day and the ideas run off,
+/// minutes after the send and marks it told; run again five days and an hour later, it finds no reply to the second and marks it told;
+/// no mail goes out (spec 67, D4). The next brief, made in process by <c>zyggy m365 brief</c> (every day a weekend day and the ideas run off,
 /// so it makes no Graph call and no model run), lists both follow-ups, told since the previous brief, in its "Reminders and follow-ups"
 /// section.
 /// </summary>
@@ -80,10 +80,10 @@ public sealed class FollowUpEndToEndTests : IAsyncLifetime
         _brief.Dispose();
     }
 
-    // AC-22, AC-9: one send whose NDR arrives and one send without a reply over 5 days → one "not delivered" and one "no reply" notice
-    // to the owner's own mailbox, and both follow-ups in the next brief; the brief before them lists neither.
+    // AC-22, AC-9, as spec 67 (D4) changed them: one send whose NDR arrives and one send without a reply over 5 days → both told
+    // without a mail, and both follow-ups in the next brief; the brief before them lists neither.
     [Fact]
-    public async Task LogNodeBrief_BounceAndNoReply_TwoNoticesAndBothLinesInTheNextBrief()
+    public async Task LogNodeBrief_BounceAndNoReply_NoMailAndBothLinesInTheNextBrief()
     {
         // Arrange
         var ct = TestContext.Current.CancellationToken;
@@ -99,8 +99,8 @@ public sealed class FollowUpEndToEndTests : IAsyncLifetime
         var (before, beforeConsole) = await BriefAsync(previousBrief, ct);
 
         // Act
-        int bounceExit = await _harness.RunUntilAsync(() => Task.FromResult(Sends().Count == 1 && Stored(0, "told") is not null), Limit, ct, Clock(BounceAhead));
-        int noReplyExit = await _harness.RunUntilAsync(() => Task.FromResult(Sends().Count == 2 && Stored(1, "told") is not null), Limit, ct, Clock(NoReplyAhead));
+        int bounceExit = await _harness.RunUntilAsync(() => Task.FromResult(Stored(0, "told") is not null), Limit, ct, Clock(BounceAhead));
+        int noReplyExit = await _harness.RunUntilAsync(() => Task.FromResult(Stored(1, "told") is not null), Limit, ct, Clock(NoReplyAhead));
         DateTimeOffset nextBrief = DateTimeOffset.UtcNow + NoReplyAhead + TimeSpan.FromHours(1);
         var (after, afterConsole) = await BriefAsync(nextBrief, ct);
 
@@ -108,8 +108,7 @@ public sealed class FollowUpEndToEndTests : IAsyncLifetime
         new
         {
             Runs = new[] { first.ExitCode, second.ExitCode, watch.ExitCode, bounceExit, noReplyExit, before, after },
-            Notices = Sends().Select(Content).ToArray(),
-            Leak = Sends().Any(s => s.Body!.Contains(Bounced, StringComparison.Ordinal) || s.Body.Contains(Unanswered, StringComparison.Ordinal) || s.Body.Contains("example.org", StringComparison.Ordinal)),
+            Sends = Sends().Count,
             States = new[] { Stored(0, "state"), Stored(1, "state") },
             Before = Section(BriefDate(previousBrief)),
             After = Section(BriefDate(nextBrief)),
@@ -117,12 +116,7 @@ public sealed class FollowUpEndToEndTests : IAsyncLifetime
         }.Should().BeEquivalentTo(new
         {
             Runs = AllZero,
-            Notices = new[]
-            {
-                $"Mail follow-up F1: not delivered (sent {Short(sent1)}).\nAsk Zyggy \"list reminders\" or \"list follow-ups\".\n",
-                $"Mail follow-up F2: no reply in 5 days (sent {Short(sent2)}).\nAsk Zyggy \"list reminders\" or \"list follow-ups\".\n",
-            },
-            Leak = false,
+            Sends = 0,
             States = EndStates,
             Before = (string?)null,
             After = "## Reminders and follow-ups\n"
@@ -135,8 +129,6 @@ public sealed class FollowUpEndToEndTests : IAsyncLifetime
     private static string Fixture() => File.ReadAllText(M365InstanceFixture.Golden("m365", "fixtures", "hook-post-send-ok.json"));
 
     private static string Iso(DateTimeOffset at) => at.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
-
-    private static string Short(DateTimeOffset at) => TimeZoneInfo.ConvertTime(at, BriefZone).ToString("ddd d MMM HH:mm", CultureInfo.InvariantCulture);
 
     // Every run here (node, CLI, brief) has ZYGGY_TIMEZONE set to Brussels, so the notices and the brief show the owner's local time on
     // every OS, never the m365.json zone or UTC: the IANA id where the OS resolves it, the Windows id on Windows (no ICU needed).
@@ -156,12 +148,6 @@ public sealed class FollowUpEndToEndTests : IAsyncLifetime
         $$"""{"subject":"Undeliverable: {{Bounced}}","receivedDateTime":"{{Iso(received)}}","conversationId":"CONV1"}""";
 
     private static string Values(params string[] items) => """{"value":[""" + string.Join(',', items) + "]}";
-
-    private static string Content(RecordedRequest send)
-    {
-        using JsonDocument body = JsonDocument.Parse(send.Body!);
-        return body.RootElement.GetProperty("message").GetProperty("body").GetProperty("content").GetString()!;
-    }
 
     private Dictionary<string, string?> Env()
     {

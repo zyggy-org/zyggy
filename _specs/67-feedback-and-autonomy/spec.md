@@ -12,6 +12,7 @@
 - 2026-12-11: critic, third read (fresh): not ready, eight blocking findings (a renewal's allowance repeated a counting rule the code does not have; a renewal reset more than it said; a refused continue changed its reason; how often a waiting "changed" line piles up; missing Scaffold rows for the counts and the setting; the upgrade's wiring; the upgrade request never removed; what a revert of a provisional decision does); all eight worked in, the last by a choice the owner confirms (O13).
 - 2026-12-11: critic, fourth and last read (fresh): **not ready**, four blocking findings (who sends the pull-request step and when; two missing Scaffold rows for slice 3; the upgrade request's file checks not all tested, and how on Windows; four edge cases without a criterion); all four worked in afterwards, the first by a choice the owner confirms (O14); **these last corrections were not read by a critic** (the job allowed one further read). Size: about 270 lines, above the 250 budget, for the same reason as before.
 - 2026-12-11: **approved by the owner** at `eb781c6`, recorded in a job run. His choices: (a) O5, a mail job's lines on the work laptop stay withheld; (b) O13, a revert of a provisional decision pauses the mandate until he resumes it, and the undo is a job Central sends on his word; (c) O14, the supervisor opens and merges the pull request to `main` by itself only under a mandate that grants `promote`, once every step it started is merged into `dev` and no provisional decision is open. **Slice 13** (Central upgrades itself through a root-owned unit) is approved in principle but **held back**: it is not built until it has had its own independent critic read (Slices, build order). One rule added at his request: when a project's origin has no `dev`, the agent creates it from the main line (BR-10, AC-10). From this approval on, the spec's work follows the owner's `dev` flow: this branch is merged into `dev` without a pull request.
+- 2026-12-12: **slice 14 built and verified**, on `feature/67-feedback-and-autonomy-build` (commits `a747778`, `9d9f602`; base `cfc31b6`): slice gate green (`NoOwnerMailTests`); mutation check green, 92.6 % (killed 44, timeout 19, survived 5: one equivalent, four accepted for the reviewer, in `mutation-14.md`), run with the script's `--test-filter` on all unit tests and the slice's seven integration classes. Not yet accepted.
 
 ## Goal
 
@@ -191,11 +192,11 @@ The What happens diagram shows the main flow only; walls (slice 10), renewal (sl
 
 | # | Slice | Criteria | Outer test | Human check | State |
 |---|-------|----------|------------|-------------|-------|
-| 1 | ⚠️ A report says in plain words what changed, what it means and what is to decide | AC-1 | The AC-1 round trip | Send any job; read `zyggy report <id>` | todo |
-| 2 | ⚠️ A refusal says who refused and what unblocks it | AC-2, AC-3 | A job that calls a tool outside its list, and one denied by the project | Read the `blocked:` and `denied:` lines of such a report | todo |
-| 3 | ⚠️ Central says, at the owner's next line and at most every five minutes, what a running job changed (O4, O5, O10) | AC-4, AC-5 | A worktree job that commits and reports tests; Central's frame after 5 minutes | Run a build job; after 5 minutes type any line in Central | todo |
-| 4 | ⚠️ A job whose work is done is not shown as failed work | AC-6 | The commit-failure round trip | `zyggy status --id` of such a job | todo |
-| 5 | A submit with an empty task is refused | AC-7 | The five bodies | `zyggy submit --to home-laptop --project x -` | todo |
+| 1 | ⚠️ A report says in plain words what changed, what it means and what is to decide | AC-1 | The AC-1 round trip | Send any job; read `zyggy report <id>` | accepted (by the supervisor, 2026-12-12) |
+| 2 | ⚠️ A refusal says who refused and what unblocks it | AC-2, AC-3 | A job that calls a tool outside its list, and one denied by the project | Read the `blocked:` and `denied:` lines of such a report | accepted (by the supervisor, 2026-12-12) |
+| 3 | ⚠️ Central says, at the owner's next line and at most every five minutes, what a running job changed (O4, O5, O10) | AC-4, AC-5 | A worktree job that commits and reports tests; Central's frame after 5 minutes | Run a build job; after 5 minutes type any line in Central | accepted (by the supervisor, 2026-12-12) |
+| 4 | ⚠️ A job whose work is done is not shown as failed work | AC-6 | The commit-failure round trip | `zyggy status --id` of such a job | accepted (by the supervisor, 2026-12-12) |
+| 5 | A submit with an empty task is refused | AC-7 | The five bodies | `zyggy submit --to home-laptop --project x -` | accepted (by the supervisor, 2026-12-12) |
 | 6 | ⚠️ A mandate step is driven once | AC-8 | Two submits for one step | Repeat a `submit --mandate` line | todo |
 | 7 | ⚠️ A job's branch carries a title (D2) | AC-9 | A described job, a mandate step, a continue, a submit without title | `git branch -r` on a test project after a job | todo |
 | 8 | ⚠️ Zyggy merges into `dev` and opens the pull request to `main` (D1; O1, O2, O9) | AC-10, AC-11 | A job started from `dev`, the merge task, the promote grant | A mandate round on a test project | todo |
@@ -204,7 +205,7 @@ The What happens diagram shows the main flow only; walls (slice 10), renewal (sl
 | 11 | ⚠️ A mandate asks for renewal a day before it ends | AC-15 | Clock to 23 hours before expiry, renew | `zyggy mandate renew` on a test mandate | todo |
 | 12 | ⚠️ Default caps are high (O6) | AC-16 | Grant without the options | `zyggy mandate show` | todo |
 | 13 | ⚠️ Central upgrades itself after one root step (O7) | AC-17 | Request, apply from a local release | Owner, once: install the unit; then a release upgrades Central | held: its own critic read first |
-| 14 | ⚠️ Central's node sends the owner no mail (D4) | AC-18 | A waiting item, a due reminder and a bounced follow-up with the Graph handler recording | After the release: a test reminder comes due, no mail arrives, the brief shows it | todo |
+| 14 | ⚠️ Central's node sends the owner no mail (D4) | AC-18 | A waiting item, a due reminder and a bounced follow-up with the Graph handler recording | After the release: a test reminder comes due, no mail arrives, the brief shows it | accepted (by the supervisor, 2026-12-12) |
 
 ## Scaffold
 

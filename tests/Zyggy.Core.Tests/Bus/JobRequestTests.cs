@@ -86,13 +86,13 @@ public sealed class JobRequestTests
     }
 
     [Fact]
-    public void TryCreate_BodyExactlyThreeDashes_Accepted()
+    public void TryCreate_BodyExactlyThreeDashes_RefusedAsEmptyTask()
     {
-        // Act
-        JobRequest.TryCreate("home-laptop", "calizr", null, null, null, null, "---", out JobRequest? request).Should().BeNull();
+        // Act: spec 67 BR-7, a body without a letter or a digit is not a task
+        JobRequestError? error = JobRequest.TryCreate("home-laptop", "calizr", null, null, null, null, "---", out _);
 
         // Assert
-        Encoding.UTF8.GetString(request!.Body.Span).Should().Be("---\n");
+        error.Should().Be(new JobRequestError("body", "the task text is empty (\"-\" is not read as standard input)"));
     }
 
     [Fact]

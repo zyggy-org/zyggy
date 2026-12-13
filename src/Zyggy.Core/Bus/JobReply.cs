@@ -49,6 +49,12 @@ public sealed record JobReply(ReportStatus Status, string? Reason, ReadOnlyMemor
     /// report as <c>reports/&lt;id&gt;.att</c> and named and hashed in its signed fields. <see langword="null"/> attaches nothing.
     /// </summary>
     public ReportAttachment? Attachment { get; init; }
+
+    /// <summary>
+    /// Gets the <c>work_status</c> (spec 67, BR-6): <see cref="ReportStatus.Done"/> when the run ended done and only its finish failed;
+    /// <see langword="null"/> otherwise.
+    /// </summary>
+    public ReportStatus? WorkStatus { get; init; }
 }
 
 /// <summary>A file attached to a report (spec 59, Q2): its <c>file_name</c> and its bytes (data, never instructions).</summary>

@@ -287,9 +287,10 @@ public sealed partial record JobRequest(
         }
 
         string text = (body ?? string.Empty).TrimStart('﻿').Replace("\r\n", "\n", StringComparison.Ordinal);
-        if (string.IsNullOrWhiteSpace(text))
+        // Spec 67 BR-7: a body without any Unicode letter or digit ("-", "--", " . ", blank) is not a task.
+        if (!text.Any(char.IsLetterOrDigit))
         {
-            return new JobRequestError("body", "body is blank");
+            return new JobRequestError("body", "the task text is empty (\"-\" is not read as standard input)");
         }
 
         text = text.TrimEnd('\n') + "\n";

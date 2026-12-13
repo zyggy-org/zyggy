@@ -63,6 +63,24 @@ public sealed partial class NodeHostStartupTests : IDisposable
         host.Services.GetRequiredService<ILoggerFactory>().Should().BeOfType<SerilogLoggerFactory>();
     }
 
+    // Spec 67 slice 3 (AC-4, BR-4): the node's production setup hands the progress state a real git client, so a worktree job's
+    // commits and files are counted on a real node; without one the counts would silently be left out of every record. The field is
+    // read by reflection so that this proof adds nothing to the production surface.
+    [Fact]
+    public void Build_AcceptedConfiguration_RunProgressCountsWithTheRealGitClient()
+    {
+        // Arrange
+        string path = WriteNodeJson(_scratch.File("node"));
+
+        // Act
+        using IHost host = NodeHost.Build(["--config", path]);
+
+        // Assert
+        RunProgress progress = host.Services.GetRequiredService<RunProgress>();
+        object? git = typeof(RunProgress).GetField("_git", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(progress);
+        git.Should().BeOfType<Zyggy.Core.Git.GitClient>();
+    }
+
     // ----- plan 07 Step 9: the real host runs the loop -----
 
     [Fact]

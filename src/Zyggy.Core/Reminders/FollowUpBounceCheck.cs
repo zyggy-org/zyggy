@@ -4,7 +4,6 @@ using Microsoft.Extensions.Logging;
 
 using Zyggy.Core.Configuration;
 using Zyggy.Core.M365.Graph;
-using Zyggy.Core.Supervision;
 using Zyggy.Core.Verbs;
 
 namespace Zyggy.Core.Reminders;
@@ -19,12 +18,12 @@ namespace Zyggy.Core.Reminders;
 /// successful check, so a window that ends during an outage is extended to the first one. With the owner's reply watch (slice 10) the
 /// checks go on hourly until the watch's end, reading the mail's conversation in every folder (Q7): a message from a recipient received
 /// after the send is <c>replied</c>, closed untold; none by the end is <c>no_reply</c>, and the bounce window's end no longer closes it.
-/// <c>bounced</c>, <c>unmatched</c> and <c>no_reply</c> are told once in one fixed-text notice (ids, kinds, local times; Q3). Graph
+/// A follow-up that ends <c>bounced</c>, <c>unmatched</c> or <c>no_reply</c> gets its <c>told</c> time at that change, and so does one an
+/// older node left untold, at the first check (spec 67 BR-17: no owner mail); <c>zyggy followup list</c> and the brief show it. Graph
 /// metadata reads only. A failure leaves the store as it is and is logged once per streak.
 /// </summary>
 internal sealed partial class FollowUpBounceCheck(
     IGraphReader graph,
-    INotifier notifier,
     TimeProvider clock,
     IReadOnlyDictionary<string, string?> environment,
     Func<string, TimeZoneInfo> findTimeZone,
@@ -40,10 +39,6 @@ internal sealed partial class FollowUpBounceCheck(
 
     private readonly ReminderPaths _paths = new(environment);
 
-    private DateTimeOffset _retryAt = DateTimeOffset.MinValue;
-
-    private bool _noticeFailing;
-
     private bool _graphFailing;
 
     private string? _checkProblem;
@@ -52,61 +47,19 @@ internal sealed partial class FollowUpBounceCheck(
 
     private TimeSpan BounceWindow => TimeSpan.FromHours(settings.BounceWindowHours);
 
-    /// <summary>One check: locate, look for NDRs, close, and tell the owner of what ended badly.</summary>
+    /// <summary>One check: locate, look for NDRs, close, and mark what ended badly as told.</summary>
     /// <param name="cancellationToken">Cancels the run.</param>
     /// <returns>A task that completes when the check is done.</returns>
     public async Task RunAsync(CancellationToken cancellationToken)
     {
         var now = clock.GetUtcNow();
-        if (Zone() is not { } zone || await SnapshotAsync(cancellationToken).ConfigureAwait(false) is not { } snapshot)
+        if (Zone() is null || await SnapshotAsync(cancellationToken).ConfigureAwait(false) is not { } snapshot)
         {
             return;
         }
 
         var changes = await DecideAsync(snapshot, now, cancellationToken).ConfigureAwait(false);
-        var untold = await ApplyAsync(changes, cancellationToken).ConfigureAwait(false);
-        if (untold is null || untold.Count == 0 || now < _retryAt)
-        {
-            return;
-        }
-
-        try
-        {
-            await notifier.NotifyAsync(Notice(untold, zone), cancellationToken).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            _retryAt = now + ReminderDueNotices.Retry;
-            if (!_noticeFailing)
-            {
-                _noticeFailing = true;
-                LogNoticeRefused(ex.Message);
-            }
-
-            return;
-        }
-
-        _noticeFailing = false;
-        await MarkToldAsync(untold, now, cancellationToken).ConfigureAwait(false);
-    }
-
-    /// <summary>The notice for <paramref name="untold"/>: fixed lines with ids, kinds and local times only (spec 46, Q3 option a).</summary>
-    internal static OwnerNotice Notice(IReadOnlyList<FollowUp> untold, TimeZoneInfo zone) =>
-        new(ReminderDueNotices.Subject(untold.Count), [.. untold.Select(f => Line(f, zone)), ReminderDueNotices.LastLine]);
-
-    private static string Line(FollowUp item, TimeZoneInfo zone)
-    {
-        var sent = TimeZoneInfo.ConvertTime(item.Sent, zone).ToString("ddd d MMM HH:mm", CultureInfo.InvariantCulture);
-        return item.State switch
-        {
-            FollowUpState.Bounced => $"Mail follow-up {item.Id}: not delivered (sent {sent}).",
-            FollowUpState.NoReply => $"Mail follow-up {item.Id}: no reply in {item.ReplyDays.GetValueOrDefault().ToString(CultureInfo.InvariantCulture)} days (sent {sent}).",
-            _ => $"Mail follow-up {item.Id}: cannot be followed (not found in Sent Items).",
-        };
+        await ApplyAsync(changes, now, cancellationToken).ConfigureAwait(false);
     }
 
     private static bool IsTold(FollowUpState state) => state is FollowUpState.Bounced or FollowUpState.Unmatched or FollowUpState.NoReply;
@@ -277,29 +230,9 @@ internal sealed partial class FollowUpBounceCheck(
         return true;
     }
 
-    // Each change is applied only when the stored follow-up is still as it was read (a cancel or a reply watch in between wins); the
-    // untold ones are returned.
-    private async Task<IReadOnlyList<FollowUp>?> ApplyAsync(List<(FollowUp Before, FollowUp After)> changes, CancellationToken cancellationToken)
-    {
-        using var held = await ReminderLock.AcquireAsync(_paths, _lockWait, cancellationToken).ConfigureAwait(false);
-        if (held is null || FollowUpStore.Load(_paths) is not { } document)
-        {
-            return null;
-        }
-
-        var items = document.Items
-            .Select(i => changes.FirstOrDefault(c => c.Before.Number == i.Number) is ({ } before, { } after)
-                && before.State == i.State && before.Checked == i.Checked && before.ReplyUntil == i.ReplyUntil ? after : i)
-            .ToList();
-        if (changes.Count > 0)
-        {
-            FollowUpStore.Save(_paths, document with { Items = items });
-        }
-
-        return [.. items.Where(i => IsTold(i.State) && i.Told is null).OrderBy(i => i.Number)];
-    }
-
-    private async Task MarkToldAsync(IReadOnlyList<FollowUp> told, DateTimeOffset now, CancellationToken cancellationToken)
+    // Each change is applied only when the stored follow-up is still as it was read (a cancel or a reply watch in between wins); every
+    // follow-up that ended badly and has no told time gets it now, at its change, or at the first check for one an older node left untold.
+    private async Task ApplyAsync(List<(FollowUp Before, FollowUp After)> changes, DateTimeOffset now, CancellationToken cancellationToken)
     {
         using var held = await ReminderLock.AcquireAsync(_paths, _lockWait, cancellationToken).ConfigureAwait(false);
         if (held is null || FollowUpStore.Load(_paths) is not { } document)
@@ -307,11 +240,15 @@ internal sealed partial class FollowUpBounceCheck(
             return;
         }
 
-        var numbers = told.Select(i => i.Number).ToHashSet();
         var items = document.Items
-            .Select(i => numbers.Contains(i.Number) && IsTold(i.State) && i.Told is null ? i with { Told = now } : i)
+            .Select(i => changes.FirstOrDefault(c => c.Before.Number == i.Number) is ({ } before, { } after)
+                && before.State == i.State && before.Checked == i.Checked && before.ReplyUntil == i.ReplyUntil ? after : i)
+            .Select(i => IsTold(i.State) && i.Told is null ? i with { Told = now } : i)
             .ToList();
-        FollowUpStore.Save(_paths, document with { Items = items });
+        if (!items.SequenceEqual(document.Items))
+        {
+            FollowUpStore.Save(_paths, document with { Items = items });
+        }
     }
 
     private TimeZoneInfo? Zone()
@@ -349,7 +286,4 @@ internal sealed partial class FollowUpBounceCheck(
 
     [LoggerMessage(Level = LogLevel.Error, Message = "follow-ups: Graph read failed, tried again at the next check: {Detail}")]
     private partial void LogGraphFailed(string detail);
-
-    [LoggerMessage(Level = LogLevel.Error, Message = "follow-ups: notice refused, tried again in a minute: {Detail}")]
-    private partial void LogNoticeRefused(string detail);
 }

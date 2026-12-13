@@ -1,4 +1,3 @@
-using System.Text.Json;
 using System.Text.Json.Nodes;
 
 using Microsoft.Extensions.DependencyInjection;
@@ -18,10 +17,9 @@ using Step = Zyggy.Integration.Infrastructure.SupervisorStepScript;
 namespace Zyggy.Integration.Node;
 
 /// <summary>
-/// Spec 18 slice 13 through the production host as <c>central</c>, with an M365 instance and the stub Graph over a bare repository: a
-/// paused mandate puts one item on the owner's list and the node mails it — one <c>sendMail</c> from the owner's own mailbox to itself,
-/// with the fixed text and no report text (AC-29); a failed send is logged once per streak and tried again while the node runs on
-/// (AC-29); the node hands its decisions to the morning brief; with the owner's stop marker no supervisor run starts until it is gone (AC-30).
+/// Spec 18 slice 13 through the production host as <c>central</c>, with an M365 instance and the stub Graph over a bare repository: the
+/// node hands its decisions to the morning brief; with the owner's stop marker no supervisor run starts until it is gone (AC-30). The
+/// owner mail of AC-29 is gone (spec 67, D4): <c>NoOwnerMailTests</c> proves no item is mailed.
 /// </summary>
 public sealed class OwnerViewNodeTests : IAsyncLifetime
 {
@@ -82,70 +80,8 @@ public sealed class OwnerViewNodeTests : IAsyncLifetime
         await _memory.DisposeAsync();
     }
 
-    // AC-29: one message, from and to the owner's own mailbox, with the fixed subject and line and nothing an agent wrote.
-    [Fact]
-    public async Task Mail_PausedMandate_OneSendMailToTheOwnersOwnMailbox_FixedText()
-    {
-        // Arrange
-        var ct = TestContext.Current.CancellationToken;
-        EnvelopeId mandate = await SeedPausedMandateAsync(ct);
-
-        // Act
-        int exit = await _harness.RunUntilAsync(async () => Sends().Count == 1 && await QuietForAsync(TimeSpan.FromSeconds(4)), Limit, ct, Services);
-
-        // Assert
-        exit.Should().Be(0, Log());
-        RecordedRequest send = Sends().Should().ContainSingle(Log()).Subject;
-        using JsonDocument body = JsonDocument.Parse(send.Body!);
-        JsonElement message = body.RootElement.GetProperty("message");
-        string content = message.GetProperty("body").GetProperty("content").GetString()!;
-        new
-        {
-            Url = send.Uri.ToString(),
-            Subject = message.GetProperty("subject").GetString(),
-            Line = content.StartsWith("mandate, home-laptop, " + Project + ", " + mandate.Value + ", ", StringComparison.Ordinal) && content.Count(c => c == '\n') == 1,
-            To = message.GetProperty("toRecipients")[0].GetProperty("emailAddress").GetProperty("address").GetString(),
-            Saved = body.RootElement.GetProperty("saveToSentItems").GetBoolean(),
-            Leak = send.Body!.Contains(Marker, StringComparison.Ordinal),
-        }.Should().BeEquivalentTo(new
-        {
-            Url = "https://graph.microsoft.com/v1.0/users/" + Mailbox + "/sendMail",
-            Subject = "Zyggy: 1 item(s) wait for you",
-            Line = true,
-            To = Mailbox,
-            Saved = false,
-            Leak = false,
-        }, content + Log());
-    }
-
-    // AC-29: two refused sends are one Error line; the send is tried again and goes out while the node keeps running.
-    [Fact]
-    public async Task Mail_SendFailsTwice_OneErrorPerStreak_SentOnTheThirdTry()
-    {
-        // Arrange
-        var ct = TestContext.Current.CancellationToken;
-        _memory.Graph.Once("POST", SendRoute, 500, "{\"error\":{\"code\":\"generalException\"}}").Once("POST", SendRoute, 503, "{}");
-        await SeedPausedMandateAsync(ct);
-
-        // Act
-        int exit = await _harness.RunUntilAsync(() => Task.FromResult(Sends().Count == 3), Limit, ct, s =>
-        {
-            Services(s);
-            s.Configure<OwnerMailOptions>(o =>
-            {
-                o.Tick = TimeSpan.FromMilliseconds(200);
-                o.Retry = TimeSpan.FromSeconds(1);
-            });
-        });
-
-        // Assert
-        exit.Should().Be(0, Log());
-        new { Errors = _harness.LogLines.Count(l => l.Contains("owner mail: send failed", StringComparison.Ordinal)), Statuses = Sends().Count }
-            .Should().BeEquivalentTo(new { Errors = 1, Statuses = 3 }, Log());
-    }
-
-    // Spec 48 Q4 bugfix (AC-28's mail part): an item of a work machine is listed for the owner (zyggy work --waiting, the brief) but
-    // never mailed, so nothing a work machine sent starts an m365 action.
+    // Spec 48 Q4 bugfix (AC-28's mail part), and spec 67 (D4) for every machine: an item of a work machine is listed for the owner
+    // (zyggy work --waiting, the brief) but never mailed, so nothing a work machine sent starts an m365 action.
     [Fact]
     public async Task Mail_PausedMandateOfAWorkMachine_NoSendMail_StillHandedToTheBrief()
     {

@@ -56,4 +56,10 @@ public sealed record SupervisionSettings(bool Enabled = true, int StatusMinutes 
     /// old before Central's session is told the job is silent, 15–120 (deliverable 65). Read on Central only; another machine keeps 15.
     /// </summary>
     public int SilentMinutes { get; init; } = 15;
+
+    /// <summary>
+    /// Gets <c>supervision.tellMinutes</c>: on Central, the least minutes between two <c>changed</c> lines of one running job in Central's
+    /// session, 1–30 (spec 67 BR-5). Read on Central only; another machine keeps 5.
+    /// </summary>
+    public int TellMinutes { get; init; } = 5;
 }

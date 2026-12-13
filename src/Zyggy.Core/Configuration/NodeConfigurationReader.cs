@@ -672,6 +672,13 @@ public static partial class NodeConfigurationReader
             return false;
         }
 
+        // Spec 67 BR-5: on Central, the least minutes between two changed lines of one running job.
+        int tellMinutes = supervision.TellMinutes;
+        if (machine == MachineName.Central && !TryRangedInt(section, "supervision", "tellMinutes", 1, 30, supervision.TellMinutes, out tellMinutes, out failure))
+        {
+            return false;
+        }
+
         // Slice 11: the folders a supervisor run may read while it answers a work machine; Central cannot answer one without them.
         var outboundPaths = new List<string>();
         if (section.TryGetProperty("outboundPaths", out JsonElement outboundElement) && outboundElement.ValueKind != JsonValueKind.Null)
@@ -692,7 +699,7 @@ public static partial class NodeConfigurationReader
             return false;
         }
 
-        supervision = new SupervisionSettings(enabled, statusMinutes, detail) { Project = project, RunsPerHour = runsPerHour, ProgressMinutes = progressMinutes, SilentMinutes = silentMinutes };
+        supervision = new SupervisionSettings(enabled, statusMinutes, detail) { Project = project, RunsPerHour = runsPerHour, ProgressMinutes = progressMinutes, SilentMinutes = silentMinutes, TellMinutes = tellMinutes };
         if (workMachines.Count > 0)
         {
             supervision = supervision with { WorkMachines = workMachines };

@@ -21,6 +21,9 @@ namespace Zyggy.Core.Tests.Jobs;
 /// </summary>
 public sealed class JobRunnerHookTests : IDisposable
 {
+    // Spec 67 BR-2 (AC-2): the blocked line ends with where the refusals come from and what unblocks them.
+    private const string SafetyRule = "Source: a node safety rule. No grant unblocks it.";
+
     private readonly ScratchProject _project = ScratchProject.Create();
 
     private readonly JobRunnerHarness _h = new();
@@ -32,6 +35,9 @@ public sealed class JobRunnerHookTests : IDisposable
     private string WorktreePath(Model job) => Path.Join(_h.Options.NodeDir, "worktrees", "acme", job.Header.Id.Value);
 
     private static string BodyOf(JobReply reply) => Encoding.UTF8.GetString(reply.Body.Span);
+
+    private static string ToolList(string tools) =>
+        $"Source: this job's tool list. Unblock: the sender adds {tools} to the job's allowed tools (under a mandate: to its tool ceiling).";
 
     // The hook writes these lines while the model runs; the substitute does the same.
     private void ModelRefuses(Model job, ModelRunResult result, params string[] lines) =>
@@ -240,7 +246,7 @@ public sealed class JobRunnerHookTests : IDisposable
         new { reply.Status, Body = BodyOf(reply) }.Should().BeEquivalentTo(new
         {
             Status = ReportStatus.Done,
-            Body = "done\n\nblocked: 2 tool call(s) outside this job's rules (Bash: network program ×1, Write: write outside the project ×1)\n",
+            Body = "done\n\nblocked: 2 tool call(s) outside this job's rules (Bash: network program ×1, Write: write outside the project ×1). " + SafetyRule + "\n",
         });
     }
 
@@ -271,7 +277,8 @@ public sealed class JobRunnerHookTests : IDisposable
         // Assert
         BodyOf(reply).Should().Be(
             "done\n\nblocked: 11 tool call(s) outside this job's rules (Bash: not in allowed_tools ×3, Skill: not in allowed_tools ×2, "
-            + "Bash: network program ×1, WebSearch: not in allowed_tools ×1, Read: read outside the read root ×1)\n");
+            + "Bash: network program ×1, WebSearch: not in allowed_tools ×1, Read: read outside the read root ×1). "
+            + ToolList("Bash, Monitor, Skill, WebSearch") + " " + SafetyRule + "\n");
     }
 
     // Spec 62 AC-14: a line naming no known rule is counted as unknown, never quoted; the outlook rules are named.
@@ -293,7 +300,7 @@ public sealed class JobRunnerHookTests : IDisposable
 
         // Assert
         BodyOf(reply).Should().Be(
-            "done\n\nblocked: 4 tool call(s) outside this job's rules (Bash: outlook outside a mail job ×2, unknown ×1, Bash: outlook action in a job ×1)\n");
+            "done\n\nblocked: 4 tool call(s) outside this job's rules (Bash: outlook outside a mail job ×2, unknown ×1, Bash: outlook action in a job ×1). " + SafetyRule + "\n");
     }
 
     [Fact]
@@ -311,7 +318,7 @@ public sealed class JobRunnerHookTests : IDisposable
         {
             Status = ReportStatus.Failed,
             Reason = "claude_error",
-            Body = "claude_error: exit_1\n\n(no output)\n\nblocked: 1 tool call(s) outside this job's rules (mcp__x__y: not in allowed_tools ×1)\n",
+            Body = "claude_error: exit_1\n\n(no output)\n\nblocked: 1 tool call(s) outside this job's rules (mcp__x__y: not in allowed_tools ×1). " + ToolList("mcp__x__y") + "\n",
         });
     }
 
@@ -328,7 +335,64 @@ public sealed class JobRunnerHookTests : IDisposable
 
         // Assert
         BodyOf(reply).Should().Be(
-            $"done\nbranch zyggy/{job.Header.Id.Value} pushed at {WorktreeGit.TipSha}\nblocked: 1 tool call(s) outside this job's rules (Edit: hook error ×1)\n");
+            $"done\nbranch zyggy/{job.Header.Id.Value} pushed at {WorktreeGit.TipSha}\nblocked: 1 tool call(s) outside this job's rules (Edit: hook error ×1). " + SafetyRule + "\n");
+    }
+
+    // Spec 67 BR-3 (AC-3): only the hook's refusals of the same tool are taken off; a line that names no rule takes off nothing;
+    // the denied line also follows a failed run.
+    [Fact]
+    public async Task RunAsync_DenialsBesideHookRefusalsOfOtherTools_DeniedLineKeepsTheirCount()
+    {
+        // Arrange
+        var job = await JobRunnerHarness.JobAsync(new JobFields(_project.Root));
+        var result = JobRunnerHarness.Failed(RunFailureReason.ClaudeError, "exit_1") with { PermissionDenialTools = ["Edit", "Bash", "Edit"] };
+        ModelRefuses(job, result, "Write: write outside the project (x)", "garbled Bash line");
+
+        // Act
+        var reply = await _h.Build().RunAsync(job, CancellationToken.None);
+
+        // Assert
+        BodyOf(reply).Should().EndWith(
+            "). " + SafetyRule + "\ndenied: 3 tool call(s) by the project's own rules or Claude Code (Edit ×2, Bash ×1). "
+            + "Nobody answers a question inside a job. Unblock: the project allows the action for jobs.\n");
+    }
+
+    // Spec 67 BR-3 (AC-3): more hook refusals of a tool than Claude Code lists count as 0 for it, never below; no other result line
+    // before it, so the denied line is set apart by a blank line.
+    [Fact]
+    public async Task RunAsync_MoreHookRefusalsThanDenials_NeverBelowZero()
+    {
+        // Arrange
+        var job = await JobRunnerHarness.JobAsync(new JobFields(_project.Root));
+        var result = JobRunnerHarness.Succeeded("done") with { PermissionDenialTools = ["Bash", "WebFetch"] };
+        ModelRefuses(job, result, "Bash: not in allowed_tools (a)", "Bash: not in allowed_tools (b)");
+
+        // Act
+        var reply = await _h.Build().RunAsync(job, CancellationToken.None);
+
+        // Assert
+        BodyOf(reply).Should().Be(
+            "done\n\nblocked: 2 tool call(s) outside this job's rules (Bash: not in allowed_tools ×2). " + ToolList("Bash") + "\n"
+            + "denied: 1 tool call(s) by the project's own rules or Claude Code (WebFetch ×1). "
+            + "Nobody answers a question inside a job. Unblock: the project allows the action for jobs.\n");
+    }
+
+    // Spec 67 BR-3 (AC-3): denials and no hook refusal; the denied line alone, set apart by a blank line.
+    [Fact]
+    public async Task RunAsync_DenialsWithoutHookRefusals_DeniedLineAlone()
+    {
+        // Arrange
+        var job = await JobRunnerHarness.JobAsync(new JobFields(_project.Root));
+        _h.Model.RunAsync(Arg.Any<ModelRunRequest>(), Arg.Any<CancellationToken>())
+            .Returns(JobRunnerHarness.Succeeded("done") with { PermissionDenialTools = ["Bash"] });
+
+        // Act
+        var reply = await _h.Build().RunAsync(job, CancellationToken.None);
+
+        // Assert
+        BodyOf(reply).Should().Be(
+            "done\n\ndenied: 1 tool call(s) by the project's own rules or Claude Code (Bash ×1). "
+            + "Nobody answers a question inside a job. Unblock: the project allows the action for jobs.\n");
     }
 
     [Fact]

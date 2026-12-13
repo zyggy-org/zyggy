@@ -24,6 +24,10 @@ namespace Zyggy.Core.Envelope;
 /// <param name="CacheWriteTokens">The optional <c>cache_write_tokens</c> (spec 60): the result usage's <c>cache_creation_input_tokens</c>.</param>
 /// <param name="CacheReadTokens">The optional <c>cache_read_tokens</c> (spec 60): the result usage's <c>cache_read_input_tokens</c>.</param>
 /// <param name="JobType">The optional <c>job_type</c> (spec 50), copied from the job, so a report alone tells which type of job it answered.</param>
+/// <param name="WorkStatus">
+/// The optional <c>work_status</c> (spec 67, BR-6): <see cref="ReportStatus.Done"/> on a report that is not <c>done</c> when the run itself
+/// ended done and only its finish (commit, push, worktree removal) failed; <see langword="null"/> otherwise. No other value is written or read.
+/// </param>
 public sealed record ReportFields(
     ReportStatus Status,
     string? Reason = null,
@@ -44,4 +48,5 @@ public sealed record ReportFields(
     int? MaxTurns = null,
     int? CacheWriteTokens = null,
     int? CacheReadTokens = null,
-    string? JobType = null);
+    string? JobType = null,
+    ReportStatus? WorkStatus = null);

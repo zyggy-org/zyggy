@@ -322,7 +322,7 @@ public sealed partial class BusInventory
         if (result.IsAccepted)
         {
             Envelope.Envelope e = result.Envelope!;
-            return (new EnvelopeSummary(path, id, e.Type, e.Header.From, e.Header.To, e.Header.Created, e.Header.InReplyTo, e.Report?.Status, e.Report?.Reason, e.Report?.CostUsd, true, null, e.Job?.Project ?? e.Item?.Project.Value, e.Header.Priority, e.Item?.Via), e);
+            return (new EnvelopeSummary(path, id, e.Type, e.Header.From, e.Header.To, e.Header.Created, e.Header.InReplyTo, e.Report?.Status, e.Report?.Reason, e.Report?.CostUsd, true, null, e.Job?.Project ?? e.Item?.Project.Value, e.Header.Priority, e.Item?.Via, e.Report is { } fields ? WorkStatusWording.For(fields, e.BodyText) : null), e);
         }
 
         PeekedHeader? peeked = EnvelopeParser.PeekHeader(bytes);

@@ -46,6 +46,9 @@ internal sealed record SupervisorWakeOptions(
 
     /// <summary>Gets <c>supervision.silentMinutes</c> (deliverable 65): how long a running job's activity or record may be old before it is told as silent.</summary>
     public int SilentMinutes { get; init; } = 15;
+
+    /// <summary>Gets <c>supervision.tellMinutes</c> (spec 67 BR-5): the least minutes between two <c>changed</c> lines of one running job.</summary>
+    public int TellMinutes { get; init; } = 5;
 }
 
 /// <summary>
@@ -110,7 +113,6 @@ internal sealed partial class SupervisorWake : IDisposable
     private readonly SupervisorReadinessWatch _watch = new();
     private string? _tableLogged;
     private string? _lastFailure;
-    private readonly OwnerNotifier? _owner;
     private readonly string? _decidedFile;
     private readonly TimeSpan _ownerTick;
     private Task _tick = Task.CompletedTask;
@@ -129,14 +131,12 @@ internal sealed partial class SupervisorWake : IDisposable
         TimeProvider clock,
         ILogger<SupervisorWake> log,
         SettingsInUse? settings = null,
-        OwnerNotifier? owner = null,
         string? decidedFile = null,
-        OwnerMailOptions? mail = null)
+        OwnerMailOptions? owner = null)
     {
         _settings = settings;
-        _owner = owner;
         _decidedFile = decidedFile;
-        _ownerTick = mail?.Tick ?? new OwnerMailOptions().Tick;
+        _ownerTick = owner?.Tick ?? new OwnerMailOptions().Tick;
         _inventory = inventory ?? throw new ArgumentNullException(nameof(inventory));
         _decisions = decisions ?? throw new ArgumentNullException(nameof(decisions));
         _model = model ?? throw new ArgumentNullException(nameof(model));
@@ -155,8 +155,8 @@ internal sealed partial class SupervisorWake : IDisposable
     /// <exception cref="OperationCanceledException">Thrown when <paramref name="ct"/> is cancelled.</exception>
     public Task RunAsync(CancellationToken ct)
     {
-        // Deliverable 18 ("Mail"): the owner pass also runs between pulls, so an item is named when its window ends and a failed send is tried again.
-        if (!_ticking && (_owner is not null || _decidedFile is not null))
+        // Deliverable 18 ("Record"): the owner pass also runs between pulls, so the brief's decided file stays current.
+        if (!_ticking && _decidedFile is not null)
         {
             _ticking = true;
             CancellationToken stop = _stop.Token;
@@ -281,7 +281,7 @@ internal sealed partial class SupervisorWake : IDisposable
             LogWaits(waiting.Kind == SupervisorEventKind.Report ? "report" : "question", waiting.Id.Value, readiness.Text);
         }
 
-        // Deliverable 18 ("Stop"): while the owner's marker is in the node folder no run starts; the node-written decisions and the mail go on.
+        // Deliverable 18 ("Stop"): while the owner's marker is in the node folder no run starts; the node-written decisions and the brief's record go on.
         if (stopped)
         {
             return;
@@ -365,7 +365,7 @@ internal sealed partial class SupervisorWake : IDisposable
         try
         {
             JobWatchInput input = await _inventory.JobWatchAsync(ct).ConfigureAwait(false);
-            _ = JobWatch.Record(JobWatch.FileFor(_options.NodeDir, _me.Tenant), input, _options.SilentMinutes, now);
+            _ = JobWatch.Record(JobWatch.FileFor(_options.NodeDir, _me.Tenant), input, _options.SilentMinutes, _options.TellMinutes, now);
             _watchFailing = false;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or BusBusyException)
@@ -441,20 +441,13 @@ internal sealed partial class SupervisorWake : IDisposable
     private string[] ProjectsFound() =>
         [.. (_registry.Current?.Projects ?? []).Select(p => p.Name).Where(n => _registry.TryResolve(n, out _))];
 
-    // Deliverable 18 ("The owner's view"): one mail per change of the waiting list, and the decisions handed to the morning brief.
-    // Spec 48 Q4: a work machine's item is never mailed (no m365 action started by what a work machine sent); it stays in
-    // `zyggy work --waiting` and the brief.
+    // Deliverable 18 ("The owner's view"): the decisions handed to the morning brief. Spec 67 (D4): no owner mail; a waiting item is
+    // shown by `zyggy work --waiting` and the brief.
     private async Task OwnerPassAsync(CancellationToken ct)
     {
-        SupervisorKeys keys = Keys();
-        if (_owner is not null)
-        {
-            IReadOnlyList<OwnerItem> waiting = await _inventory.WaitingAsync(keys.WorkMachines, ct).ConfigureAwait(false);
-            await _owner.RunAsync([.. waiting.Where(i => !keys.WorkMachines.Contains(i.Machine))], ct).ConfigureAwait(false);
-        }
-
         if (_decidedFile is not null)
         {
+            SupervisorKeys keys = Keys();
             IReadOnlyList<DecisionRecord> decisions = await _inventory.DecisionsAsync(null, null, ct).ConfigureAwait(false);
             DecidedFile.Write(_decidedFile, decisions, keys.WorkMachines.Contains, _clock.GetUtcNow());
         }

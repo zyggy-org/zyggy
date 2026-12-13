@@ -281,7 +281,7 @@ public sealed class JobHookReadRootTests : IDisposable
         int exit = await new JobHookVerb(ignoreCase: false).RunAsync(args, console.Io, Ct);
 
         // Assert
-        (exit, console.Stderr).Should().Be((2, "zyggy: blocked Read: hook error (--read-root must be an absolute path)\n"));
+        (exit, console.Stderr).Should().Be((2, "zyggy: blocked Read: hook error (--read-root must be an absolute path). Source: a node safety rule. No grant unblocks it.\n"));
     }
 
     private static string Call(string tool, object input) =>
