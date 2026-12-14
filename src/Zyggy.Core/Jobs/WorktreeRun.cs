@@ -147,16 +147,12 @@ internal sealed class WorktreeRun(GitClient git)
         {
             // Spec 67 BR-9: the one branch on the origin named zyggy/<id> or zyggy/<title>-<id>; none or two are refused.
             var found = await BranchesOfAsync(project, continueFrom, "refs/remotes/origin/", ct).ConfigureAwait(false);
-            if (found.Count != 1)
-            {
-                return new PrepareResult.Refused(
-                    "continue: " + (found.Count == 0 ? "no branch on the origin ends in " + continueFrom : Ambiguous(continueFrom, found)), fetchFailed);
-            }
-
-            var continueSha = await git.ResolveRefAsync(project, "refs/remotes/origin/" + found[0], ct).ConfigureAwait(false);
+            // A listed branch that no longer resolves (gone between the two reads) counts as none.
+            var continueSha = found.Count == 1 ? await git.ResolveRefAsync(project, "refs/remotes/origin/" + found[0], ct).ConfigureAwait(false) : null;
             if (continueSha is null)
             {
-                return new PrepareResult.Refused("continue: no branch on the origin ends in " + continueFrom, fetchFailed);
+                return new PrepareResult.Refused(
+                    "continue: " + (found.Count > 1 ? Ambiguous(continueFrom, found) : "no branch on the origin ends in " + continueFrom), fetchFailed);
             }
 
             var added = await AddAsync(project, worktree, jobId, continueSha, fetchFailed, defaultBranch, ct).ConfigureAwait(false);

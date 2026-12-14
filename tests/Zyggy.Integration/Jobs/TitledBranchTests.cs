@@ -216,6 +216,35 @@ public sealed class TitledBranchTests : IAsyncLifetime
         });
     }
 
+    // AC-9: a review run's leftover whose id matches two branches is listed with both names, never discarded.
+    [Fact]
+    public async Task StartUp_ReviewLeftoverWithTwoMatchingBranches_ListedNotDiscarded()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        EnvelopeId id = EnvelopeId.Parse("01M8000000000000000000000F");
+        await _project.GitAsync(["branch", "zyggy/a-" + id.Value, "main"], ct);
+        await _project.GitAsync(["worktree", "add", "-q", "-b", "zyggy/b-" + id.Value, WorktreeFor(id), "main"], ct);
+        LeftoverWorktrees.MarkReview(_project.NodeDir, CliHarness.Acme, id.Value);
+        LeftoverWorktrees leftovers = Leftovers();
+
+        // Act
+        IReadOnlyList<KeptWorktree> kept = await leftovers.CleanAsync(_ => false, ct);
+
+        // Assert
+        new
+        {
+            Kept = kept.Select(k => (k.Id, k.Why)).ToList(),
+            Folder = Directory.Exists(WorktreeFor(id)),
+            Local = await _project.ResolveAsync(_project.Path, "refs/heads/zyggy/b-" + id.Value, ct) is not null,
+        }.Should().BeEquivalentTo(new
+        {
+            Kept = new[] { (id.Value, "branch: two branches end in " + id.Value + ": zyggy/a-" + id.Value + ", zyggy/b-" + id.Value) },
+            Folder = true,
+            Local = true,
+        });
+    }
+
     // AC-9: zyggy submit --worktree without --branch and without --description is refused, nothing written.
     [Fact]
     public async Task Submit_WorktreeWithoutTitle_Refused()
