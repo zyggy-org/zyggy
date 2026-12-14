@@ -81,25 +81,41 @@ public sealed class ProvisionalDecisionTests : IAsyncLifetime
         console.Stdout.Split('\n').Single(l => l.StartsWith(decision, StringComparison.Ordinal)).Should().EndWith("  (provisional)");
     }
 
-    // AC-12: --provisional with another kind, without --undo or without --mandate is refused; nothing is written.
+    private const string ProvisionalUsage = "zyggy: decide: --provisional needs --kind answer, correct or next, --undo and --mandate";
+
+    private const string DecideUsage = "zyggy: decide: give --reply-to <id>, --kind, --basis, --undo <line> and the text; --kind answer|accept|correct|next|stop|escalate|refuse|resume, --basis verified|reported";
+
+    // AC-12: --provisional with another kind, without --undo or without --mandate is refused by exit code and message.
+    [Theory]
+    [InlineData("accept", true, true, ProvisionalUsage)]
+    [InlineData("escalate", true, true, ProvisionalUsage)]
+    [InlineData("answer", false, true, DecideUsage)]
+    [InlineData("answer", true, false, ProvisionalUsage)]
+    public async Task Decide_ProvisionalOutsideItsRule_RefusedWithUsage(string kind, bool withUndo, bool withMandate, string message)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        string mandate = await GrantAsync(ct);
+
+        // Act
+        var (exit, console) = await RunAsync(ProvisionalArgs(mandate, kind, withUndo, withMandate), ct: ct);
+
+        // Assert
+        new { Exit = exit, Stderr = console.Stderr.TrimEnd() }.Should().BeEquivalentTo(new { Exit = 2, Stderr = message });
+    }
+
+    // AC-12: a refused --provisional writes nothing: the approval list stays empty.
     [Theory]
     [InlineData("accept", true, true)]
     [InlineData("escalate", true, true)]
     [InlineData("answer", false, true)]
     [InlineData("answer", true, false)]
-    public async Task Decide_ProvisionalOutsideItsRule_Refused(string kind, bool withUndo, bool withMandate)
+    public async Task Decide_ProvisionalOutsideItsRule_WritesNothing(string kind, bool withUndo, bool withMandate)
     {
         // Arrange
         var ct = TestContext.Current.CancellationToken;
         string mandate = await GrantAsync(ct);
-        string[] args =
-        [
-            "decide", "--reply-to", mandate, "--kind", kind, "--basis", "reported", "--provisional",
-            .. withMandate ? new[] { "--mandate", mandate } : [],
-            .. withUndo ? new[] { "--undo", "revert it" } : [],
-            "One table per tenant.",
-        ];
-        await RunAsync(args, ct: ct);
+        await RunAsync(ProvisionalArgs(mandate, kind, withUndo, withMandate), ct: ct);
 
         // Act
         var (_, console) = await RunAsync(["decisions", "--provisional"], ct: ct);
@@ -275,6 +291,14 @@ public sealed class ProvisionalDecisionTests : IAsyncLifetime
         // Assert
         exit.Should().Be(0, console.Stderr);
     }
+
+    private static string[] ProvisionalArgs(string mandate, string kind, bool withUndo, bool withMandate) =>
+    [
+        "decide", "--reply-to", mandate, "--kind", kind, "--basis", "reported", "--provisional",
+        .. withMandate ? new[] { "--mandate", mandate } : [],
+        .. withUndo ? new[] { "--undo", "revert it" } : [],
+        "One table per tenant.",
+    ];
 
     private void Clock(IServiceCollection services) => services.AddSingleton<TimeProvider>(_clock);
 

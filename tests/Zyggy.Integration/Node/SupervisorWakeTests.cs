@@ -300,6 +300,46 @@ public sealed class SupervisorWakeTests : IAsyncLifetime
             .Should().BeEquivalentTo(new { Kind = DecisionKind.Stop, InReplyTo = (EnvelopeId?)mandate, Mandate = (EnvelopeId?)mandate, To = HomeLaptop, Named = true, Runs = 0 }, decision.BodyText + Log());
     }
 
+    // Spec 67 AC-12: a stopped mandate's summary, written by the node, lists its open provisional decisions.
+    [Fact]
+    public async Task Wake_StoppedMandateWithOpenProvisional_SummaryListsIt()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        EnvelopeId mandate = await SeedMandateAsync(ct, revoked: true);
+        EnvelopeId provisional = await SeedDecisionAsync(mandate, DecisionKind.Answer, mandate, provisional: true, TimeSpan.FromMinutes(30), ct);
+        Script((_, _) => new Step([]));
+
+        // Act
+        int exit = await _harness.RunUntilAsync(async () => (await DecisionsAsync(ct)).Any(d => d.Decision!.Kind == DecisionKind.Stop), Limit, ct, Services);
+
+        // Assert
+        exit.Should().Be(0, Log());
+        string summary = (await DecisionsAsync(ct)).Single(d => d.Decision!.Kind == DecisionKind.Stop).BodyText;
+        summary.Should().Contain("\nprovisional, open: " + provisional.Value, summary + Log());
+    }
+
+    // Spec 67 AC-12 (O13): after the owner's revert of a provisional decision, Zyggy makes no job under the mandate by itself, even
+    // when a report of the mandate wakes the supervisor and its run tries to submit the next step.
+    [Fact]
+    public async Task Wake_AfterOwnerRevert_NoJobMadeByZyggy()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        EnvelopeId mandate = await SeedMandateAsync(ct, maxJobs: 10);
+        EnvelopeId provisional = await SeedDecisionAsync(mandate, DecisionKind.Answer, mandate, provisional: true, TimeSpan.FromMinutes(30), ct);
+        await SeedDecisionAsync(provisional, DecisionKind.Correct, mandate, provisional: false, TimeSpan.FromMinutes(20), ct);
+        await SeedReportAsync(mandate, ct, age: TimeSpan.FromMinutes(5));
+        Script((_, _) => new Step([Submit(mandate, "slice 2")]));
+
+        // Act
+        int exit = await _harness.RunUntilAsync(() => QuietForAsync(TimeSpan.FromSeconds(10)), Limit, ct, Services);
+
+        // Assert
+        exit.Should().Be(0, Log());
+        (await FilesOnMainAsync(BusPaths.Jobs(Acme, HomeLaptop), ct)).Should().BeEmpty(Log());
+    }
+
     // Spec 59 AC-13: a report of an ordinary job (no mandate) is handed to Central's session — no model run, no decision, no job.
     [Fact]
     public async Task Wake_ReportOfOrdinaryJob_HandedToCentralsSession_NoRunNoDecisionNoJob()
@@ -534,6 +574,21 @@ public sealed class SupervisorWakeTests : IAsyncLifetime
         signed.IsAccepted.Should().BeTrue(signed.Rejection?.ToString());
         string folder = revoked ? BusPaths.RevokedMandates(Acme) : BusPaths.Mandates(Acme);
         await _harness.Bus.SeedRawFileAsync(BusPaths.EnvelopeFile(folder, id), EnvelopeWriter.Serialize(signed.Envelope!), "acme mandate " + id.Value + " central→home-laptop", ct);
+        return id;
+    }
+
+    /// <summary>A decision of Central under <paramref name="mandate"/> in reply to <paramref name="inReplyTo"/>, written <paramref name="age"/> ago.</summary>
+    private async Task<EnvelopeId> SeedDecisionAsync(EnvelopeId inReplyTo, DecisionKind kind, EnvelopeId mandate, bool provisional, TimeSpan age, CancellationToken ct)
+    {
+        DateTimeOffset created = DateTimeOffset.UtcNow - age;
+        EnvelopeId id = EnvelopeId.New(created);
+        Model decision = Model.CreateDecision(
+            new EnvelopeHeader(Acme, id, Central, HomeLaptop, created, InReplyTo: inReplyTo),
+            new DecisionFields(kind, DecisionBasis.Reported, "zyggy decide --kind correct: one table per day", mandate, Project) { Provisional = provisional },
+            "One table per tenant.\n"u8.ToArray());
+        EnvelopeResult signed = await new EnvelopeSigner(_harness.Store).SignAsync(decision, TestKeys.Acme1, ct);
+        signed.IsAccepted.Should().BeTrue(signed.Rejection?.ToString());
+        await _harness.Bus.SeedRawFileAsync(BusPaths.EnvelopeFile(BusPaths.Decisions(Acme, Central), id), EnvelopeWriter.Serialize(signed.Envelope!), "acme decision " + id.Value + " central→home-laptop", ct);
         return id;
     }
 
