@@ -97,6 +97,12 @@ public enum MandateLimit
     /// driver, whoever submits.
     /// </summary>
     StepOpen,
+
+    /// <summary>
+    /// A kind that takes work to the default branch (<c>release</c>) while a provisional decision of the mandate waits for the owner
+    /// (spec 67, BR-12).
+    /// </summary>
+    ProvisionalOpen,
 }
 
 /// <summary>A job under a mandate that sits in a machine's <c>jobs/</c> or <c>jobs/claimed/</c>, or was reported.</summary>
@@ -194,10 +200,27 @@ public sealed record MandateLedger(
     {
         get
         {
+            if (PausedByRevert)
+            {
+                return true;
+            }
+
             MandateReportEntry[] newest = [.. Reports.Where(r => r.ModelStarted && !IsWithdrawn(r) && !r.WorkDone && (Resumed is null || r.Created > Resumed)).OrderByDescending(r => r.Id.Value, StringComparer.Ordinal).Take(PauseAfter)];
             return newest.Length == PauseAfter && newest.All(r => r.Status != ReportStatus.Done);
         }
     }
+
+    /// <summary>Gets the mandate's provisional decisions that the owner has neither accepted nor reverted (spec 67, BR-12), oldest first.</summary>
+    public IReadOnlyList<DecisionRecord> OpenProvisional { get; init; } = [];
+
+    /// <summary>Gets when the owner last reverted one of the mandate's provisional decisions; <see langword="null"/> when never.</summary>
+    public DateTimeOffset? Reverted { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether the owner reverted a provisional decision after the last resume (spec 67, BR-12, O13): the
+    /// mandate is paused until his resume.
+    /// </summary>
+    public bool PausedByRevert => Reverted is { } reverted && (Resumed is null || reverted > Resumed);
 
     private static bool IsWithdrawn(MandateReportEntry report) =>
         string.Equals(report.Reason, RunFailureReasonWire.ToWire(RunFailureReason.Withdrawn), StringComparison.Ordinal);
@@ -286,6 +309,7 @@ public static class MandateRules
         MandateLimit.Worktree => "worktree",
         MandateLimit.Continue => "continue",
         MandateLimit.StepOpen => "step_open",
+        MandateLimit.ProvisionalOpen => "provisional_open",
         _ => throw new ArgumentOutOfRangeException(nameof(limit)),
     };
 
@@ -330,6 +354,14 @@ public static class MandateRules
         if (GrantFor(submit.Kind) is { } needed && !fields.Grants.Contains(needed))
         {
             return Refused(MandateLimit.Grant, "a " + EnvelopeWire.ToWire(submit.Kind) + " job needs the grant " + EnvelopeWire.ToWire(needed));
+        }
+
+        // Spec 67, BR-12: nothing reaches the default branch while a provisional decision waits for the owner.
+        if (WaitsForOwner(submit.Kind) && ledger.OpenProvisional.Count > 0)
+        {
+            return Refused(
+                MandateLimit.ProvisionalOpen,
+                ledger.OpenProvisional.Count.ToString(System.Globalization.CultureInfo.InvariantCulture) + " provisional decision(s) wait for the owner: zyggy decisions --provisional");
         }
 
         if (submit.Session && !fields.Sessions)
@@ -400,6 +432,7 @@ public static class MandateRules
         MandateState.Unverified => Refused(MandateLimit.Unverified, "the mandate file does not verify"),
         MandateState.Revoked => Refused(MandateLimit.Revoked, "the mandate is revoked"),
         MandateState.Expired => Refused(MandateLimit.Expired, "the mandate expired"),
+        MandateState.Paused when pauseAndCap && ledger.PausedByRevert => Refused(MandateLimit.Paused, "paused after the owner reverted a provisional decision"),
         MandateState.Paused when pauseAndCap => Refused(MandateLimit.Paused, "the mandate is paused after three reports in a row that are not done"),
         MandateState.Exhausted when pauseAndCap => Refused(MandateLimit.TotalCap, "the mandate's " + ledger.Mandate!.Mandate!.MaxJobs + " job(s) are used"),
         _ => null,
@@ -493,6 +526,9 @@ public static class MandateRules
         MandateJobKind.Deploy => MandateGrant.Deploy,
         _ => null,
     };
+
+    // The kinds that take work to the default branch: release today; slice 8 adds promote to this list.
+    private static bool WaitsForOwner(MandateJobKind kind) => kind == MandateJobKind.Release;
 
     private static MandateVerdict Refused(MandateLimit limit, string detail) => new(limit, detail);
 }

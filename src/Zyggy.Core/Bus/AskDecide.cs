@@ -42,7 +42,11 @@ public sealed record DecisionRequest(
     EnvelopeId? Mandate = null,
     string? Project = null,
     string? Step = null,
-    IReadOnlyList<string>? Evidence = null);
+    IReadOnlyList<string>? Evidence = null)
+{
+    /// <summary>Gets a value indicating whether the decision is provisional (spec 67, BR-12): it stands until the owner closes or reverts it.</summary>
+    public bool Provisional { get; init; }
+}
 
 /// <summary>What <see cref="QuestionAsker"/> or <see cref="DecisionWriter"/> did.</summary>
 public abstract record AskDecideResult
@@ -225,7 +229,7 @@ public sealed partial class DecisionWriter
             _signer,
             _signWith,
             me.Tenant,
-            () => Model.CreateDecision(header, new DecisionFields(request.Kind, request.Basis, request.Undo, request.Mandate, request.Project, request.Step, request.Evidence), AskDecideSupport.Body(request.Text)),
+            () => Model.CreateDecision(header, new DecisionFields(request.Kind, request.Basis, request.Undo, request.Mandate, request.Project, request.Step, request.Evidence) { Provisional = request.Provisional }, AskDecideSupport.Body(request.Text)),
             ct).ConfigureAwait(false);
         if (signed is null)
         {

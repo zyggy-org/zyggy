@@ -398,6 +398,12 @@ public sealed class Envelope
             AddList(entries, "evidence", decision.Evidence);
         }
 
+        // Spec 67, BR-12: written only when set, so an older reader is not broken.
+        if (decision.Provisional)
+        {
+            Add(entries, "provisional", "true");
+        }
+
         return Create(entries, header, body);
     }
 

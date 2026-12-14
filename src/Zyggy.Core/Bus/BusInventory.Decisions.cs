@@ -30,6 +30,12 @@ public sealed record DecisionTarget(MachineName Machine, string? Project, Envelo
     /// the owner replies to one report id. Empty when the id itself was found.
     /// </summary>
     public IReadOnlyList<MachineName> ReportsFrom { get; init; } = [];
+
+    /// <summary>
+    /// Spec 67, BR-12: the provisional decision the id names, which only the owner closes (<c>accept</c>) or reverts (<c>correct</c>) in
+    /// an attended session; <see langword="null"/> for every other target.
+    /// </summary>
+    public DecisionRecord? Provisional { get; init; }
 }
 
 /// <content>The read side of <c>zyggy decide</c>, <c>zyggy decisions</c> and the wait of <c>zyggy ask</c> (deliverable 18).</content>
@@ -84,6 +90,24 @@ public sealed partial class BusInventory
     }
 
     /// <summary>
+    /// The provisional decisions (spec 67, BR-12) that no <c>accept</c> or <c>correct</c> of Central has closed yet, oldest first: the one
+    /// approval list of <c>zyggy decisions --provisional</c>.
+    /// </summary>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The open provisional decisions.</returns>
+    /// <exception cref="BusBusyException">Another zyggy process held the checkout's write lock for the whole wait.</exception>
+    public async Task<IReadOnlyList<DecisionRecord>> OpenProvisionalAsync(CancellationToken ct)
+    {
+        IReadOnlyList<DecisionRecord> all = await DecisionsAsync(null, null, ct).ConfigureAwait(false);
+        return
+        [
+            .. all.Where(d => d.Fields.Provisional
+                    && !all.Any(c => c.InReplyTo == d.Id && !c.Fields.Provisional && c.Fields.Kind is DecisionKind.Accept or DecisionKind.Correct))
+                .OrderBy(d => d.Id.Value, StringComparer.Ordinal),
+        ];
+    }
+
+    /// <summary>
     /// Finds what a decision replies to: a question in a machine's <c>questions/</c> folder, a job in <c>jobs/</c>, <c>claimed/</c> or
     /// <c>rejected/</c>, a report in <c>reports/</c>, a mandate of Central (live or revoked), or a question or report already in the archive. Only a file that verifies under
     /// its own id and its folder's writer counts. When none has the id, the verified reports answering it stand for the job (spec 64):
@@ -127,6 +151,15 @@ public sealed partial class BusInventory
             if (await VerifiedAtAsync(folder, id, ct).ConfigureAwait(false) is { Mandate: { } mandate } found && found.Header.From == MachineName.Central)
             {
                 return new DecisionTarget(found.Header.To, mandate.Project, null);
+            }
+        }
+
+        // Spec 67, BR-12: a provisional decision of Central is closed or reverted by a decision that replies to it.
+        foreach ((string path, EnvelopeId decisionId, bool archived) in DecisionFiles())
+        {
+            if (decisionId == id && await ReadDecisionAsync(path, decisionId, archived, ct).ConfigureAwait(false) is { Fields.Provisional: true } provisional)
+            {
+                return new DecisionTarget(provisional.To, provisional.Fields.Project, null) { Provisional = provisional };
             }
         }
 

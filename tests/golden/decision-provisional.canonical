@@ -1,0 +1,19 @@
+basis: reported
+created: 2026-12-14T11:06:00Z
+from: central
+id: 01M9T7S0EEEEEEEEEEEEEEEEEE
+in_reply_to: 01M9T7Q0DDDDDDDDDDDDDDDDDD
+key_id: acme/1
+kind: answer
+mandate: 01M9T710FFFFFFFFFFFFFFFFFF
+priority: normal
+project: shop
+provisional: true
+schema: 1
+step: slice 2
+tenant: acme
+to: home-laptop
+type: decision
+undo: zyggy decide --reply-to this id --kind correct, the pool keeps one table per day
+---
+Took the recommended option: one table per tenant. Work goes on; it stands unless the owner reverts it.

@@ -648,7 +648,7 @@ public sealed class MandateCheckTests : IAsyncLifetime
 
         // Assert
         wires.Should().OnlyHaveUniqueItems().And.OnlyContain(w => w.Length > 0 && w.All(c => char.IsAsciiLetterLower(c) || c == '_'));
-        wires.Should().HaveCount(20);
+        wires.Should().HaveCount(21);
     }
 
     // Spec 67 BR-8: the one-driver limit's wire string, which the refusal line names.

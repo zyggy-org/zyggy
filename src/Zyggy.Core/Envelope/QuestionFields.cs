@@ -81,4 +81,11 @@ public sealed record DecisionFields(
     EnvelopeId? Mandate = null,
     string? Project = null,
     string? Step = null,
-    IReadOnlyList<string>? Evidence = null);
+    IReadOnlyList<string>? Evidence = null)
+{
+    /// <summary>
+    /// Gets a value indicating whether the decision is <c>provisional: true</c> (spec 67, BR-12): taken under a mandate so the work goes on,
+    /// it stands until the owner closes it with <c>accept</c> or reverts it with <c>correct</c>. Written only when <see langword="true"/>.
+    /// </summary>
+    public bool Provisional { get; init; }
+}

@@ -1023,7 +1023,18 @@ public static class EnvelopeParser
                 return Reject(FieldReader.Invalid("body", "must be 1 to 1200 characters"));
             }
 
-            decision = new DecisionFields(kind, basis, undo!, mandate, project, step, evidence);
+            // Spec 67, BR-12: a provisional decision is an answer, correct or next under a mandate.
+            if (!Bool("provisional", out bool? provisional))
+            {
+                return false;
+            }
+
+            if (provisional == true && (mandate is null || kind is not (DecisionKind.Answer or DecisionKind.Correct or DecisionKind.Next)))
+            {
+                return Reject(FieldReader.Invalid("provisional", "is an answer, correct or next under a mandate"));
+            }
+
+            decision = new DecisionFields(kind, basis, undo!, mandate, project, step, evidence) { Provisional = provisional == true };
             return true;
         }
 

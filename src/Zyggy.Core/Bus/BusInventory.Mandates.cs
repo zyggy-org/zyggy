@@ -82,17 +82,28 @@ public sealed partial class BusInventory
         }
 
         DateTimeOffset? resumed = null;
+        var decisions = new List<DecisionRecord>();
         foreach ((string path, EnvelopeId decisionId, bool archived) in DecisionFiles())
         {
-            if (await ReadDecisionAsync(path, decisionId, archived, ct).ConfigureAwait(false) is { Fields.Kind: DecisionKind.Resume } decision
-                && decision.InReplyTo == id
-                && (resumed is null || decision.Created > resumed))
+            if (await ReadDecisionAsync(path, decisionId, archived, ct).ConfigureAwait(false) is { } decision)
             {
-                resumed = decision.Created;
+                decisions.Add(decision);
+                if (decision is { Fields.Kind: DecisionKind.Resume } && decision.InReplyTo == id && (resumed is null || decision.Created > resumed))
+                {
+                    resumed = decision.Created;
+                }
             }
         }
 
-        return Ledger(id, mandate, present, revoked, jobs, reports, resumed);
+        // Spec 67, BR-12: the mandate's provisional decisions, the ones no accept or correct has closed, and the newest revert.
+        DecisionRecord[] provisional = [.. decisions.Where(d => d.Fields.Provisional && d.Fields.Mandate == id).OrderBy(d => d.Id.Value, StringComparer.Ordinal)];
+        DecisionRecord[] closings = [.. decisions.Where(d => d.Fields.Kind is DecisionKind.Accept or DecisionKind.Correct && !d.Fields.Provisional && provisional.Any(p => p.Id == d.InReplyTo))];
+        DateTimeOffset? reverted = closings.Where(c => c.Fields.Kind == DecisionKind.Correct).Select(c => (DateTimeOffset?)c.Created).Max();
+        return Ledger(id, mandate, present, revoked, jobs, reports, resumed) with
+        {
+            OpenProvisional = [.. provisional.Where(p => !closings.Any(c => c.InReplyTo == p.Id))],
+            Reverted = reverted,
+        };
     }
 
     /// <summary>Every mandate this checkout holds, live and revoked, oldest first, each as its <see cref="MandateLedger"/> (<c>zyggy mandate show</c>).</summary>
