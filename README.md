@@ -119,7 +119,7 @@ dotnet format Zyggy.slnx --verify-no-changes
 dotnet publish src/Zyggy.Cli -c Release -r linux-x64 --self-contained -p:PublishSingleFile=true -o artifacts/linux-x64
 ```
 
-Every warning is an error, code style is enforced in the build, and CI runs the same commands on Windows and Linux.
+Every warning is an error, code style is enforced in the build, and CI runs the same commands on Linux for every pull request into `main` and on Windows and Linux for every release tag.
 
 ## How it is made
 
