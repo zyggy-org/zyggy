@@ -265,7 +265,14 @@ public sealed partial class JobRunner
         var review = fields.Mandate is not null && ReviewCeiling.IsReview(fields.JobType);
 
         // Spec 61 §5: a recovered leftover is committed with the node's identity, as Finish commits; a review run's is discarded (spec 64 AC-19).
-        var worktrees = new WorktreeRun(_git) { Recovery = new GitIdentity("zyggy (" + job.Header.To.Value + ")", job.Header.To.Value + "@zyggy.org"), Review = review };
+        var worktrees = new WorktreeRun(_git)
+        {
+            Recovery = new GitIdentity("zyggy (" + job.Header.To.Value + ")", job.Header.To.Value + "@zyggy.org"),
+            Review = review,
+
+            // Spec 67 BR-9: the branch carries the description, else under a mandate the step label, as its title.
+            Title = JobBranchRules.TitleOf(fields.Description, fields.Mandate is null ? null : fields.Step),
+        };
         if (fields.Worktree)
         {
             runDirectory = TranscriptPaths.WorktreeFor(nodeDir, job.Header.Tenant, job.Header.Id);

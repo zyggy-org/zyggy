@@ -306,7 +306,8 @@ public sealed partial record JobRequest(
 
     /// <summary>
     /// Checks the <c>--worktree</c>, <c>--branch</c> and <c>--description</c> options of <c>zyggy submit</c> (spec 53 AC-15) before
-    /// anything is signed, in this order: <paramref name="branch"/> needs <paramref name="worktree"/> (never implied); both values have
+    /// anything is signed, in this order: a worktree job without <paramref name="branch"/> needs <paramref name="description"/>
+    /// (spec 67 BR-9); <paramref name="branch"/> needs <paramref name="worktree"/> (never implied); both values have
     /// the §4 shape; <paramref name="branch"/> is not, in any letter case, the <c>default_branch</c> of this request's project in
     /// <paramref name="targetRegistry"/>. The registry check is skipped when there is no file, the file is another machine's, the project
     /// is given by path or is not in it, or its entry has no <c>default_branch</c>: the node checks again at run time in every case.
@@ -320,6 +321,14 @@ public sealed partial record JobRequest(
     public JobRequestError? TryWithBranch(bool worktree, string? branch, string? description, Registry.RegistryDocument? targetRegistry, out JobRequest? named)
     {
         named = null;
+
+        // Spec 67 BR-9 (D2): a worktree job's branch carries a title, so it needs --branch or --description (a mandate step's label is
+        // its title; that submit does not come through here).
+        if (worktree && branch is null && description is null)
+        {
+            return new JobRequestError("branch", "a worktree job needs --branch or --description: a branch name carries a title");
+        }
+
         if (branch is not null)
         {
             if (!worktree)

@@ -64,7 +64,7 @@ public sealed class MandateBranchTests : IAsyncLifetime
         await ProcessAsync(laptop, ct);
 
         // Assert
-        (await _project.ResolveAsync(_project.OriginDir, "refs/heads/zyggy/" + job + "^", ct)).Should().Be(start);
+        (await _project.ResolveAsync(_project.OriginDir, "refs/heads/zyggy/slice-1-" + job + "^", ct)).Should().Be(start);
     }
 
     // AC-18
@@ -82,7 +82,7 @@ public sealed class MandateBranchTests : IAsyncLifetime
 
         // Assert
         Model report = await SingleReportAsync(ct);
-        string? tip = await _project.ResolveAsync(_project.OriginDir, "refs/heads/zyggy/" + job, ct);
+        string? tip = await _project.ResolveAsync(_project.OriginDir, "refs/heads/zyggy/slice-1-" + job, ct);
         new
         {
             report.Report!.Status,
@@ -108,13 +108,13 @@ public sealed class MandateBranchTests : IAsyncLifetime
 
         // Assert
         Model report = await SingleReportAsync(ct);
-        string? tip = await _project.ResolveAsync(_project.OriginDir, "refs/heads/zyggy/" + job, ct);
+        string? tip = await _project.ResolveAsync(_project.OriginDir, "refs/heads/zyggy/slice-1-" + job, ct);
         new
         {
             report.Report!.Status,
             report.Report.DiffRef,
             BaseIsTheMove = await _project.OriginGitAsync(["log", "-1", "--format=%s", "refs/heads/" + Feature], ct),
-            SaysSo = report.BodyText.Contains("branch " + Feature + " not updated (moved meanwhile); the result is zyggy/" + job, StringComparison.Ordinal),
+            SaysSo = report.BodyText.Contains("branch " + Feature + " not updated (moved meanwhile); the result is zyggy/slice-1-" + job, StringComparison.Ordinal),
         }.Should().BeEquivalentTo(new { Status = ReportStatus.Done, DiffRef = tip, BaseIsTheMove = "moved", SaysSo = true });
     }
 
@@ -214,7 +214,7 @@ public sealed class MandateBranchTests : IAsyncLifetime
         {
             report.Report!.Status,
             Main = await _project.ResolveAsync(_project.OriginDir, "refs/heads/main", ct),
-            Pushed = await _project.ResolveAsync(_project.OriginDir, "refs/heads/zyggy/" + job, ct) is not null,
+            Pushed = await _project.ResolveAsync(_project.OriginDir, "refs/heads/zyggy/slice-1-" + job, ct) is not null,
             SaysSo = report.BodyText.Contains("branch main not updated: default branch", StringComparison.Ordinal),
         }.Should().BeEquivalentTo(new { Status = ReportStatus.Done, Main = main, Pushed = true, SaysSo = true });
     }
@@ -236,7 +236,7 @@ public sealed class MandateBranchTests : IAsyncLifetime
 
         // Assert
         Model report = await SingleReportAsync(ct);
-        string? tip = await _project.ResolveAsync(_project.OriginDir, "refs/heads/zyggy/" + job, ct);
+        string? tip = await _project.ResolveAsync(_project.OriginDir, "refs/heads/zyggy/slice-1-" + job, ct);
         new
         {
             report.Report!.Status,

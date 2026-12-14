@@ -17,7 +17,37 @@ internal sealed class WorktreeRun(GitClient git)
     /// <summary>The most paths a report lists (spec 16 AC-4).</summary>
     public const int MaxFilesChanged = 200;
 
-    public static string BranchFor(string jobId) => "zyggy/" + jobId;
+    /// <summary>Gets the title of this run's branch (spec 67 BR-9): the job's description or step label; <see langword="null"/> gives <c>zyggy/&lt;id&gt;</c>.</summary>
+    public string? Title { get; init; }
+
+    /// <summary>Gets the branch found by id where only the id is known (spec 67 BR-9: the leftover clean-up); it outranks <see cref="Title"/>.</summary>
+    public string? KnownBranch { get; init; }
+
+    /// <summary>The branch job <paramref name="jobId"/> runs on in this run: <see cref="KnownBranch"/>, else <c>zyggy/[&lt;title&gt;-]&lt;id&gt;</c>.</summary>
+    public string BranchOf(string jobId) => KnownBranch ?? JobBranchRules.JobBranch(jobId, Title);
+
+    /// <summary>
+    /// The branches of job <paramref name="jobId"/> under <paramref name="refPrefix"/> (<c>refs/heads/</c> or <c>refs/remotes/origin/</c>),
+    /// short names (<c>zyggy/…</c>) in ordinal order (spec 67 BR-9, "Finding a branch by id"); empty when git fails.
+    /// </summary>
+    public async Task<IReadOnlyList<string>> BranchesOfAsync(string project, string jobId, string refPrefix, CancellationToken ct)
+    {
+        var listed = await git.RunAsync(project, ["for-each-ref", "--format=%(refname)", refPrefix + JobBranchRules.JobPrefix], null, ct).ConfigureAwait(false);
+        if (!listed.Succeeded)
+        {
+            return [];
+        }
+
+        return [.. listed.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(r => r.StartsWith(refPrefix, StringComparison.Ordinal))
+            .Select(r => r[refPrefix.Length..])
+            .Where(n => JobBranchRules.IsBranchOf(n, jobId))
+            .Order(StringComparer.Ordinal)];
+    }
+
+    /// <summary>The text naming two or more branches that end in one id (spec 67 BR-9).</summary>
+    public static string Ambiguous(string jobId, IReadOnlyList<string> branches) =>
+        "two branches end in " + jobId + ": " + string.Join(", ", branches);
 
     /// <summary>
     /// Fetch (best effort), base, stale clean-up and <c>worktree add</c>. The model may start only on <see cref="PrepareResult.Prepared"/>.
@@ -115,11 +145,18 @@ internal sealed class WorktreeRun(GitClient git)
         // origin lacks (spec 64) is created there as for any start.
         if (continueFrom is not null)
         {
-            var continued = BranchFor(continueFrom);
-            var continueSha = await git.ResolveRefAsync(project, "refs/remotes/origin/" + continued, ct).ConfigureAwait(false);
+            // Spec 67 BR-9: the one branch on the origin named zyggy/<id> or zyggy/<title>-<id>; none or two are refused.
+            var found = await BranchesOfAsync(project, continueFrom, "refs/remotes/origin/", ct).ConfigureAwait(false);
+            if (found.Count != 1)
+            {
+                return new PrepareResult.Refused(
+                    "continue: " + (found.Count == 0 ? "no branch on the origin ends in " + continueFrom : Ambiguous(continueFrom, found)), fetchFailed);
+            }
+
+            var continueSha = await git.ResolveRefAsync(project, "refs/remotes/origin/" + found[0], ct).ConfigureAwait(false);
             if (continueSha is null)
             {
-                return new PrepareResult.Refused("continue: " + continued + " not found", fetchFailed);
+                return new PrepareResult.Refused("continue: no branch on the origin ends in " + continueFrom, fetchFailed);
             }
 
             var added = await AddAsync(project, worktree, jobId, continueSha, fetchFailed, defaultBranch, ct).ConfigureAwait(false);
@@ -169,7 +206,7 @@ internal sealed class WorktreeRun(GitClient git)
         }
 
         await git.WorktreePruneAsync(project, ct).ConfigureAwait(false);
-        var branch = BranchFor(jobId);
+        var branch = BranchOf(jobId);
         var existing = await git.ResolveRefAsync(project, "refs/heads/" + branch, ct).ConfigureAwait(false);
         var added = await git.WorktreeAddAsync(project, worktree, branch, existing is null ? baseSha : null, ct).ConfigureAwait(false);
         return added.Succeeded
@@ -190,7 +227,7 @@ internal sealed class WorktreeRun(GitClient git)
     public async Task WriteReviewFilesAsync(string project, string worktree, string jobId, CancellationToken ct)
     {
         var defaultBranch = await git.DefaultBranchAsync(project, ct).ConfigureAwait(false);
-        var head = await git.RevParseAsync(project, "refs/heads/" + BranchFor(jobId), ct).ConfigureAwait(false);
+        var head = await git.RevParseAsync(project, "refs/heads/" + BranchOf(jobId), ct).ConfigureAwait(false);
         if (defaultBranch is null || head is null)
         {
             return;
@@ -288,7 +325,7 @@ internal sealed class WorktreeRun(GitClient git)
     // Spec 61 §5 and spec 62 §1.1: "checked out <ref>, not zyggy/<id>" when the worktree's HEAD is another branch or detached, else null.
     private async Task<string?> CheckedOutElsewhereAsync(string worktree, string jobId, CancellationToken ct)
     {
-        string branch = BranchFor(jobId);
+        string branch = BranchOf(jobId);
         var head = await git.RunAsync(worktree, ["symbolic-ref", "-q", "HEAD"], null, ct).ConfigureAwait(false);
         return head.Succeeded && head.Stdout.Trim() == "refs/heads/" + branch
             ? null
@@ -310,7 +347,7 @@ internal sealed class WorktreeRun(GitClient git)
             return ErrorLine(removed.Stderr) ?? ErrorLine(removed.Stdout) ?? "git worktree remove failed";
         }
 
-        await git.DeleteBranchAsync(project, BranchFor(jobId), ct).ConfigureAwait(false);
+        await git.DeleteBranchAsync(project, BranchOf(jobId), ct).ConfigureAwait(false);
         return null;
     }
 
@@ -373,7 +410,7 @@ internal sealed class WorktreeRun(GitClient git)
         bool review,
         CancellationToken ct)
     {
-        var branch = BranchFor(jobId);
+        var branch = BranchOf(jobId);
         if (review)
         {
             var notDiscarded = await DiscardAsync(project, worktree, jobId, ct).ConfigureAwait(false);

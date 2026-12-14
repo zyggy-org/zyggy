@@ -42,6 +42,52 @@ internal static partial class JobBranchRules
         && !description.Any(char.IsControl)
         && description.EnumerateRunes().Count() <= MaxDescriptionLength;
 
+    /// <summary>The longest title a job's branch carries (spec 67 BR-9).</summary>
+    internal const int MaxTitleLength = 40;
+
+    /// <summary>The prefix of every branch a node names for a job.</summary>
+    internal const string JobPrefix = "zyggy/";
+
+    /// <summary>
+    /// The branch a worktree job without <c>branch</c> runs on (spec 67 BR-9): <c>zyggy/&lt;title&gt;-&lt;id&gt;</c>, the title lowercased
+    /// (invariant), every run of characters outside <c>a-z0-9</c> one <c>-</c>, cut to 40 characters, <c>-</c> trimmed before and after
+    /// the cut; a title empty after this (or none) gives <c>zyggy/&lt;id&gt;</c>.
+    /// </summary>
+    internal static string JobBranch(string jobId, string? title)
+    {
+        string slug = NotSlug().Replace((title ?? string.Empty).ToLowerInvariant(), "-").Trim('-');
+        slug = slug[..Math.Min(slug.Length, MaxTitleLength)].Trim('-');
+        return slug.Length == 0 ? JobPrefix + jobId : JobPrefix + slug + "-" + jobId;
+    }
+
+    /// <summary>The title of a job's branch (spec 67 BR-9): its description, else the mandate step's label, else none.</summary>
+    internal static string? TitleOf(string? description, string? step) =>
+        !string.IsNullOrEmpty(description) ? description : string.IsNullOrEmpty(step) ? null : step;
+
+    /// <summary>Whether <paramref name="name"/> is a branch of job <paramref name="jobId"/>: <c>zyggy/&lt;id&gt;</c> or <c>zyggy/&lt;title&gt;-&lt;id&gt;</c> (spec 67 BR-9).</summary>
+    internal static bool IsBranchOf(string name, string jobId)
+    {
+        if (!name.StartsWith(JobPrefix, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        string rest = name[JobPrefix.Length..];
+        if (string.Equals(rest, jobId, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        string suffix = "-" + jobId;
+        return rest.Length > suffix.Length
+            && rest.EndsWith(suffix, StringComparison.Ordinal)
+            && rest[0] != '-'
+            && !rest.Contains('/', StringComparison.Ordinal);
+    }
+
+    [GeneratedRegex("[^a-z0-9]+")]
+    private static partial Regex NotSlug();
+
     // An empty segment also covers a leading, trailing or doubled '/'.
     private static bool IsValidSegment(string segment) =>
         segment.Length > 0

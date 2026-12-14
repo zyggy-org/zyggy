@@ -77,7 +77,7 @@ public sealed class ContinueJobTests : IAsyncLifetime
         // Assert
         Model report = await ReportOfAsync(job.Id, ct);
         new { report.Report!.Status, report.Report.Reason, report.BodyText, Started = File.Exists(CapturePath) }
-            .Should().BeEquivalentTo(new { Status = ReportStatus.Rejected, Reason = "branch_refused", BodyText = "branch_refused: continue: zyggy/" + unknown.Value + " not found\n", Started = false });
+            .Should().BeEquivalentTo(new { Status = ReportStatus.Rejected, Reason = "branch_refused", BodyText = "branch_refused: continue: no branch on the origin ends in " + unknown.Value + "\n", Started = false });
     }
 
     // AC-9: max_turns reaches the model's command line, capped by the node's claude.maxTurns (60 in the test node.json).
@@ -109,7 +109,7 @@ public sealed class ContinueJobTests : IAsyncLifetime
 
         // Act
         var (exit, console) = await _harness.RunAsync(
-            ["submit", "--to", "home-laptop", "--project", "shop", "--worktree", "--continue", earlier.Value, "--max-turns", "120", "Go on.\n"], _harness.CentralNodeJson, ct: ct);
+            ["submit", "--to", "home-laptop", "--project", "shop", "--worktree", "--description", "go on", "--continue", earlier.Value, "--max-turns", "120", "Go on.\n"], _harness.CentralNodeJson, ct: ct);
 
         // Assert
         exit.Should().Be(0, console.Stderr);

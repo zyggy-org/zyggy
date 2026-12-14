@@ -15,6 +15,8 @@ internal sealed class WorktreeGit
     /// <summary>The tip of <c>refs/remotes/origin/feature/shop</c>, a job's <c>base</c> (spec 18).</summary>
     public const string FeatureSha = "3333333333333333333333333333333333333333";
 
+    private string? _addedBranch;
+
     public WorktreeGit(RecordingProcessRunner processes)
     {
         ArgumentNullException.ThrowIfNull(processes);
@@ -152,9 +154,16 @@ internal sealed class WorktreeGit
                 return RecordingProcessRunner.Ok(CommonDir + "\n");
             case "rev-parse" when args[^1].StartsWith("refs/heads/zyggy/", StringComparison.Ordinal):
                 return RecordingProcessRunner.Ok((Ahead > 0 ? TipSha : BaseSha) + "\n");
+            case "worktree" when Has(spec, "add"):
+                // Spec 67 BR-9: the worktree has the branch it was added with checked out (zyggy/<id> or zyggy/<title>-<id>).
+                _addedBranch = args.FirstOrDefault(a => a.StartsWith("zyggy/", StringComparison.Ordinal)) ?? _addedBranch;
+                return null;
+            case "for-each-ref":
+                // Spec 67 BR-9: the job branches found by id are the scripted refs under the prefix asked for.
+                return RecordingProcessRunner.Ok(string.Concat(Refs.Keys.Where(r => r.StartsWith(args[^1], StringComparison.Ordinal)).Order(StringComparer.Ordinal).Select(r => r + "\n")));
             case "symbolic-ref" when args[^1] == "HEAD":
-                // Spec 61 §5: a leftover folder <...>/<id> has its own zyggy/<id> checked out.
-                return RecordingProcessRunner.Ok("refs/heads/zyggy/" + Path.GetFileName(spec.WorkingDirectory) + "\n");
+                // Spec 61 §5: a leftover folder <...>/<id> has its own zyggy/<id> checked out; a worktree this run added, its own branch.
+                return RecordingProcessRunner.Ok("refs/heads/" + (_addedBranch ?? "zyggy/" + Path.GetFileName(spec.WorkingDirectory)) + "\n");
             case "symbolic-ref" when Has(spec, "refs/remotes/origin/HEAD"):
                 return OriginUrl is null ? RecordingProcessRunner.Fail(1, "") : RecordingProcessRunner.Ok("origin/" + OriginHeadBranch + "\n");
             case "push" when FeaturePushRefused && args[^1].EndsWith(":refs/heads/feature/shop", StringComparison.Ordinal):

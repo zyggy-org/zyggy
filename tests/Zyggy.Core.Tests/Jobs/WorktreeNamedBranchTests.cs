@@ -270,17 +270,18 @@ public sealed class WorktreeNamedBranchTests : IDisposable
         Git("push").Select(c => c.Arguments[^1]).Should().Equal("refs/heads/" + Branch(job) + ":refs/heads/" + Branch(job));
     }
 
-    // AC-12: a description without a branch changes nothing about where the work goes.
+    // AC-12: a description without a branch pushes only the job's own branch; spec 67 BR-9: that branch carries the description as title.
     [Fact]
     public async Task RunAsync_DescriptionWithoutBranch_PushesJobBranchUnderItsOwnName()
     {
         // Arrange
         var job = await JobRunnerHarness.JobAsync(new JobFields(_project.Root, Worktree: true, Description: "Cart: slice 1"));
+        string titled = "zyggy/cart-slice-1-" + job.Header.Id.Value;
 
         // Act
         await _h.Build().RunAsync(job, CancellationToken.None);
 
         // Assert
-        Git("push").Select(c => c.Arguments[^1]).Should().Equal("refs/heads/" + Branch(job) + ":refs/heads/" + Branch(job));
+        Git("push").Select(c => c.Arguments[^1]).Should().Equal("refs/heads/" + titled + ":refs/heads/" + titled);
     }
 }
