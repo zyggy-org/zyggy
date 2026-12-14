@@ -91,6 +91,12 @@ public enum MandateLimit
     /// Central 2026-11-21): a mandate job continues only a branch of its own mandate's step.
     /// </summary>
     Continue,
+
+    /// <summary>
+    /// A job of the same mandate, step and kind is still open in <c>jobs/</c> or <c>jobs/claimed/</c> (spec 67, BR-8): a step has one
+    /// driver, whoever submits.
+    /// </summary>
+    StepOpen,
 }
 
 /// <summary>A job under a mandate that sits in a machine's <c>jobs/</c> or <c>jobs/claimed/</c>, or was reported.</summary>
@@ -279,6 +285,7 @@ public static class MandateRules
         MandateLimit.Capability => "capability",
         MandateLimit.Worktree => "worktree",
         MandateLimit.Continue => "continue",
+        MandateLimit.StepOpen => "step_open",
         _ => throw new ArgumentOutOfRangeException(nameof(limit)),
     };
 
@@ -302,6 +309,12 @@ public static class MandateRules
         if (Scope(ledger, submit.To, submit.Project, submit.Tools, submit.Kind == MandateJobKind.Review, submit.Base, submit.Step, submit.Continue, self: null) is { } scope)
         {
             return scope;
+        }
+
+        string kind = EnvelopeWire.ToWire(submit.Kind);
+        if (ledger.OpenJobs.FirstOrDefault(j => string.Equals(j.Step, submit.Step, StringComparison.Ordinal) && string.Equals(j.JobType, kind, StringComparison.Ordinal)) is { } open)
+        {
+            return Refused(MandateLimit.StepOpen, "step \"" + submit.Step + "\" already has an open " + kind + " job " + open.Id.Value);
         }
 
         if (ledger.Counted.Count(j => now - j.Created < Hour) >= fields.MaxJobsPerHour)

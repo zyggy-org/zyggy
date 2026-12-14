@@ -648,7 +648,18 @@ public sealed class MandateCheckTests : IAsyncLifetime
 
         // Assert
         wires.Should().OnlyHaveUniqueItems().And.OnlyContain(w => w.Length > 0 && w.All(c => char.IsAsciiLetterLower(c) || c == '_'));
-        wires.Should().HaveCount(19);
+        wires.Should().HaveCount(20);
+    }
+
+    // Spec 67 BR-8: the one-driver limit's wire string, which the refusal line names.
+    [Fact]
+    public void ToWire_StepOpen_IsStepOpen()
+    {
+        // Act
+        string wire = MandateRules.ToWire(MandateLimit.StepOpen);
+
+        // Assert
+        wire.Should().Be("step_open");
     }
 
     // Spec 59 slice 6 tightening (Central, 2026-11-21): under a mandate a job continues only from a job that ran under the same mandate
@@ -858,8 +869,8 @@ public sealed class MandateCheckTests : IAsyncLifetime
         await DropMandateAsync(Fields with { MaxJobs = 20, MaxJobsPerStep = 1 }, ct);
         await DropStepEntryAsync(earlier, ct);
 
-        // Act
-        MandateVerdict verdict = MandateRules.CheckSubmit(await LedgerAsync(ct), Submit, Now);
+        // Act: a verify, so an open build of the step is counted here, not refused as a second driver (spec 67, BR-8)
+        MandateVerdict verdict = MandateRules.CheckSubmit(await LedgerAsync(ct), Submit with { Kind = MandateJobKind.Verify }, Now);
 
         // Assert
         verdict.Limit.Should().Be(counts ? MandateLimit.StepCap : null, verdict.Detail);
@@ -901,7 +912,7 @@ public sealed class MandateCheckTests : IAsyncLifetime
         // Act
         MandateVerdict verdict = check.StartsWith("intake", StringComparison.Ordinal)
             ? MandateRules.CheckIntake(ledger, job, HomeLaptop, Now)
-            : MandateRules.CheckSubmit(ledger, Submit with { Step = "slice 3" }, Now);
+            : MandateRules.CheckSubmit(ledger, Submit with { Step = "slice 3", Kind = MandateJobKind.Verify }, Now);
 
         // Assert
         verdict.Limit.Should().Be(expected, verdict.Detail);
@@ -921,8 +932,8 @@ public sealed class MandateCheckTests : IAsyncLifetime
         await DropStepEntryAsync("report without job_type", ct);
         await DropReportAsync(ReportStatus.Done, Now.AddMinutes(-20), ct, jobType: "merge");
 
-        // Act
-        MandateVerdict verdict = MandateRules.CheckSubmit(await LedgerAsync(ct), Submit, Now);
+        // Act: a verify, so the open build is counted, not refused as a second driver (spec 67, BR-8)
+        MandateVerdict verdict = MandateRules.CheckSubmit(await LedgerAsync(ct), Submit with { Kind = MandateJobKind.Verify }, Now);
 
         // Assert
         verdict.Should().Be(new MandateVerdict(
