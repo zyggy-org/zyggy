@@ -1014,6 +1014,70 @@ public sealed class MandateCheckTests : IAsyncLifetime
         return earlier;
     }
 
+    // AC-12: of two resumes the newest counts, whichever order they are read in.
+    [Fact]
+    public async Task Ledger_TwoResumes_TheNewestCounts()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await DropMandateAsync(Fields with { MaxJobs = 20 }, ct);
+        await DropResumeAsync(Now.AddMinutes(-50), ct);
+        await DropResumeAsync(Now.AddMinutes(-30), ct);
+
+        // Act
+        MandateLedger ledger = await LedgerAsync(ct);
+
+        // Assert
+        ledger.Resumed.Should().Be(Now.AddMinutes(-30));
+    }
+
+    // Spec 67 AC-15: a renewal counts the jobs of the mandate it renews, whether that one is revoked or still live.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Ledger_RenewsAPredecessor_CountsItsReports(bool predecessorRevoked)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        EnvelopeId predecessor = EnvelopeId.New(Granted.AddHours(-1));
+        await DropPredecessorAsync(predecessor, predecessorRevoked, ct);
+        await DropMandateAsync(Fields with { MaxJobs = 20, Renews = predecessor }, ct);
+        await DropReportAsync(ReportStatus.Done, Now.AddMinutes(-40), ct, mandate: predecessor);
+        await DropReportAsync(ReportStatus.Done, Now.AddMinutes(-20), ct);
+
+        // Act
+        MandateLedger ledger = await LedgerAsync(ct);
+
+        // Assert
+        ledger.Counted.Should().HaveCount(2);
+    }
+
+    // Spec 67 AC-15: a renewal whose predecessor file is gone still counts the jobs under the id its signed renews names; the
+    // chain stops there.
+    [Fact]
+    public async Task Ledger_RenewsAMissingMandate_CountsTheNamedIdAndStops()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        EnvelopeId missing = EnvelopeId.New(Granted.AddHours(-1));
+        await DropMandateAsync(Fields with { MaxJobs = 20, Renews = missing }, ct);
+        await DropReportAsync(ReportStatus.Done, Now.AddMinutes(-40), ct, mandate: missing);
+        await DropReportAsync(ReportStatus.Done, Now.AddMinutes(-20), ct);
+
+        // Act
+        MandateLedger ledger = await LedgerAsync(ct);
+
+        // Assert
+        ledger.Counted.Should().HaveCount(2);
+    }
+
+    private async Task DropPredecessorAsync(EnvelopeId id, bool revoked, CancellationToken ct)
+    {
+        Model mandate = Model.CreateMandate(new EnvelopeHeader(Acme, id, Central, HomeLaptop, Granted.AddHours(-1)), Fields with { MaxJobs = 20 });
+        string folder = revoked ? BusPaths.RevokedMandates(Acme) : BusPaths.Mandates(Acme);
+        _checkout.Drop(BusPaths.EnvelopeFile(folder, id), await SignedAsync(mandate, ct));
+    }
+
     private static JobFields JobOf(string step, EnvelopeId? mandate = null) =>
         new("calizr", Worktree: true, AllowedTools: ["Read", "Edit"], Mandate: mandate ?? MandateId, Step: step, Base: "feature/12-booking-pool");
 

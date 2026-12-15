@@ -4,7 +4,7 @@
      ('equivalent' only when no test could ever observe the change; else 'accepted', for the reviewer to approve) and one line why;
      the classifications are kept when the check runs again. -->
 
-mutation: score 74% (killed 80, survived 21, no coverage 11, timeout 11)
+mutation: score 81.3% (killed 97, survived 23, no coverage 0, timeout 3)
 outside the slice: 4465 (not scored)
 
 - Base: `8ea9ef0`
@@ -29,35 +29,26 @@ outside the slice: 4465 (not scored)
 
 | Mutant | Status | Classification | Why |
 |---|---|---|---|
-| `src/Zyggy.Cli/Commands/MandateCommand.cs:184 Object initializer mutation` | survived | unclassified |  |
-| `src/Zyggy.Cli/Commands/MandateCommand.cs:184 String mutation` | survived | unclassified |  |
-| `src/Zyggy.Cli/Commands/MandateCommand.cs:185 String mutation` | survived | unclassified |  |
-| `src/Zyggy.Cli/Commands/MandateCommand.cs:186 String mutation` | survived | unclassified |  |
-| `src/Zyggy.Cli/Commands/MandateCommand.cs:195 Boolean mutation` | survived | unclassified |  |
-| `src/Zyggy.Core/Bus/BusInventory.Mandates.cs:100 Equality mutation` | no coverage | unclassified |  |
-| `src/Zyggy.Core/Bus/BusInventory.Mandates.cs:100 Equality mutation` | no coverage | unclassified |  |
-| `src/Zyggy.Core/Bus/BusInventory.Mandates.cs:108 Linq method mutation (OrderBy() to OrderByDescending())` | survived | unclassified |  |
-| `src/Zyggy.Core/Bus/BusInventory.Mandates.cs:162 Conditional (true) mutation` | no coverage | unclassified |  |
-| `src/Zyggy.Core/Bus/BusInventory.Mandates.cs:162 Conditional (false) mutation` | no coverage | unclassified |  |
-| `src/Zyggy.Core/Bus/BusInventory.Mandates.cs:164 Block removal mutation` | no coverage | unclassified |  |
-| `src/Zyggy.Core/Bus/BusInventory.Mandates.cs:168 Boolean mutation` | survived | unclassified |  |
-| `src/Zyggy.Core/Bus/BusRepository.cs:1017 Statement mutation` | survived | unclassified |  |
-| `src/Zyggy.Core/Bus/BusRepository.cs:1039 String mutation` | survived | unclassified |  |
-| `src/Zyggy.Core/Bus/BusRepository.cs:1039 Boolean mutation` | survived | unclassified |  |
-| `src/Zyggy.Core/Bus/BusRepository.cs:1044 Boolean mutation` | survived | unclassified |  |
-| `src/Zyggy.Core/Bus/BusRepository.cs:1045 String mutation` | survived | unclassified |  |
-| `src/Zyggy.Core/Bus/BusRepository.cs:1045 Boolean mutation` | survived | unclassified |  |
-| `src/Zyggy.Core/Bus/MandateVerbs.cs:155 Statement mutation` | survived | unclassified |  |
-| `src/Zyggy.Core/Bus/MandateVerbs.cs:159 String mutation` | no coverage | unclassified |  |
-| `src/Zyggy.Core/Bus/MandateVerbs.cs:159 String mutation` | no coverage | unclassified |  |
-| `src/Zyggy.Core/Bus/MandateVerbs.cs:165 Boolean mutation` | survived | unclassified |  |
-| `src/Zyggy.Core/Bus/MandateVerbs.cs:169 String mutation` | no coverage | unclassified |  |
-| `src/Zyggy.Core/Bus/MandateVerbs.cs:179 String mutation` | no coverage | unclassified |  |
-| `src/Zyggy.Core/Bus/MandateVerbs.cs:179 String mutation` | no coverage | unclassified |  |
-| `src/Zyggy.Core/Bus/MandateVerbs.cs:190 Boolean mutation` | survived | unclassified |  |
-| `src/Zyggy.Core/Bus/MandateVerbs.cs:192 Block removal mutation` | no coverage | unclassified |  |
-| `src/Zyggy.Core/Bus/MandateVerbs.cs:197 Boolean mutation` | survived | unclassified |  |
-| `src/Zyggy.Core/Bus/MandateVerbs.cs:198 Negate expression` | survived | unclassified |  |
-| `src/Zyggy.Core/Bus/MandateVerbs.cs:200 Statement mutation` | survived | unclassified |  |
-| `src/Zyggy.Core/Envelope/EnvelopeParser.cs:653 String mutation` | survived | unclassified |  |
-| `src/Zyggy.Core/Supervision/JobWatch.cs:165 String mutation` | survived | unclassified |  |
+| `src/Zyggy.Cli/Commands/MandateCommand.cs:184 Object initializer mutation` | survived | accepted | help text of the argument; no behavior |
+| `src/Zyggy.Cli/Commands/MandateCommand.cs:184 String mutation` | survived | accepted | argument name only shows in help; parsing is positional |
+| `src/Zyggy.Cli/Commands/MandateCommand.cs:185 String mutation` | survived | accepted | help text of --expires |
+| `src/Zyggy.Cli/Commands/MandateCommand.cs:186 String mutation` | survived | accepted | help text of the verb |
+| `src/Zyggy.Cli/Commands/MandateCommand.cs:195 Boolean mutation` | survived | accepted | withPatterns only affects verbs with tool patterns; renew carries none |
+| `src/Zyggy.Core/Bus/BusInventory.Mandates.cs:100 Equality mutation` | survived | accepted | decisions are read oldest first, so the newest resume wins either way the comparison is weakened |
+| `src/Zyggy.Core/Bus/BusInventory.Mandates.cs:108 Linq method mutation (OrderBy() to OrderByDescending())` | survived | accepted | renew only uses the count of open provisional decisions |
+| `src/Zyggy.Core/Bus/BusInventory.Mandates.cs:162 Conditional (false) mutation` | survived | equivalent | a predecessor is either revoked or live, never both; both paths read the same envelope |
+| `src/Zyggy.Core/Bus/BusInventory.Mandates.cs:168 Boolean mutation` | survived | equivalent | ConfigureAwait flag |
+| `src/Zyggy.Core/Bus/BusInventory.Mandates.cs:169 Logical mutation` | survived | accepted | a predecessor not of Central would need a forged mandate signed with the tenant key |
+| `src/Zyggy.Core/Bus/BusRepository.cs:1039 String mutation` | survived | accepted | stage name of a git mv failure, not provoked in tests |
+| `src/Zyggy.Core/Bus/BusRepository.cs:1039 Boolean mutation` | survived | equivalent | ConfigureAwait flag |
+| `src/Zyggy.Core/Bus/BusRepository.cs:1044 Boolean mutation` | survived | equivalent | ConfigureAwait flag |
+| `src/Zyggy.Core/Bus/BusRepository.cs:1045 String mutation` | survived | accepted | stage name of a git add failure, not provoked in tests |
+| `src/Zyggy.Core/Bus/BusRepository.cs:1045 Boolean mutation` | survived | equivalent | ConfigureAwait flag |
+| `src/Zyggy.Core/Bus/MandateVerbs.cs:155 Statement mutation` | survived | accepted | without the guard a later guard still throws ArgumentNullException for id; the test sees the same exception |
+| `src/Zyggy.Core/Bus/MandateVerbs.cs:159 String mutation` | survived | accepted | the test's assertion compared as the base type; strengthened after this run to compare the record |
+| `src/Zyggy.Core/Bus/MandateVerbs.cs:159 String mutation` | survived | accepted | as above |
+| `src/Zyggy.Core/Bus/MandateVerbs.cs:165 Boolean mutation` | survived | equivalent | ConfigureAwait flag |
+| `src/Zyggy.Core/Bus/MandateVerbs.cs:190 Boolean mutation` | survived | equivalent | ConfigureAwait flag |
+| `src/Zyggy.Core/Bus/MandateVerbs.cs:197 Boolean mutation` | survived | equivalent | ConfigureAwait flag |
+| `src/Zyggy.Core/Envelope/EnvelopeParser.cs:653 String mutation` | survived | accepted | parse error detail for a malformed renews value; the refusal itself is tested |
+| `src/Zyggy.Core/Supervision/JobWatch.cs:165 String mutation` | survived | accepted | wording inside the expiring line's suffix, not asserted character by character |

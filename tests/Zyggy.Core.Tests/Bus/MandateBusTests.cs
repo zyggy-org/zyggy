@@ -265,6 +265,20 @@ public sealed class MandateBusTests : IAsyncLifetime
         await act.Should().ThrowAsync<ArgumentNullException>().WithParameterName("successor");
     }
 
+    [Fact]
+    public async Task RenewMandateAsync_NullOld_Throws()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        Model successor = await MandateAsync(Central, ct);
+
+        // Act
+        Func<Task> act = () => Repository(Central).RenewMandateAsync(null!, successor, ct);
+
+        // Assert
+        await act.Should().ThrowAsync<ArgumentNullException>().WithParameterName("old");
+    }
+
     private static MandateFields Fields() => new("calizr", "Build the booking pool", ["Read"], 3, T.AddDays(1));
 
     private async Task<Model> MandateAsync(MachineName from, CancellationToken ct, DateTimeOffset? created = null, EnvelopeId? renews = null)
