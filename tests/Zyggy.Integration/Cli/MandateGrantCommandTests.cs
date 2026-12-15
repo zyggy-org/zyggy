@@ -70,7 +70,9 @@ public sealed class MandateGrantCommandTests : IAsyncLifetime
             T.AddDays(3),
             Spec,
             SpecCommit,
-            [Branch]));
+            [Branch],
+            MaxJobsPerHour: 30,
+            MaxJobsPerStep: 8)); // spec 67 AC-16: a grant without the cap options writes 30 and 8
         console.Stdout.Should().Contain("  allowed_tools: Read, Edit, Bash(dotnet test *)\n").And.Contain("  expires: 2026-11-19T10:00:00Z\n").And.Contain("  grants: accept\n");
         (await _harness.Bus.LastCommitSubjectAsync(ct)).Should().Be("acme mandate " + id + " central→home-laptop");
     }

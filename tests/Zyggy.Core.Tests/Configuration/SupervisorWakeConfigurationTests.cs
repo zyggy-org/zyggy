@@ -30,7 +30,8 @@ public sealed class SupervisorWakeConfigurationTests : IDisposable
     public void Dispose() => Directory.Delete(_dir, recursive: true);
 
     [Fact]
-    public void Read_SupervisionAbsent_NoProjectTwentyRunsPerHour()
+    // Spec 67 AC-16 (default caps): a node without supervision.runsPerHour allows 60 supervisor runs.
+    public void Read_SupervisionAbsent_NoProjectSixtyRunsPerHour()
     {
         // Act
         NodeConfigurationResult result = Read(string.Empty);
@@ -38,7 +39,7 @@ public sealed class SupervisorWakeConfigurationTests : IDisposable
         // Assert
         result.IsOk.Should().BeTrue(result.ToString());
         new { result.Configuration!.Supervision.Project, result.Configuration.Supervision.RunsPerHour }
-            .Should().BeEquivalentTo(new { Project = (string?)null, RunsPerHour = 20 });
+            .Should().BeEquivalentTo(new { Project = (string?)null, RunsPerHour = 60 });
     }
 
     [Fact]

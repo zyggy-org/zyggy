@@ -23,6 +23,12 @@ internal static class MandateCommand
 {
     private const string TimestampFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'";
 
+    // Spec 67 BR-15 (O6): what a grant writes when the option is absent. A reader of a mandate without the field still assumes
+    // MandateFields.DefaultMaxJobsPerHour and DefaultMaxJobsPerStep (6 and 4); a mandate already signed keeps what it carries.
+    private const int GrantDefaultMaxJobsPerHour = 30;
+
+    private const int GrantDefaultMaxJobsPerStep = 8;
+
     public static Command Create(CliEnvironment environment, VerbIo io, Action<IServiceCollection>? configure) =>
         new("mandate", "What the owner pre-approved Central to run on a machine: grant (Central, attended), show (anywhere), revoke and resume (Central, attended).")
         {
@@ -123,8 +129,8 @@ internal static class MandateCommand
         var branch = new Option<string[]>("--branch") { Description = "A branch a job may start from and push; may be repeated up to 5 times.", Arity = ArgumentArity.ZeroOrMore };
         var allowedTools = new Option<string[]>("--allowed-tools") { Description = "The tool ceiling, comma-separated; may be repeated.", Required = true, Arity = ArgumentArity.OneOrMore };
         var maxJobs = new Option<int>("--max-jobs") { Description = "Total jobs under the mandate, 1-200.", Required = true };
-        var perHour = new Option<int?>("--max-jobs-per-hour") { Description = "1-60 (6 when absent)." };
-        var perStep = new Option<int?>("--max-jobs-per-step") { Description = "1-20 (4 when absent)." };
+        var perHour = new Option<int?>("--max-jobs-per-hour") { Description = "1-60 (30 when absent)." };
+        var perStep = new Option<int?>("--max-jobs-per-step") { Description = "1-20 (8 when absent)." };
         var expires = new Option<string>("--expires") { Description = "A UTC timestamp (2026-11-20T18:00:00Z) or a duration (3d, 36h); at most 7 days ahead.", Required = true };
         var grant = new Option<string[]>("--grant") { Description = "accept, merge, release or deploy; may be repeated (accept when absent).", Arity = ArgumentArity.ZeroOrMore };
         var sessions = new Option<bool>("--sessions") { Description = "Tasks may be delivered into a live session." };
@@ -267,8 +273,8 @@ internal static class MandateCommand
             given.Spec,
             given.SpecCommit,
             given.Branches,
-            given.PerHour ?? MandateFields.DefaultMaxJobsPerHour,
-            given.PerStep ?? MandateFields.DefaultMaxJobsPerStep,
+            given.PerHour ?? GrantDefaultMaxJobsPerHour,
+            given.PerStep ?? GrantDefaultMaxJobsPerStep,
             grants.Count == 0 ? null : grants,
             given.Sessions);
 
