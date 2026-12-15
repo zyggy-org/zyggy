@@ -91,6 +91,16 @@ public sealed class MandateRenewsTests
         result.Envelope!.Mandate!.Renews.Should().BeNull();
     }
 
+    [Fact]
+    public void Parse_RenewsAList_InvalidField()
+    {
+        // Act
+        EnvelopeResult result = EnvelopeParser.Parse(EnvelopeText.From(Golden.Md(Name)).WithValue("renews", "[01M7F1M0FFFFFFFFFFFFFFFFFF]").ToBytes(), Acme);
+
+        // Assert
+        (result.Rejection?.Reason, result.Rejection?.Field).Should().Be((EnvelopeRejectionReason.InvalidField, "renews"));
+    }
+
     [Theory]
     [InlineData("not-a-ulid")]
     [InlineData("01M7KP3G00GGGGGGGGGGGGGGGG")]

@@ -329,6 +329,114 @@ public sealed class MandateRenewalTests : IAsyncLifetime
         });
     }
 
+    // AC-15: a renewal of a renewal still counts the first mandate's jobs: renews is followed back through every predecessor.
+    [Fact]
+    public async Task Submit_UnderSecondSuccessor_AllowanceCountsTheFirstMandatesJobs()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        string first = await GrantAsync(ct, maxJobs: 2);
+        await SeedReportAsync(EnvelopeId.Parse(first), ReportStatus.Done, "slice 1", T.AddHours(-3), ct);
+        string second = await RenewAsync(first, ct);
+        await SeedReportAsync(EnvelopeId.Parse(second), ReportStatus.Done, "slice 2", T.AddHours(-2), ct);
+
+        // Act
+        var (_, console) = await RenewRawAsync(second, ct);
+
+        // Assert
+        console.Stderr.TrimEnd().Should().Be("zyggy: refused: mandate: the mandate's 2 job(s) are used: grant a new one");
+    }
+
+    // AC-15: the owner's resume of the old mandate carries to the successor: it is not paused.
+    [Fact]
+    public async Task Submit_UnderSuccessorAfterResumeOfOld_Accepted()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        string old = await GrantAsync(ct);
+        await SeedReportAsync(EnvelopeId.Parse(old), ReportStatus.Failed, "slice 1", T.AddHours(-3), ct);
+        await SeedReportAsync(EnvelopeId.Parse(old), ReportStatus.Failed, "slice 1", T.AddHours(-3), ct);
+        await SeedReportAsync(EnvelopeId.Parse(old), ReportStatus.Failed, "slice 1", T.AddHours(-3), ct);
+        var (resumed, resuming) = await RunAsync(["mandate", "resume", old], ct: ct);
+        resumed.Should().Be(0, resuming.Stderr);
+        _clock.Advance(TimeSpan.FromSeconds(10));
+        string successor = await RenewAsync(old, ct);
+
+        // Act
+        var (exit, console) = await SubmitAsync(successor, "build", "slice 2", ct);
+
+        // Assert
+        exit.Should().Be(0, console.Stderr);
+    }
+
+    // AC-15: at the moment of expiry the mandate is expired: renew is refused.
+    [Fact]
+    public async Task Renew_AtTheMomentOfExpiry_Refused()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        string old = await GrantAsync(ct);
+        _clock.Advance(TimeSpan.FromDays(3) - TimeSpan.FromSeconds(10));
+
+        // Act
+        var (_, console) = await RenewRawAsync(old, ct);
+
+        // Assert
+        console.Stderr.TrimEnd().Should().Be("zyggy: refused: mandate: the mandate expired: grant a new one");
+    }
+
+    // AC-15: a mandate already renewed (revoked) is not renewed again.
+    [Fact]
+    public async Task Renew_RevokedMandate_NotFound()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        string old = await GrantAsync(ct);
+        await RenewAsync(old, ct);
+
+        // Act
+        var (exit, console) = await RenewRawAsync(old, ct);
+
+        // Assert
+        new { Exit = exit, Stderr = console.Stderr.TrimEnd() }.Should().BeEquivalentTo(new { Exit = 1, Stderr = "zyggy: mandate renew: no live mandate " + old });
+    }
+
+    // AC-15: the open job is named in the refusal.
+    [Fact]
+    public async Task Renew_WithOpenJob_RefusalNamesTheJob()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        string old = await GrantAsync(ct);
+        var (_, submitting) = await SubmitAsync(old, "build", "slice 1", ct);
+        string job = submitting.Stdout.Split(' ', 3)[1].Trim();
+
+        // Act
+        var (_, console) = await RenewRawAsync(old, ct);
+
+        // Assert
+        console.Stderr.TrimEnd().Should().Be("zyggy: refused: mandate: the mandate has an open job " + job + ": renew when it has reported", submitting.Stdout);
+    }
+
+    // The renew verb: --expires that is not a time is refused and nothing is written; without --expires it is a usage error.
+    [Theory]
+    [InlineData("soon", 3, "zyggy: refused: expires: give a UTC timestamp (yyyy-MM-ddTHH:mm:ssZ) or a duration such as 3d or 36h")]
+    [InlineData(null, 2, "Option '--expires' is required.")]
+    public async Task Renew_ExpiresMissingOrNotATime_RefusedNothingWritten(string? expires, int code, string? message)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        string old = await GrantAsync(ct);
+        int before = await _harness.CommitCountOnMainAsync(ct);
+
+        // Act
+        var (exit, console) = await RunAsync(expires is null ? ["mandate", "renew", old] : ["mandate", "renew", old, "--expires", expires], ct: ct);
+
+        // Assert
+        new { Exit = exit, Message = message is null || console.Stderr.TrimEnd() == message, Commits = await _harness.CommitCountOnMainAsync(ct) }
+            .Should().BeEquivalentTo(new { Exit = code, Message = true, Commits = before }, console.Stderr);
+    }
+
     private static string ExpiringLine(EnvelopeId mandate, int hours, int used) =>
         "- mandate " + mandate.Value + " (shop on home-laptop) expires in " + hours.ToString(CultureInfo.InvariantCulture) + " h, "
         + used.ToString(CultureInfo.InvariantCulture) + " of 5 jobs used: zyggy mandate renew " + mandate.Value + " --expires 7d";
