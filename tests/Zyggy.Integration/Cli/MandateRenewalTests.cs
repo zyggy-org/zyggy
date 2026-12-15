@@ -347,6 +347,25 @@ public sealed class MandateRenewalTests : IAsyncLifetime
         console.Stderr.TrimEnd().Should().Be("zyggy: refused: mandate: the mandate's 2 job(s) are used: grant a new one");
     }
 
+    // AC-15: three generations: the third counts the first mandate's job, read through the revoked second's renews.
+    [Fact]
+    public async Task Renew_ThirdGeneration_AllowanceCountsTheFirstMandatesJobs()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        string first = await GrantAsync(ct, maxJobs: 2);
+        await SeedReportAsync(EnvelopeId.Parse(first), ReportStatus.Done, "slice 1", T.AddHours(-3), ct);
+        string second = await RenewAsync(first, ct);
+        string third = await RenewAsync(second, ct);
+        await SeedReportAsync(EnvelopeId.Parse(third), ReportStatus.Done, "slice 2", T.AddHours(-2), ct);
+
+        // Act
+        var (_, console) = await RenewRawAsync(third, ct);
+
+        // Assert
+        console.Stderr.TrimEnd().Should().Be("zyggy: refused: mandate: the mandate's 2 job(s) are used: grant a new one");
+    }
+
     // AC-15: the owner's resume of the old mandate carries to the successor: it is not paused.
     [Fact]
     public async Task Submit_UnderSuccessorAfterResumeOfOld_Accepted()
