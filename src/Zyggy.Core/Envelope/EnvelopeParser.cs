@@ -641,12 +641,27 @@ public static class EnvelopeParser
                 return false;
             }
 
+            // Spec 67, BR-14: the optional `renews`, the mandate this one renews.
+            if (!Text("renews", false, out string? renewsText))
+            {
+                return false;
+            }
+
+            EnvelopeId? renews = null;
+            if (renewsText is not null && (!EnvelopeId.TryParse(renewsText, out renews) || renews == header.Id))
+            {
+                return Reject(FieldReader.Invalid("renews", "must be the ULID of another mandate"));
+            }
+
             if (!body.IsEmpty)
             {
                 return Reject(FieldReader.Invalid("body", "must be empty"));
             }
 
-            mandate = new MandateFields(project!, goal!, allowedTools, maxJobs, expires!.Value, spec, specCommit, branches, perHour, perStep, grantTexts is null ? null : grants, sessions ?? false);
+            mandate = new MandateFields(project!, goal!, allowedTools, maxJobs, expires!.Value, spec, specCommit, branches, perHour, perStep, grantTexts is null ? null : grants, sessions ?? false)
+            {
+                Renews = renews,
+            };
             return true;
         }
 

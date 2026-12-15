@@ -35,6 +35,15 @@ public sealed partial class BusInventory
             mandate = verified is { Type: EnvelopeType.Mandate } && verified.Header.Id == id && verified.Header.From == MachineName.Central ? verified : null;
         }
 
+        // Spec 67, BR-14: a renewal moves the expiry and nothing else, so the ledger holds the jobs, reports and decisions of every
+        // mandate this one renews, followed back through `renews`.
+        HashSet<EnvelopeId> chain = [id];
+        EnvelopeId? previous = mandate?.Mandate?.Renews;
+        while (previous is not null && chain.Add(previous))
+        {
+            previous = (await ReadMandateFileAsync(previous, ct).ConfigureAwait(false))?.Mandate?.Renews;
+        }
+
         var jobs = new List<MandateJobEntry>();
         var reports = new List<MandateReportEntry>();
         var reportFiles = new List<(string Path, EnvelopeId Id)>();
@@ -45,7 +54,7 @@ public sealed partial class BusInventory
                 foreach ((string path, EnvelopeId jobId) in Envelopes(folder))
                 {
                     (_, Envelope.Envelope? job) = await SummariseAsync(path, jobId, ct).ConfigureAwait(false);
-                    if (job?.Job is { } fields && fields.Mandate == id && job.Header.Id == jobId)
+                    if (job?.Job is { } fields && fields.Mandate is { } jobMandate && chain.Contains(jobMandate) && job.Header.Id == jobId)
                     {
                         jobs.Add(new MandateJobEntry(jobId, job.Header.Created, fields.Step, fields.JobType));
                     }
@@ -68,7 +77,7 @@ public sealed partial class BusInventory
             }
 
             (_, Envelope.Envelope? report) = await SummariseAsync(path, reportId, ct).ConfigureAwait(false);
-            if (report?.Report is { } fields && fields.Mandate == id && report.Header.Id == reportId && report.Header.InReplyTo is { } job)
+            if (report?.Report is { } fields && fields.Mandate is { } reportMandate && chain.Contains(reportMandate) && report.Header.Id == reportId && report.Header.InReplyTo is { } job)
             {
                 bool usageLimit = fields.Status == ReportStatus.Failed
                     && fields.Reason == RunFailureReasonWire.ToWire(RunFailureReason.ClaudeError)
@@ -88,7 +97,7 @@ public sealed partial class BusInventory
             if (await ReadDecisionAsync(path, decisionId, archived, ct).ConfigureAwait(false) is { } decision)
             {
                 decisions.Add(decision);
-                if (decision is { Fields.Kind: DecisionKind.Resume } && decision.InReplyTo == id && (resumed is null || decision.Created > resumed))
+                if (decision is { Fields.Kind: DecisionKind.Resume } && decision.InReplyTo is { } resumedMandate && chain.Contains(resumedMandate) && (resumed is null || decision.Created > resumed))
                 {
                     resumed = decision.Created;
                 }
@@ -96,7 +105,7 @@ public sealed partial class BusInventory
         }
 
         // Spec 67, BR-12: the mandate's provisional decisions, the ones no accept or correct has closed, and the newest revert.
-        DecisionRecord[] provisional = [.. decisions.Where(d => d.Fields.Provisional && d.Fields.Mandate == id).OrderBy(d => d.Id.Value, StringComparer.Ordinal)];
+        DecisionRecord[] provisional = [.. decisions.Where(d => d.Fields.Provisional && d.Fields.Mandate is { } decided && chain.Contains(decided)).OrderBy(d => d.Id.Value, StringComparer.Ordinal)];
         DecisionRecord[] closings = [.. decisions.Where(d => d.Fields.Kind is DecisionKind.Accept or DecisionKind.Correct && !d.Fields.Provisional && provisional.Any(p => p.Id == d.InReplyTo))];
         DateTimeOffset? reverted = closings.Where(c => c.Fields.Kind == DecisionKind.Correct).Select(c => (DateTimeOffset?)c.Created).Max();
         return Ledger(id, mandate, present, revoked, jobs, reports, resumed) with
@@ -143,6 +152,21 @@ public sealed partial class BusInventory
 
         Registry.RegistryParse parsed = Registry.RegistryDocument.Parse(await File.ReadAllBytesAsync(path, ct).ConfigureAwait(false));
         return parsed.Document is { } document && document.Machine == machine && document.Tenant == _me.Tenant ? document.Capabilities : [];
+    }
+
+    // The verified mandate file of `id`, live or revoked; null when absent or not a mandate of Central. The caller holds the lock.
+    private async Task<Envelope.Envelope?> ReadMandateFileAsync(EnvelopeId id, CancellationToken ct)
+    {
+        string live = BusPaths.EnvelopeFile(BusPaths.Mandates(_me.Tenant), id);
+        string revokedPath = BusPaths.EnvelopeFile(BusPaths.RevokedMandates(_me.Tenant), id);
+        string? path = File.Exists(BusPaths.Resolve(_root, revokedPath)) ? revokedPath : File.Exists(BusPaths.Resolve(_root, live)) ? live : null;
+        if (path is null)
+        {
+            return null;
+        }
+
+        (_, Envelope.Envelope? verified) = await SummariseAsync(path, id, ct).ConfigureAwait(false);
+        return verified is { Type: EnvelopeType.Mandate } && verified.Header.Id == id && verified.Header.From == MachineName.Central ? verified : null;
     }
 
     private static MandateLedger Ledger(

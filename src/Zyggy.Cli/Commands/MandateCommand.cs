@@ -30,6 +30,7 @@ internal static class MandateCommand
             CreateShow(environment, io, configure),
             CreateRevoke(environment, io, configure),
             CreateResume(environment, io, configure),
+            CreateRenew(environment, io, configure),
         };
 
     /// <summary>The mandate as <c>zyggy mandate grant</c> prints it: every field, so the owner sees what was granted.</summary>
@@ -174,6 +175,29 @@ internal static class MandateCommand
         var id = new Argument<string>("id") { Description = "The mandate's id." };
         var command = new Command("resume", "Central, attended only: write a resume decision on a paused mandate; earlier reports no longer count towards a pause.") { id, BusHost.ConfigOption, BusHost.VerboseOption };
         command.SetAction((parseResult, ct) => ResumeAsync(environment, io, configure, parseResult, parseResult.GetValue(id), ct));
+        return command;
+    }
+
+    // Spec 67, BR-14: renew moves the expiry and nothing else; the old mandate is revoked in the same commit.
+    private static Command CreateRenew(CliEnvironment environment, VerbIo io, Action<IServiceCollection>? configure)
+    {
+        var id = new Argument<string>("id") { Description = "The mandate's id." };
+        var expires = new Option<string>("--expires") { Description = "The new expiry: a UTC timestamp or a duration (3d, 36h); at most 7 days ahead.", Required = true };
+        var command = new Command("renew", "Central, attended only: publish the same mandate with a new expiry and revoke the old one.") { id, expires, BusHost.ConfigOption, BusHost.VerboseOption };
+        command.SetAction((parseResult, ct) => ChangeAsync(
+            environment,
+            io,
+            configure,
+            parseResult,
+            parseResult.GetValue(id),
+            "renew",
+            "renewed",
+            withPatterns: false,
+            (services, mandate, token) =>
+                TryParseExpires(parseResult.GetValue(expires), services.GetRequiredService<TimeProvider>().GetUtcNow(), out DateTimeOffset when)
+                    ? services.GetRequiredService<MandateGranter>().RenewAsync(mandate, when, token)
+                    : Task.FromResult<AskDecideResult>(new AskDecideRefused("expires", "give a UTC timestamp (yyyy-MM-ddTHH:mm:ssZ) or a duration such as 3d or 36h")),
+            ct));
         return command;
     }
 

@@ -98,4 +98,10 @@ public sealed record MandateFields(
 
     /// <summary>Gets the grants; never <see langword="null"/>, <c>[accept]</c> when none was given.</summary>
     public IReadOnlyList<MandateGrant> Grants { get; init; } = Grants ?? [MandateGrant.Accept];
+
+    /// <summary>
+    /// Gets the <c>renews</c>: the mandate this one renews (spec 67, BR-14), whose jobs, reports and decisions count as this one's;
+    /// <see langword="null"/> when it renews none.
+    /// </summary>
+    public EnvelopeId? Renews { get; init; }
 }

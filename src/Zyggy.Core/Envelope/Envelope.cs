@@ -435,6 +435,7 @@ public sealed class Envelope
         Add(entries, "expires", Timestamp(mandate.Expires));
         AddList(entries, "grants", [.. mandate.Grants.Select(EnvelopeWire.ToWire)]);
         Add(entries, "sessions", mandate.Sessions ? "true" : "false");
+        AddOptional(entries, "renews", mandate.Renews?.Value);
         return Create(entries, header, ReadOnlyMemory<byte>.Empty);
     }
 
