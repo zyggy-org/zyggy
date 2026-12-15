@@ -18,6 +18,12 @@ public sealed record RegistryProject(
     IReadOnlyList<RegistryEntry> Skills,
     string? Summary)
 {
+    /// <summary>
+    /// Gets the ids of the known walls discovery sees in this project (spec 67 BR-13, the optional key <c>walls</c>), in ordinal order;
+    /// written at every detail level, never a rule's text. Empty omits the key, as every file written before spec 67 does.
+    /// </summary>
+    public IReadOnlyList<string> Walls { get; init; } = [];
+
     /// <summary>Determines whether both projects are structurally equal.</summary>
     /// <param name="other">The other project.</param>
     /// <returns><see langword="true"/> when every field and every list item is equal.</returns>
@@ -28,7 +34,8 @@ public sealed record RegistryProject(
         && string.Equals(DefaultBranch, other.DefaultBranch, StringComparison.Ordinal)
         && Agents.SequenceEqual(other.Agents)
         && Skills.SequenceEqual(other.Skills)
-        && string.Equals(Summary, other.Summary, StringComparison.Ordinal);
+        && string.Equals(Summary, other.Summary, StringComparison.Ordinal)
+        && Walls.SequenceEqual(other.Walls, StringComparer.Ordinal);
 
     /// <summary>Returns a structural hash code.</summary>
     /// <returns>The hash code.</returns>
@@ -49,6 +56,11 @@ public sealed record RegistryProject(
         }
 
         hash.Add(Summary, StringComparer.Ordinal);
+        foreach (string wall in Walls)
+        {
+            hash.Add(wall, StringComparer.Ordinal);
+        }
+
         return hash.ToHashCode();
     }
 }

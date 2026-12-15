@@ -306,9 +306,29 @@ internal static class SubmitCommand
         if (result is Submitted or SubmitDeferred)
         {
             await io.Out.WriteLineAsync(pick.Line);
+
+            // Spec 67 BR-13: one note per known wall the target machine published for the project; the job is sent all the same.
+            foreach (string note in WallNotes(await ReadRegistryAsync(configuration, request.To, ct), project))
+            {
+                await io.Error.WriteLineAsync(note);
+            }
         }
 
         return exit;
+    }
+
+    /// <summary>
+    /// The notes for the walls the target's registry lists for <paramref name="project"/> (a name, or a path as the registry publishes it);
+    /// an id this version does not know gets no note. Registry content is data: only the ids are used.
+    /// </summary>
+    private static IEnumerable<string> WallNotes(RegistryDocument? registry, string project)
+    {
+        string published = project.Replace('\\', '/');
+        RegistryProject? entry = registry?.Projects.FirstOrDefault(p =>
+            string.Equals(p.Name, project, StringComparison.Ordinal) || string.Equals(p.Path, published, StringComparison.Ordinal));
+        return entry is null
+            ? []
+            : entry.Walls.Select(KnownWalls.Find).OfType<KnownWall>().Select(w => w.Note(entry.Name));
     }
 
     // Deliverable 18: Central's submit under a mandate. No body, project, tools, agent, timeout, priority or worktree may be given: the

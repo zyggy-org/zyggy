@@ -1,0 +1,13 @@
+machine: work-laptop
+os: windows
+projects:
+  - agents: []
+    default_branch: main
+    name: calizr
+    skills: []
+    walls: [ask-rule, no-origin]
+  - agents: []
+    name: plain
+    skills: []
+schema: 1
+tenant: acme

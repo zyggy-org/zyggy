@@ -167,6 +167,42 @@ public sealed partial class DiscoveryScanner
         return cleaned;
     }
 
+    /// <summary>
+    /// Whether the project's own settings (<c>.claude/settings.json</c>, <c>.claude/settings.local.json</c>) hold at least one
+    /// <c>permissions.ask</c> rule (spec 67 BR-13). A linked, unreadable or malformed file shows no wall; the rule's text is never kept.
+    /// </summary>
+    private static bool HasAskRule(string path)
+    {
+        foreach (string file in (ReadOnlySpan<string>)["settings.json", "settings.local.json"])
+        {
+            var info = new FileInfo(Path.Join(path, ".claude", file));
+            if (!info.Exists || IsReparsePoint(info) || !TryReadHead(info.FullName, out byte[] head))
+            {
+                continue;
+            }
+
+            try
+            {
+                using var document = System.Text.Json.JsonDocument.Parse(head, new System.Text.Json.JsonDocumentOptions { CommentHandling = System.Text.Json.JsonCommentHandling.Skip, AllowTrailingCommas = true });
+                if (document.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object
+                    && document.RootElement.TryGetProperty("permissions", out System.Text.Json.JsonElement permissions)
+                    && permissions.ValueKind == System.Text.Json.JsonValueKind.Object
+                    && permissions.TryGetProperty("ask", out System.Text.Json.JsonElement ask)
+                    && ask.ValueKind == System.Text.Json.JsonValueKind.Array
+                    && ask.GetArrayLength() > 0)
+                {
+                    return true;
+                }
+            }
+            catch (System.Text.Json.JsonException)
+            {
+                // A malformed settings file shows no wall: Claude Code reports it itself.
+            }
+        }
+
+        return false;
+    }
+
     private static bool TryEnumerate<T>(DirectoryInfo folder, Func<DirectoryInfo, IEnumerable<T>> list, out IEnumerable<T> items)
     {
         items = [];
