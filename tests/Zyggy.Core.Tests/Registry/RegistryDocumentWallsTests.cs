@@ -2,7 +2,6 @@ using System.Text;
 
 using Zyggy.Core.Registry;
 using Zyggy.Core.Tenancy;
-using Zyggy.Core.Tests.Infrastructure;
 
 namespace Zyggy.Core.Tests.Registry;
 

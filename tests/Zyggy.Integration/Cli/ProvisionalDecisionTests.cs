@@ -4,7 +4,6 @@ using Microsoft.Extensions.Time.Testing;
 using Zyggy.Core.Bus;
 using Zyggy.Core.Registry;
 using Zyggy.Core.Tests.Infrastructure;
-using Zyggy.Integration.Infrastructure;
 
 namespace Zyggy.Integration.Cli;
 
