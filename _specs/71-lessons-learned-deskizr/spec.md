@@ -6,7 +6,8 @@
 - 2026-12-17: the owner answered O1 to O5 and confirmed D1 to D6 in an attended session (Answers A1 to A5 under Open questions). Worked in: BR-8 and BR-9 as written; BR-10 rewritten for the whole command, screened, the work laptop included (A4, which reopens founding spec §8 by the owner's decision); BR-11 and slice 11 new: Central's node starts the next step itself after an accept, also after a job outside the mandate (A3, a new right; spec 70 BR-7 needs a matching amendment); the roadmap rows of specs 68, 69 and 70 added (A5).
 - 2026-12-17: spec 70's BR-7 amended on `dev` (`cbdac0e`) for A3; BR-11, its edge cases and AC-12 here gain the matching rule: when spec 68's merge is due for the accepted step, the supervisor starts the merge and the node starts the next step after the merge's `done` report.
 - 2026-12-17: the owner approved the wording of founding spec §8 for A4, pasted on `dev` (`50ee3df`), and widened A4: every refused call, the whole command, no cap and no cut; the secret check stays; the list goes in the attached `report.md` (the work laptop's DLP filter fails a body above 200 lines). BR-10, its edge cases, D9, AC-11, slice 10 and its Scaffold rewritten to match; slice 10 no longer blocked.
-- **Draft, waiting for the owner's approval. Not approved.** Nothing is built. No critic read was run.
+- 2026-12-17: amended: passages that still spoke of answered questions as open (O1, O2, O4, O5), of spec 70's BR-7 amendment and of founding spec §8's wording as still to come, corrected to the answers and the commits; one sentence added to A3 saying BR-11's narrower trigger is deliberate. No change of meaning.
+- **2026-12-17: approved by the owner** (in a conversation with Central, relayed by job 01MA1WR9436QPRXS8YJQ1JMBFE): the answers A1 to A5 and the decisions D1 to D9 as recorded, this amendment included. Nothing is built. No critic read was run.
 
 ## Goal
 
@@ -21,16 +22,16 @@ From the supervision of the Deskizr port: a mandate of 60 jobs on `home-laptop`,
 | # | Seen | Already settled elsewhere | Left for this spec |
 |---|------|---------------------------|--------------------|
 | 1 | The supervisor passed a decision id as the reference of a `correct` job, twice (P-013, P-023); the correction found no verify report and did nothing (1.43 USD and one of the step's four jobs each time) | Spec 70 BR-4 (draft): Central refuses `--kind correct --ref` unless it is a `done` verify or review report of the same mandate and step, and names the report when a decision was given | The node's own check at intake; the supervisor run given the report id on a decision event (BR-1) |
-| 2 | A `correct` job carries no text and its template forbids widening the step, so a correction that needed a roadmap row fixed (P-022, a stale deviation) or a ruling applied could not be done under the mandate; Central sent ordinary jobs each time | Nothing | ⚠️ O1, O2: open; BR-8, BR-9 written as recommended |
+| 2 | A `correct` job carries no text and its template forbids widening the step, so a correction that needed a roadmap row fixed (P-022, a stale deviation) or a ruling applied could not be done under the mandate; Central sent ordinary jobs each time | Nothing | ⚠️ Answered (A1, A2): BR-8, BR-9 |
 | 3 | `max_jobs_per_step` 4 was too few: every item from P-019 on hit the cap and escalated to the absent owner | Grant option `--max-jobs-per-step` 1 to 20 per mandate exists (`MandateCommand`); spec 67 BR-15 (approved): default 8; spec 70 BR-9, BR-10 (draft): the node escalates a stuck step once, `zyggy mandate extend` gives 1 to 4 more, at most 8 extra, attended only | A note at the grant when the step cap cannot hold one rework round (BR-3) |
-| 4 | After an accept by Central, or a job outside the mandate, the supervisor did not start the next item; about an hour lost on P-019 | Spec 70 BR-7 (draft): a mandate idle 5 minutes after an `accept`, `correct`, `next` or `resume` wakes one supervisor run | When an idle mandate cannot move (a cap, a pause, the stop marker), say so plainly, once (BR-2) |
+| 4 | After an accept by Central, or a job outside the mandate, the supervisor did not start the next item; about an hour lost on P-019 | Spec 70 BR-7 (draft): a mandate idle 5 minutes after an `accept`, `correct`, `next` or `resume` wakes one supervisor run | When an idle mandate cannot move (a cap, a pause, the stop marker), say so plainly, once (BR-2); after an accept, Central's node starts the next step itself (BR-11, A3) |
 | 5 | A mandate cannot merge accepted work into `dev`; Central sent a merge job by hand twelve times | Spec 68 (draft) in full | Nothing; this spec only depends on it (Constraints) |
-| 6 | A timed-out job reports no cost (four builds, two closing jobs) | Spec 70 BR-1 and A1 (draft, the owner's answer): tokens and turns, no amount. **Spec 70 has no roadmap row** (nor have 68 and 69) | Nothing new; the missing roadmap rows are O5 |
+| 6 | A timed-out job reports no cost (four builds, two closing jobs) | Spec 70 BR-1 and A1 (draft, the owner's answer): tokens and turns, no amount. Spec 70 had no roadmap row (nor had 68 and 69) | Nothing new; the missing roadmap rows were added with this spec (A5) |
 | 7 | `max_turns` "lowered to 200" by the node, yet jobs ran to 243, 263 and 273 turns; the progress line read "turn ~251 of 200" | Spec 59 (the lowering and its body line), spec 60 (`num_turns`, `max_turns` in the report), spec 65 (the estimate in the progress record) | One meaning, one wording (BR-4) |
 | 8 | The laptop slept eleven hours with a job claimed and one queued; Central saw only "no word for N min"; on wake the job was re-queued and re-run from the start, silently | Spec 17 (Central's sweep re-queues a stale claim, `attempt` raised); spec 61 (the `running` list keeps a live run from being re-queued; "asleep" line); spec 65 (the `silent` line); spec 67 BR-17 (no owner mail) | The re-run said in the report and told to the owner; a silent machine with work told once (BR-5, BR-6) |
 | 9 | A job's findings left in an uncommitted `artifacts/` folder were lost with the worktree (ten findings, then a 3.50 USD job that could not recover them); `zyggy report --file` sometimes wrote no file | Spec 62 §2: a REPORT section above 2,000 characters is attached as `report.md`; spec 62: committed worktree work is never lost; spec 67 BR-1: the REPORT in the answer's own text | The whole answer kept, the reason for a missing file said, the prompt sentence (BR-7) |
 | 10 | Two projects ran in parallel, one job per project | — | Recorded as a fact below; nothing changes |
-| 11 | "Bash: not in allowed_tools" in almost every report, without the command; the job's own answer sometimes cannot quote it (a `$` in the text) | Spec 67 BR-2 (built): source and way out named; "the report never quotes a command or a path" | ⚠️ O4: open; BR-10 written as recommended |
+| 11 | "Bash: not in allowed_tools" in almost every report, without the command; the job's own answer sometimes cannot quote it (a `$` in the text) | Spec 67 BR-2 (built): source and way out named; "the report never quotes a command or a path" | ⚠️ Answered (A4): BR-10 |
 
 **Fact (point 10), kept as it is**: a node runs at most `maxConcurrentJobs` jobs at once (2 when absent, `NodeConfiguration`) and at most one per project (the project lock of founding spec §6; a second job of the same project waits, reason `locked` when it cannot). Jobs of the same project that use fixed ports therefore never collide; jobs of two different projects can, and nothing in Zyggy prevents it. This spec does not change it.
 
@@ -49,12 +50,12 @@ Verified at `25675d5` by reading the files named; no command but `git` and file 
 
   | Spec | Its rule | Relation here |
   |------|----------|---------------|
-  | 67 (approved; slices partly built) | BR-1 report form, BR-2 refusal line, BR-15 defaults, BR-17 no owner mail | BR-7 adds one prompt sentence to BR-1's prompt; O4 would change BR-2's "never quotes a command"; BR-3 reads the step cap whatever its default; BR-5 and BR-6 tell the owner in the frame, not by mail |
+  | 67 (approved; slices partly built) | BR-1 report form, BR-2 refusal line, BR-15 defaults, BR-17 no owner mail | BR-7 adds one prompt sentence to BR-1's prompt; BR-10 (A4) replaces BR-2's "never quotes a command" outside mail jobs; BR-3 reads the step cap whatever its default; BR-5 and BR-6 tell the owner in the frame, not by mail |
   | 68 (draft) | the merge into `dev` | none: point 5 is wholly there |
-  | 70 (draft, the owner's answers in) | BR-1 usage on timeout, BR-4 correct's reference, BR-7 idle mandate, BR-9 stuck step, BR-10 extend | BR-1 here extends BR-4 to the node and the decision event; BR-2 here extends BR-7; built after those slices |
+  | 70 (draft, the owner's answers in) | BR-1 usage on timeout, BR-4 correct's reference, BR-7 idle mandate, BR-9 stuck step, BR-10 extend | BR-1 here extends BR-4 to the node and the decision event; BR-2 here extends BR-7; BR-11 follows BR-7 as amended for A3 (`cbdac0e`); built after those slices |
   | 65 (built) | progress record, `silent` line | BR-4 changes the estimate and its wording; BR-6 reads the record's time |
   | 61, 17 (built) | `running` list, sweep | BR-5 reads `attempt`; the sweep's rule is unchanged |
-- **Risk areas touched**: shared contracts (§4: an optional job field under O1, a watch event; §5: the sweep tells; §6: report body lines, the attachment's content, the job prompt, the correct template, the supervisor's prompt), a mandate refusal at the node's intake, what a mandate job may carry (O1, O2), what a report may quote (O4). No new package, no new seam, no new report reason.
+- **Risk areas touched**: shared contracts (§4: the optional job field `ruling` (A1), a watch event; §5: the sweep tells; §6: report body lines, the attachment's content, the job prompt, the correct template, the supervisor's prompt), a mandate refusal at the node's intake, what a mandate job may carry (A1, A2), what a report may quote (A4), the node starting a mandate step itself (A3). No new package, no new seam, no new report reason.
 
 ## Constraints
 
@@ -107,7 +108,7 @@ Verified at `25675d5` by reading the files named; no command but `git` and file 
 
 ## Decisions
 
-Settled in the job run; the owner confirms or changes each at approval. None touches a security rule; those are Open questions.
+Settled in the job run and confirmed by the owner with the spec's approval of 2026-12-17. None touches a security rule; those were the open questions, answered A1 to A5.
 
 | # | Settled | Why |
 |---|---------|-----|
@@ -119,7 +120,7 @@ Settled in the job run; the owner confirms or changes each at approval. None tou
 | D7 | BR-11's next step is the next row of the spec's Slices table, read at `spec_commit`; step labels `slice <n>` | A mandate has no step list of its own (`MandateFields`); the approved spec at its commit is the only fixed order. Any other label: nothing started, the owner told (BR-2) |
 | D8 | BR-11 runs on Central's node, not on the machine of the mandate | Only Central signs mandate jobs; the laptop has no key to submit to itself |
 | D9 | BR-10 screens with the existing `SecretPatterns`, no new list, and writes the full list in `report.md`, not in the body | The same patterns already guard `remember`; one list to keep up. Reports stay in the bus's git history, so a secret there would be a secret in a committed file; the work laptop's DLP filter fails a body above 200 lines (the owner's approval of 2026-12-17) |
-| D6 | Founding-spec items: §4: reshape (an optional progress fact `attempt`; under O1 an optional job field `ruling`); §5 sweep: keep (it only tells more); §6: reshape (report body lines and attachment content, no new reason); §8: **reshaped by the owner's decision A4** (every refused command, whole and screened for secrets, in a report's attached file, the work laptop included; the owner's wording pasted on `dev` in `50ee3df`), otherwise kept; §11: reshape (watch lines); §13: none reopened. No library | — |
+| D6 | Founding-spec items: §4: reshape (an optional progress fact `attempt`; by A1 an optional job field `ruling`); §5 sweep: keep (it only tells more); §6: reshape (report body lines and attachment content, no new reason); §8: **reshaped by the owner's decision A4** (every refused command, whole and screened for secrets, in a report's attached file, the work laptop included; the owner's wording pasted on `dev` in `50ee3df`), otherwise kept; §11: reshape (watch lines); §13: none reopened. No library | — |
 
 ## Diagrams
 
@@ -177,7 +178,7 @@ Integration tests run against a local bare repository with the fake `claude`; a 
 
 ## Slices
 
-Zyggy has no UI, so no stub slices. Each slice is one behavior through the real edge, its integration test first. Slices 8 to 11 follow from the owner's answers A1 to A4; slice 10 is built only once the owner's wording for founding spec §8 is in the founding spec, slice 11 only once spec 70's BR-7 is amended for A3.
+Zyggy has no UI, so no stub slices. Each slice is one behavior through the real edge, its integration test first. Slices 8 to 11 follow from the owner's answers A1 to A4; what slice 10 needed (the owner's wording for founding spec §8, `50ee3df`) and what slice 11 needed from spec 70's text (BR-7 amended for A3, `cbdac0e`) are on `dev`; the order of building is under Constraints.
 
 | # | Slice | Exists already | Specified here | Criteria | Outer test | Human check | State |
 |---|-------|----------------|----------------|----------|------------|-------------|-------|
@@ -246,7 +247,7 @@ Every file to modify was seen at `25675d5`, or is created by spec 70 where that 
 - Waking, restarting or withdrawing from a silent machine.
 - A stop by the node on its own turn estimate (D2).
 - The spec kit, a project's own templates, `zyggy-core` (`PROTOCOL.md` for `attempt` and `ruling`; the supervisor sentences in `supervision.md`, which lose the next-step start after an accept to BR-11): proposed with the release, placed by the owner.
-- The amendment of spec 70 BR-7 for A3: through `amend-spec` on spec 70, with its own approval.
+- Any change to spec 70 itself: through `amend-spec` on spec 70, with its own approval (its BR-7 amendment for A3 is done, `cbdac0e`).
 
 ## Open questions
 
@@ -254,7 +255,7 @@ None left. The owner's answers, 2026-12-17, in an attended session:
 
 - [x] **A1 (O1), a correction that carries what must be corrected.** The optional field `ruling` (BR-8, slice 8). Accepted risk: a decision's text, written by the supervisor's model or the attended session, reaches an unattended builder, as data, under Central's signature and the step boundary.
 - [x] **A2 (O2), a correction may edit its step's roadmap row.** Yes, that one row only, when the verify report names it as failed (BR-9, slice 9).
-- [x] **A3 (O3), what starts the next item after an accept.** Not left to the supervisor: Central's node starts the next step's build itself, also right after a job outside the mandate reports (BR-11, slice 11). A new right for the node, inside every mandate limit; spec 70 BR-7 is amended to match before slice 11 is built.
+- [x] **A3 (O3), what starts the next item after an accept.** Not left to the supervisor: Central's node starts the next step's build itself, also right after a job outside the mandate reports (BR-11, slice 11). A new right for the node, inside every mandate limit; spec 70 BR-7 was amended to match (`cbdac0e`). BR-11 deliberately narrows "also after a job outside the mandate" to a job on the mandate's own project and machine, so another project's job never starts a step (kept as written; shown to the owner on 2026-12-17, no objection).
 - [x] **A4 (O4), the refused command in the report.** Every refused call, the whole command, no cap and no cut, screened for secret patterns, in the report's attached file (BR-10, slice 10), on every machine **the work laptop included**; mail jobs keep counts only. Asked again whether the work laptop should show less, since this reopens founding spec §8 (work-laptop data only as metadata): the owner chose the whole command anyway, then approved the founding spec's wording (a second exception in §8's work boundary, pasted on `dev` in `50ee3df`), with the secret check kept (no secret in the bus's history) and the list in the file (the DLP filter's 200 lines).
 - [x] **A5 (O5), the roadmap rows of specs 68, 69 and 70.** Added with this spec (`_plans/ROADMAP.md`), status as each spec stands.
 - [x] **D1 to D6** confirmed as written (D5 and D6 adjusted to A4).
