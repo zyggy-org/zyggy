@@ -438,8 +438,11 @@ public sealed class MandateRenewalTests : IAsyncLifetime
     }
 
     // The renew verb: --expires that is not a time is refused and nothing is written; without --expires it is a usage error.
+    // Security review of part 2: a renewal never widens the mandate's time either — more than 7 days ahead, or not after now, is refused.
     [Theory]
     [InlineData("soon", 3, "zyggy: refused: expires: give a UTC timestamp (yyyy-MM-ddTHH:mm:ssZ) or a duration such as 3d or 36h")]
+    [InlineData("8d", 3, "zyggy: refused: expires: breaks its rule")]
+    [InlineData("2020-01-01T00:00:00Z", 3, "zyggy: refused: expires: breaks its rule")]
     [InlineData(null, 2, "Option '--expires' is required.")]
     public async Task Renew_ExpiresMissingOrNotATime_RefusedNothingWritten(string? expires, int code, string? message)
     {
