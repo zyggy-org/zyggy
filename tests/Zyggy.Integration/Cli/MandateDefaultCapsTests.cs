@@ -11,7 +11,8 @@ namespace Zyggy.Integration.Cli;
 
 /// <summary>
 /// Spec 67 slice 12 (AC-16) through the real <c>zyggy mandate grant</c>, real git and a bare bus: a grant without the two cap options
-/// signs 30 jobs per hour and 8 per step into the mandate; a grant that names 6 and 4 keeps exactly those.
+/// signs 30 jobs per hour and 8 per step into the mandate, and <c>zyggy mandate show</c> prints them; a grant that names 6 and 4 keeps
+/// exactly those.
 /// </summary>
 public sealed class MandateDefaultCapsTests : IAsyncLifetime
 {
@@ -58,6 +59,23 @@ public sealed class MandateDefaultCapsTests : IAsyncLifetime
         // Assert
         Model mandate = await _harness.ParseOnMainAsync(BusPaths.EnvelopeFile(BusPaths.Mandates(CliHarness.Acme), EnvelopeId.Parse(id)), ct);
         (mandate.Mandate!.MaxJobsPerHour, mandate.Mandate.MaxJobsPerStep).Should().Be((6, 4));
+    }
+
+    // AC-16: the check as the spec writes it — a grant without the options, then `zyggy mandate show` names the caps beside the jobs used.
+    [Fact]
+    public async Task Show_AfterGrantWithoutCapOptions_PrintsThirtyPerHourAndEightPerStep()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var (id, _) = await GrantAsync([], ct);
+
+        // Act
+        var (exit, console) = await _harness.RunAsync(["mandate", "show"], _harness.HomeLaptopNodeJson, more: Clock, ct: ct);
+
+        // Assert
+        new { exit, console.Stdout }.Should().BeEquivalentTo(
+            new { exit = 0, Stdout = id + "  home-laptop  shop  active  jobs 0/20  per hour: 30  per step: 8  3d 0h left  Build the booking pool\n  branches: (none)\n" },
+            console.Stderr);
     }
 
     // AC-16: the grant's help names the new defaults beside each cap option.

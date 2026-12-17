@@ -62,7 +62,7 @@ internal static class MandateCommand
         return sb.ToString();
     }
 
-    /// <summary>The list as <c>zyggy mandate show</c> prints it: one line per mandate with its state, jobs used and time left, then its branches.</summary>
+    /// <summary>The list as <c>zyggy mandate show</c> prints it: one line per mandate with its state, jobs used, the per-hour and per-step caps and time left, then its branches.</summary>
     internal static string RenderShow(IReadOnlyList<MandateLedger> ledgers, DateTimeOffset now)
     {
         if (ledgers.Count == 0)
@@ -83,6 +83,8 @@ internal static class MandateCommand
 
             sb.Append(ledger.Mandate.Header.To.Value).Append("  ").Append(f.Project).Append("  ").Append(StateWord(state))
                 .Append("  jobs ").Append(ledger.Counted.Count.ToString(CultureInfo.InvariantCulture)).Append('/').Append(f.MaxJobs.ToString(CultureInfo.InvariantCulture))
+                .Append("  per hour: ").Append(f.MaxJobsPerHour.ToString(CultureInfo.InvariantCulture))
+                .Append("  per step: ").Append(f.MaxJobsPerStep.ToString(CultureInfo.InvariantCulture))
                 .Append("  ").Append(state is MandateState.Revoked or MandateState.Expired ? "no time left" : TimeLeft(f.Expires - now) + " left")
                 .Append("  ").Append(f.Goal).Append('\n');
 
