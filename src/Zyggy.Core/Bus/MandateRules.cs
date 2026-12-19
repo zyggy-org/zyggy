@@ -222,6 +222,12 @@ public sealed record MandateLedger(
     public DateTimeOffset? Reverted { get; init; }
 
     /// <summary>
+    /// Gets the mandate's verified decisions of Central (spec 70, BR-7), oldest first by id: those whose <c>mandate</c> field names it,
+    /// and those that reply to the mandate, one of its jobs or one of its reports.
+    /// </summary>
+    internal IReadOnlyList<DecisionRecord> Decisions { get; init; } = [];
+
+    /// <summary>
     /// Gets a value indicating whether the owner reverted a provisional decision after the last resume (spec 67, BR-12, O13): the
     /// mandate is paused until his resume.
     /// </summary>
@@ -354,6 +360,55 @@ public static class MandateRules
         string word = named.Type.ToString().ToLowerInvariant();
         return Refused(MandateLimit.Ref, id + " is a " + word + ", not a report: give the verify report of step '" + step + "'" + (settled is null ? string.Empty : " (" + settled.Id.Value + ")"));
     }
+
+    /// <summary>Spec 70, BR-7 (A6): how old a mandate's newest decision must be before it wakes a supervisor run. Fixed, no setting.</summary>
+    internal static readonly TimeSpan IdleAfter = TimeSpan.FromMinutes(5);
+
+    /// <summary>
+    /// Spec 70, BR-7: the newest decision of an <b>idle</b> mandate, the event of kind <c>decision</c>; <see langword="null"/> when the
+    /// mandate is not idle. Idle: active, no open job, every report under it has a decision, its newest decision is an <c>accept</c>,
+    /// <c>correct</c>, <c>next</c> or <c>resume</c> at least <see cref="IdleAfter"/> old, no job of the mandate created after it, and
+    /// the bound (<see cref="DecidedTwiceWithoutJob"/>) not tripped. Pure: read from the bus, so a restart sees the same.
+    /// </summary>
+    internal static DecisionRecord? IdleDecision(MandateLedger ledger, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(ledger);
+        if (ledger.StateAt(now) != MandateState.Active
+            || ledger.OpenJobs.Count > 0
+            || ledger.Decisions.Count == 0
+            || ledger.Reports.Any(r => !ledger.Decisions.Any(d => d.InReplyTo == r.Id)))
+        {
+            return null;
+        }
+
+        DecisionRecord newest = ledger.Decisions[^1];
+        return newest.Fields.Kind is DecisionKind.Accept or DecisionKind.Correct or DecisionKind.Next or DecisionKind.Resume
+            && now - newest.Created >= IdleAfter
+            && !JobCreatedAfter(ledger, newest.Created)
+            && !DecidedTwiceWithoutJob(ledger)
+                ? newest
+                : null;
+    }
+
+    /// <summary>
+    /// Spec 70, BR-7's bound: the two newest decisions of the mandate are both <c>by: run</c>, of kind <c>accept</c>, <c>correct</c> or
+    /// <c>next</c>, and no job of the mandate was created after the older. A decision by a session, by the node or without a writer never counts.
+    /// </summary>
+    internal static bool DecidedTwiceWithoutJob(MandateLedger ledger)
+    {
+        ArgumentNullException.ThrowIfNull(ledger);
+        return ledger.Decisions.Count >= 2
+            && IsRunStep(ledger.Decisions[^2])
+            && IsRunStep(ledger.Decisions[^1])
+            && !JobCreatedAfter(ledger, ledger.Decisions[^2].Created);
+    }
+
+    private static bool IsRunStep(DecisionRecord decision) =>
+        decision.Fields.By == DecisionAuthor.Run && decision.Fields.Kind is DecisionKind.Accept or DecisionKind.Correct or DecisionKind.Next;
+
+    // A job of the mandate, open or reported, created after `at`: an open job by its `created`, a reported one by the time in its id.
+    private static bool JobCreatedAfter(MandateLedger ledger, DateTimeOffset at) =>
+        ledger.OpenJobs.Any(j => j.Created > at) || ledger.Reports.Any(r => r.Job.Timestamp > at);
 
     private static bool IsStepVerify(MandateReportEntry report, string step) =>
         string.Equals(report.Step, step, StringComparison.Ordinal)

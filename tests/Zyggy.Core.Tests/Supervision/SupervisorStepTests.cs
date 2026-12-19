@@ -417,7 +417,26 @@ public sealed partial class SupervisorStepTests : IAsyncLifetime
     // Spec 70 AC-3 (BR-2, BR-3): the order of a step's jobs, continue after a timeout, the verify's own run decides.
     private const string ProofRules =
         "   The order of a step's jobs is build, then prove, then verify; after a `correct`, prove and verify again. After a `timeout` report of a build, correct or prove job, submit the same kind once more with `--continue <that job>`; a second timeout in a row is escalated.\n"
-        + "   Accept a verify report whose own run shows every criterion met, also when it says `evidence differs`, and quote the difference in the accept's text. Send a `correct` job only for a criterion the verify's own run shows not met; the evidence file stays as the builder wrote it.\n";
+        + "   Accept a verify report whose own run shows every criterion met, also when it says `evidence differs`, and quote the difference in the accept's text. Send a `correct` job only for a criterion the verify's own run shows not met; the evidence file stays as the builder wrote it.\n"
+        + DecisionRule;
+
+    // Spec 70 AC-6 (BR-7): what a run does on a decision event.
+    private const string DecisionRule =
+        "   On a decision event nobody followed that decision up with a job: read what was decided with `zyggy decisions --mandate {{mandate}}` and start the one job it calls for (after an accept the next step's first job, or the merge where its grant applies; after a correct the correct job; after a resume or an extend what the newest report calls for), then reply to {{event}}. When nothing is left to start, escalate, saying every step is accepted.\n";
+
+    // Spec 70 AC-6: a decision event is named as a decision in the prompt.
+    [Fact]
+    public void Prompt_DecisionEvent_KindDecision()
+    {
+        // Arrange
+        var decision = new SupervisorEvent(EnvelopeId.New(Now), SupervisorEventKind.Decision, HomeLaptop, MandateId, MandateState.Active, Handled: false);
+
+        // Act
+        string prompt = SupervisorStep.Prompt(decision, null);
+
+        // Assert
+        prompt.Should().StartWith("You are Central's supervisor. Take one step on event " + decision.Id.Value + ": a decision from home-laptop, under mandate " + MandateId.Value + ".");
+    }
 
     // Spec 67 AC-12 (BR-12, O3): the supervisor decides provisionally only what can be undone inside the project and never closes one.
     [Fact]
@@ -551,6 +570,81 @@ public sealed partial class SupervisorStepTests : IAsyncLifetime
         }
 
         _checkout.Drop(BusPaths.EnvelopeFile(BusPaths.Questions(Acme, folder ?? from), id), bytes);
+        return id;
+    }
+
+    // Spec 70 AC-6: the 5 minutes are the edge: at 4:59 no decision event, at 5:00 the accept is one.
+    [Theory]
+    [InlineData(299, false)]
+    [InlineData(300, true)]
+    public async Task Events_AcceptOnTheOnlyReport_DecisionEventFromFiveMinutes(int ageSeconds, bool expected)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await DropMandateAsync(ct);
+        EnvelopeId report = await DropReportAsync(Now.AddMinutes(-20), ct);
+        EnvelopeId accept = await DropMandateDecisionAsync(report, DecisionKind.Accept, DecisionAuthor.Session, Now.AddSeconds(-ageSeconds), ct);
+
+        // Act
+        SupervisorEvent? next = SupervisorStep.Next(await EventsAsync(Now, ct));
+
+        // Assert
+        (next is { Kind: SupervisorEventKind.Decision } && next.Id == accept && next.Mandate == MandateId).Should().Be(expected);
+    }
+
+    // Spec 70 AC-6: only accept, correct, next and resume wake a run.
+    [Theory]
+    [InlineData(DecisionKind.Accept, true)]
+    [InlineData(DecisionKind.Correct, true)]
+    [InlineData(DecisionKind.Next, true)]
+    [InlineData(DecisionKind.Escalate, false)]
+    [InlineData(DecisionKind.Refuse, false)]
+    public async Task Events_NewestDecisionKind_DecisionEventOnlyForTheFourKinds(DecisionKind kind, bool expected)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await DropMandateAsync(ct);
+        EnvelopeId report = await DropReportAsync(Now.AddMinutes(-20), ct);
+        await DropMandateDecisionAsync(report, kind, DecisionAuthor.Session, Now.AddMinutes(-10), ct);
+
+        // Act
+        SupervisorEvent? next = SupervisorStep.Next(await EventsAsync(Now, ct));
+
+        // Assert
+        (next?.Kind == SupervisorEventKind.Decision).Should().Be(expected);
+    }
+
+    // Spec 70 AC-7, the bound's rows: two run decisions of the three kinds trip it; a session's, a node's or one without a writer never.
+    [Theory]
+    [InlineData(DecisionAuthor.Run, DecisionAuthor.Run, true)]
+    [InlineData(DecisionAuthor.Run, DecisionAuthor.Session, false)]
+    [InlineData(DecisionAuthor.Session, DecisionAuthor.Run, false)]
+    [InlineData(DecisionAuthor.Node, DecisionAuthor.Run, false)]
+    [InlineData(null, null, false)]
+    public async Task Events_TwoNewestDecisions_BoundTrippedOnlyByTwoRuns(DecisionAuthor? older, DecisionAuthor? newer, bool tripped)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await DropMandateAsync(ct);
+        EnvelopeId report = await DropReportAsync(Now.AddMinutes(-30), ct);
+        await DropMandateDecisionAsync(report, DecisionKind.Next, older, Now.AddMinutes(-20), ct);
+        await DropMandateDecisionAsync(report, DecisionKind.Next, newer, Now.AddMinutes(-10), ct);
+
+        // Act
+        SupervisorEvent? next = SupervisorStep.Next(await EventsAsync(Now, ct));
+
+        // Assert: tripped, the mandate is not idle (the node escalates instead)
+        (next?.Kind == SupervisorEventKind.Decision).Should().Be(!tripped);
+    }
+
+    private async Task<EnvelopeId> DropMandateDecisionAsync(EnvelopeId inReplyTo, DecisionKind kind, DecisionAuthor? by, DateTimeOffset created, CancellationToken ct)
+    {
+        EnvelopeId id = NextId(created);
+        Model decision = Model.CreateDecision(
+            new EnvelopeHeader(Acme, id, Central, HomeLaptop, created, EnvelopePriority.Normal, inReplyTo),
+            new DecisionFields(kind, DecisionBasis.Reported, "nothing to undo", MandateId, "calizr") { By = by },
+            "Decided.\n"u8.ToArray());
+        _checkout.Drop(BusPaths.EnvelopeFile(BusPaths.Decisions(Acme, Central), id), await SignedAsync(decision, ct));
         return id;
     }
 
