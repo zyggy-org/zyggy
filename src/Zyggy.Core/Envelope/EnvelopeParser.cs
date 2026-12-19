@@ -1049,7 +1049,24 @@ public static class EnvelopeParser
                 return Reject(FieldReader.Invalid("provisional", "is an answer, correct or next under a mandate"));
             }
 
-            decision = new DecisionFields(kind, basis, undo!, mandate, project, step, evidence) { Provisional = provisional == true };
+            // Spec 70, BR-6: who wrote it, optional.
+            if (!Text("by", false, out string? byText))
+            {
+                return false;
+            }
+
+            DecisionAuthor? by = null;
+            if (byText is not null)
+            {
+                if (!EnvelopeWire.TryFromWire(byText, out DecisionAuthor writer))
+                {
+                    return Reject(FieldReader.Invalid("by", "must be node, run or session"));
+                }
+
+                by = writer;
+            }
+
+            decision = new DecisionFields(kind, basis, undo!, mandate, project, step, evidence) { Provisional = provisional == true, By = by };
             return true;
         }
 

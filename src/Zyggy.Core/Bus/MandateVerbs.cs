@@ -277,7 +277,11 @@ public sealed partial class MandateGranter
             "The owner resumed the mandate.\n",
             "zyggy mandate revoke " + id.Value,
             Mandate: id,
-            Project: fields.Project);
+            Project: fields.Project)
+        {
+            // Spec 70, BR-6: the owner's resume is written in a session.
+            By = DecisionAuthor.Session,
+        };
         AskDecideResult result = await writer.DecideAsync(request, null, ct).ConfigureAwait(false);
         if (result is AskDecidePublished)
         {

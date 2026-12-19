@@ -557,7 +557,7 @@ internal sealed partial class SupervisorWake : IDisposable
             return;
         }
 
-        AskDecideResult result = await _decisions.DecideAsync(request with { Project = request.Project ?? target.Project }, target.Question, ct).ConfigureAwait(false);
+        AskDecideResult result = await _decisions.DecideAsync(request with { Project = request.Project ?? target.Project, By = DecisionAuthor.Node }, target.Question, ct).ConfigureAwait(false);
         switch (result)
         {
             case AskDecidePublished published:

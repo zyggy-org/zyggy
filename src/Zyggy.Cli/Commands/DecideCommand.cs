@@ -130,6 +130,12 @@ internal static class DecideCommand
                 sb.Append("  (provisional)");
             }
 
+            // Spec 70, BR-6: who wrote it, when the decision says.
+            if (d.Fields.By is { } by)
+            {
+                sb.Append("  by ").Append(EnvelopeWire.ToWire(by));
+            }
+
             if (d.Archived)
             {
                 sb.Append("  (archived)");
@@ -259,6 +265,9 @@ internal static class DecideCommand
             var request = new DecisionRequest(replyTo, target.Machine, kind, basis, given.Text, given.Undo, mandate, target.Project, given.Step, given.Evidence.Length > 0 ? given.Evidence : null)
             {
                 Provisional = given.Provisional,
+
+                // Spec 70, BR-6: unattended (a supervisor run or a job) is "run", otherwise "session".
+                By = environment.HooksOff || !string.IsNullOrEmpty(environment.Get("ZYGGY_JOB")) ? DecisionAuthor.Run : DecisionAuthor.Session,
             };
             AskDecideResult result = await services.GetRequiredService<DecisionWriter>().DecideAsync(request, target.Question, ct);
             switch (result)

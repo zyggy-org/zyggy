@@ -404,6 +404,12 @@ public sealed class Envelope
             Add(entries, "provisional", "true");
         }
 
+        // Spec 70, BR-6: who wrote it, only when known.
+        if (decision.By is { } by)
+        {
+            Add(entries, "by", EnvelopeWire.ToWire(by));
+        }
+
         return Create(entries, header, body);
     }
 

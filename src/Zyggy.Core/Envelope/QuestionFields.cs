@@ -88,4 +88,23 @@ public sealed record DecisionFields(
     /// it stands until the owner closes it with <c>accept</c> or reverts it with <c>correct</c>. Written only when <see langword="true"/>.
     /// </summary>
     public bool Provisional { get; init; }
+
+    /// <summary>
+    /// Gets who wrote the decision (spec 70, BR-6), the optional field <c>by</c>; <see langword="null"/> for a decision written before
+    /// the field. Nothing is ever allowed on it. Written only when set.
+    /// </summary>
+    public DecisionAuthor? By { get; init; }
+}
+
+/// <summary>Who wrote a <c>decision</c> (spec 70, BR-6); wire strings via <see cref="EnvelopeWire"/>.</summary>
+public enum DecisionAuthor
+{
+    /// <summary><c>node</c>: the node itself (the wake's own escalate and stop).</summary>
+    Node,
+
+    /// <summary><c>run</c>: an unattended process (a supervisor run or a job).</summary>
+    Run,
+
+    /// <summary><c>session</c>: an attended session.</summary>
+    Session,
 }

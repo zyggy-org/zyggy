@@ -240,7 +240,7 @@ public sealed class AskDecideCommandTests : IAsyncLifetime
         decision.Header.From.Should().Be(CliHarness.Central);
         decision.Header.To.Should().Be(CliHarness.HomeLaptop);
         decision.Header.InReplyTo!.Value.Should().Be(IdOf(question));
-        decision.Decision.Should().BeEquivalentTo(new DecisionFields(DecisionKind.Correct, DecisionBasis.Verified, "revert 9f2c1ab", null, "calizr", "slice 2", [report, "9f2c1ab"]));
+        decision.Decision.Should().BeEquivalentTo(new DecisionFields(DecisionKind.Correct, DecisionBasis.Verified, "revert 9f2c1ab", null, "calizr", "slice 2", [report, "9f2c1ab"]) { By = DecisionAuthor.Session });
         decision.BodyText.Should().Be(Answer + "\n");
         (await _harness.Bus.LastCommitSubjectAsync(ct)).Should().StartWith("acme decision ").And.EndWith("central→home-laptop");
     }
