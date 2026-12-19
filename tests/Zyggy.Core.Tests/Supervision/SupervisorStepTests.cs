@@ -407,8 +407,17 @@ public sealed partial class SupervisorStepTests : IAsyncLifetime
         template.Should().Be(TemplateBefore
             .Replace(Step4Before, Step4After, StringComparison.Ordinal)
             .Replace(EscalateBefore, ProvisionalAfter, StringComparison.Ordinal)
-            .Replace("[--evidence <id>]... --undo", "[--evidence <id>]... [--provisional] --undo", StringComparison.Ordinal));
+            .Replace("[--evidence <id>]... --undo", "[--evidence <id>]... [--provisional] --undo", StringComparison.Ordinal)
+            .Replace(MergeLine, MergeLine + ProofRules, StringComparison.Ordinal));
     }
+
+    private const string MergeLine =
+        "   Merge, release and deploy only when the mandate's grants name them. A step is accepted only on a verify report, never on a builder's own account.\n";
+
+    // Spec 70 AC-3 (BR-2, BR-3): the order of a step's jobs, continue after a timeout, the verify's own run decides.
+    private const string ProofRules =
+        "   The order of a step's jobs is build, then prove, then verify; after a `correct`, prove and verify again. After a `timeout` report of a build, correct or prove job, submit the same kind once more with `--continue <that job>`; a second timeout in a row is escalated.\n"
+        + "   Accept a verify report whose own run shows every criterion met, also when it says `evidence differs`, and quote the difference in the accept's text. Send a `correct` job only for a criterion the verify's own run shows not met; the evidence file stays as the builder wrote it.\n";
 
     // Spec 67 AC-12 (BR-12, O3): the supervisor decides provisionally only what can be undone inside the project and never closes one.
     [Fact]
