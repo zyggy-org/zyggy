@@ -165,8 +165,53 @@ internal sealed class StreamJsonReader(int maxBytes)
         }
     }
 
+    // Spec 70 (BR-1): per message id the last usage seen, so a message spread over several lines counts once; a line without an id
+    // counts as its own message.
+    private readonly Dictionary<string, (long Input, long Output, long CacheWrite, long CacheRead)> _streamUsage = new(StringComparer.Ordinal);
+
+    /// <summary>Gets a value indicating whether the stream showed at least one <c>assistant</c> line (spec 70, BR-1).</summary>
+    public bool SawAssistant { get; private set; }
+
+    /// <summary>Gets the stream's input tokens: per message id the last <c>usage</c> seen, summed (spec 70, BR-1).</summary>
+    public long StreamInputTokens =>
+        _streamUsage.Values.Sum(u => u.Input);
+
+    /// <summary>Gets the node's turn estimate of the stream: <c>user</c> events + 1 (spec 65, used by spec 70 BR-1).</summary>
+    public int StreamTurns => _userEvents + 1;
+
+    /// <summary>Gets the stream's output tokens, summed as <see cref="StreamInputTokens"/>.</summary>
+    public long StreamOutputTokens => _streamUsage.Values.Sum(u => u.Output);
+
+    /// <summary>Gets the stream's cache-write tokens, summed as <see cref="StreamInputTokens"/>.</summary>
+    public long StreamCacheWriteTokens => _streamUsage.Values.Sum(u => u.CacheWrite);
+
+    /// <summary>Gets the stream's cache-read tokens, summed as <see cref="StreamInputTokens"/>.</summary>
+    public long StreamCacheReadTokens => _streamUsage.Values.Sum(u => u.CacheRead);
+
+    private void ReadUsage(JsonElement message)
+    {
+        if (!message.TryGetProperty("usage", out var usage) || usage.ValueKind != JsonValueKind.Object)
+        {
+            return;
+        }
+
+        var id = message.TryGetProperty("id", out var i) && i.ValueKind == JsonValueKind.String
+            ? i.GetString()!
+            : "line:" + _streamUsage.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        _streamUsage[id] = (Count(usage, "input_tokens"), Count(usage, "output_tokens"), Count(usage, "cache_creation_input_tokens"), Count(usage, "cache_read_input_tokens"));
+    }
+
+    private static long Count(JsonElement usage, string name) =>
+        usage.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out var n) && n > 0 ? n : 0;
+
     private void ReadAssistant(JsonElement root)
     {
+        SawAssistant = true;
+        if (root.TryGetProperty("message", out var withUsage) && withUsage.ValueKind == JsonValueKind.Object)
+        {
+            ReadUsage(withUsage);
+        }
+
         if (root.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.String)
         {
             AssistantError = error.GetString();
