@@ -55,6 +55,12 @@ public enum MandateJobKind
     /// the fixed review ceiling <c>Read, Grep, Glob, Agent, Skill, Write(artifacts/**)</c>, the one accepted exception to "the mandate is the ceiling".
     /// </summary>
     Review,
+
+    /// <summary>
+    /// <c>prove</c> (spec 70 BR-2): run the project's slow proof after a build at the step branch's tip and commit its evidence. Needs no
+    /// grant, carries the mandate's tools and counts toward every cap.
+    /// </summary>
+    Prove,
 }
 
 /// <summary>

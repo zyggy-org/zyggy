@@ -50,7 +50,7 @@ public static class EnvelopeWire
 
     /// <summary>Returns the wire string of a mandate job kind (deliverable 18).</summary>
     /// <param name="value">The member.</param>
-    /// <returns><c>brief</c>, <c>build</c>, <c>verify</c>, <c>correct</c>, <c>merge</c>, <c>release</c>, <c>deploy</c> or <c>review</c>.</returns>
+    /// <returns><c>brief</c>, <c>build</c>, <c>verify</c>, <c>correct</c>, <c>merge</c>, <c>release</c>, <c>deploy</c>, <c>review</c> or <c>prove</c>.</returns>
     /// <exception cref="ArgumentOutOfRangeException">Thrown for an undefined member.</exception>
     public static string ToWire(MandateJobKind value) => value switch
     {
@@ -62,6 +62,7 @@ public static class EnvelopeWire
         MandateJobKind.Release => "release",
         MandateJobKind.Deploy => "deploy",
         MandateJobKind.Review => "review",
+        MandateJobKind.Prove => "prove",
         _ => throw new ArgumentOutOfRangeException(nameof(value)),
     };
 

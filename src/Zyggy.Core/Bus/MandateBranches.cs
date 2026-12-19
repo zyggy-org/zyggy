@@ -9,7 +9,7 @@ internal static class MandateBranches
 {
     private static readonly string[] Fixed = ["main", "master", "dev"];
 
-    private static readonly string[] NeedingTheBranch = ["verify", "review", "merge", "release", "deploy"];
+    private static readonly string[] NeedingTheBranch = ["prove", "verify", "review", "merge", "release", "deploy"];
 
     private static readonly string[] Creators = ["build", "correct"];
 
@@ -21,7 +21,7 @@ internal static class MandateBranches
         Fixed.Concat(defaultBranches.OfType<string>().Where(d => d.Length > 0)).Contains(branch, StringComparer.OrdinalIgnoreCase)
         || branch.StartsWith("release/", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>Whether a job of <paramref name="kind"/> needs its base on the origin (verify, review, merge, release, deploy).</summary>
+    /// <summary>Whether a job of <paramref name="kind"/> needs its base on the origin (prove, verify, review, merge, release, deploy).</summary>
     public static bool NeedsTheBranch(string? kind) => kind is not null && NeedingTheBranch.Contains(kind, StringComparer.Ordinal);
 
     /// <summary>Whether a done run of <paramref name="kind"/> creates a base the origin lacks with its push (build, correct).</summary>

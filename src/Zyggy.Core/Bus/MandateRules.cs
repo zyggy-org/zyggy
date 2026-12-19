@@ -494,7 +494,7 @@ public static class MandateRules
     }
 
     // Spec 64 Behavior 4: the step cap, the same count on both ends (the node leaves the job under check out of its own count); the
-    // refusal names the counts per kind: build, verify, correct, review first, then the other kinds, then the jobs without job_type.
+    // refusal names the counts per kind: build, prove, verify, correct, review first, then the other kinds, then the jobs without job_type.
     private static MandateVerdict? StepCap(MandateLedger ledger, string? step, EnvelopeId? self)
     {
         int max = ledger.Mandate!.Mandate!.MaxJobsPerStep;
@@ -506,7 +506,7 @@ public static class MandateRules
 
         string[] order =
         [
-            .. new[] { MandateJobKind.Build, MandateJobKind.Verify, MandateJobKind.Correct, MandateJobKind.Review, MandateJobKind.Merge, MandateJobKind.Release, MandateJobKind.Deploy }
+            .. new[] { MandateJobKind.Build, MandateJobKind.Prove, MandateJobKind.Verify, MandateJobKind.Correct, MandateJobKind.Review, MandateJobKind.Merge, MandateJobKind.Release, MandateJobKind.Deploy }
                 .Select(EnvelopeWire.ToWire),
         ];
         IEnumerable<string> perKind = counted
