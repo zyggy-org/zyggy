@@ -175,6 +175,65 @@ public sealed partial class BusInventory
     }
 
     /// <summary>
+    /// Spec 70, BR-4: what <paramref name="id"/> names on the bus, by the envelope type of a file that verifies under that id in its
+    /// folder (a question, job, report, mandate or decision of Central, live or archived); a job whose file has left the bus counts as
+    /// a job when a verified report answers it. For a decision, also the id it settles.
+    /// </summary>
+    /// <param name="id">The id to look up.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The type and, for a decision, its <c>in_reply_to</c>; <see langword="null"/> when nothing on the bus has the id.</returns>
+    internal async Task<(EnvelopeType Type, EnvelopeId? RepliesTo)?> IdentifyAsync(EnvelopeId id, CancellationToken ct)
+    {
+        using IDisposable handle = await LockAsync(ct).ConfigureAwait(false);
+        foreach (MachineName machine in Machines())
+        {
+            if (await VerifiedAtAsync(BusPaths.Questions(_me.Tenant, machine), id, ct).ConfigureAwait(false) is { Type: EnvelopeType.Question })
+            {
+                return (EnvelopeType.Question, null);
+            }
+
+            foreach (string folder in new[] { BusPaths.Jobs(_me.Tenant, machine), BusPaths.Claimed(_me.Tenant, machine), BusPaths.Rejected(_me.Tenant, machine) })
+            {
+                if (await VerifiedAtAsync(folder, id, ct).ConfigureAwait(false) is { Type: EnvelopeType.Job })
+                {
+                    return (EnvelopeType.Job, null);
+                }
+            }
+
+            if (await VerifiedAtAsync(BusPaths.Reports(_me.Tenant, machine), id, ct).ConfigureAwait(false) is { Type: EnvelopeType.Report })
+            {
+                return (EnvelopeType.Report, null);
+            }
+        }
+
+        foreach (string folder in new[] { BusPaths.Mandates(_me.Tenant), BusPaths.RevokedMandates(_me.Tenant) })
+        {
+            if (await VerifiedAtAsync(folder, id, ct).ConfigureAwait(false) is { Type: EnvelopeType.Mandate })
+            {
+                return (EnvelopeType.Mandate, null);
+            }
+        }
+
+        foreach ((string path, EnvelopeId decisionId, bool archived) in DecisionFiles())
+        {
+            if (decisionId == id && await ReadDecisionAsync(path, decisionId, archived, ct).ConfigureAwait(false) is { } decision)
+            {
+                return (EnvelopeType.Decision, decision.InReplyTo);
+            }
+        }
+
+        foreach (string month in ArchiveMonths.Folders(_root, _me.Tenant))
+        {
+            if (await VerifiedAtAsync(month, id, ct).ConfigureAwait(false) is { Type: EnvelopeType.Question or EnvelopeType.Report or EnvelopeType.Job } archived)
+            {
+                return (archived.Type, null);
+            }
+        }
+
+        return ReportsAnswering(id).Any() ? (EnvelopeType.Job, null) : null;
+    }
+
+    /// <summary>
     /// Spec 64: the id of a job whose file has left the bus — the verified reports answering it (a live one under its folder's machine,
     /// an archived one under its header's writer); the newest by id when they come from one machine.
     /// </summary>

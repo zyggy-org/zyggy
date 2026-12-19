@@ -648,7 +648,18 @@ public sealed class MandateCheckTests : IAsyncLifetime
 
         // Assert
         wires.Should().OnlyHaveUniqueItems().And.OnlyContain(w => w.Length > 0 && w.All(c => char.IsAsciiLetterLower(c) || c == '_'));
-        wires.Should().HaveCount(21);
+        wires.Should().HaveCount(22);
+    }
+
+    // Spec 70 BR-4 (AC-4): the correct job's reference limit's wire string, which the refusal line names.
+    [Fact]
+    public void ToWire_Ref_IsRef()
+    {
+        // Act
+        string wire = MandateRules.ToWire(MandateLimit.Ref);
+
+        // Assert
+        wire.Should().Be("ref");
     }
 
     // Spec 67 BR-8: the one-driver limit's wire string, which the refusal line names.

@@ -68,7 +68,7 @@ public sealed class MandateSubmitTests : IAsyncLifetime
         var ct = TestContext.Current.CancellationToken;
         await DropMandateAsync(Fields(), HomeLaptop, ct);
         DropRegistry(HomeLaptop, supervision: true);
-        EnvelopeId reference = EnvelopeId.New(T.AddMinutes(-5));
+        EnvelopeId reference = await DropVerifyReportAsync("slice 2", ct); // spec 70 BR-4: a correct job's ref is the step's done verify report
 
         // Act
         MandateSubmitOutcome outcome = await Submission().SubmitAsync(new MandateJobRequest(HomeLaptop, MandateId, MandateJobKind.Correct, "slice 2", reference, Branch), ct);
@@ -283,6 +283,17 @@ public sealed class MandateSubmitTests : IAsyncLifetime
         Model mandate = Model.CreateMandate(new EnvelopeHeader(Acme, MandateId, Central, to, at), fields);
         Model signed = (await new EnvelopeSigner(_store).SignAsync(mandate, TestKeys.Acme1, ct)).Envelope!;
         _checkout.Drop(BusPaths.EnvelopeFile(BusPaths.Mandates(Acme), MandateId), EnvelopeWriter.Serialize(signed));
+    }
+
+    private async Task<EnvelopeId> DropVerifyReportAsync(string step, CancellationToken ct)
+    {
+        DateTimeOffset at = T.AddMinutes(-5);
+        var id = EnvelopeId.New(at);
+        var fields = new ReportFields(ReportStatus.Done, null, NumTurns: 5, Model: "claude-test", Mandate: MandateId, Step: step, JobType: "verify");
+        Model report = Model.CreateReport(new EnvelopeHeader(Acme, id, HomeLaptop, Central, at, EnvelopePriority.Normal, EnvelopeId.New(at.AddMinutes(-1))), fields, "## REPORT\n"u8.ToArray());
+        Model signed = (await new EnvelopeSigner(_store).SignAsync(report, TestKeys.Acme1, ct)).Envelope!;
+        _checkout.Drop(BusPaths.EnvelopeFile(BusPaths.Reports(Acme, HomeLaptop), id), EnvelopeWriter.Serialize(signed));
+        return id;
     }
 
     private void DropRegistry(MachineName machine, bool supervision, bool model = false)

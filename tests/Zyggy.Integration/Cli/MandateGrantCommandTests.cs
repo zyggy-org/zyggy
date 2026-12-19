@@ -241,7 +241,10 @@ public sealed class MandateGrantCommandTests : IAsyncLifetime
         // Arrange
         var ct = TestContext.Current.CancellationToken;
         string id = await GrantAsync(ct);
-        var reference = EnvelopeId.New(T.AddMinutes(-5));
+        // spec 70 BR-4: a correct job's ref is the step's done verify report
+        var verify = new ReportFields(ReportStatus.Done, null, NumTurns: 5, Model: "claude-test", Mandate: EnvelopeId.Parse(id), Step: "slice 2", JobType: "verify");
+        EnvelopeId reference = (await _harness.Bus.SeedSignedReportAsync(
+            CliHarness.HomeLaptop, CliHarness.Central, EnvelopeId.New(T.AddMinutes(-6)), TestKeys.Acme1, _harness.Store, "## REPORT\n", created: T.AddMinutes(-5), fields: verify, ct: ct)).Id;
 
         // Act
         var (exit, console) = await SubmitRunAsync(id, "slice 2", ["--kind", "correct", "--ref", reference.Value, "--base", Branch], env: Unattended, ct: ct);

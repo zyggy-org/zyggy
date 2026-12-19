@@ -103,6 +103,11 @@ public enum MandateLimit
     /// (spec 67, BR-12).
     /// </summary>
     ProvisionalOpen,
+
+    /// <summary>
+    /// A <c>correct</c> job's <c>--ref</c> is not a <c>done</c> verify or review report of the mandate's step (spec 70, BR-4).
+    /// </summary>
+    Ref,
 }
 
 /// <summary>A job under a mandate that sits in a machine's <c>jobs/</c> or <c>jobs/claimed/</c>, or was reported.</summary>
@@ -310,8 +315,50 @@ public static class MandateRules
         MandateLimit.Continue => "continue",
         MandateLimit.StepOpen => "step_open",
         MandateLimit.ProvisionalOpen => "provisional_open",
+        MandateLimit.Ref => "ref",
         _ => throw new ArgumentOutOfRangeException(nameof(limit)),
     };
+
+    /// <summary>
+    /// Spec 70, BR-4: whether <paramref name="reference"/> may be a <c>correct</c> job's <c>--ref</c> for <paramref name="step"/>: a
+    /// <c>done</c> report of the mandate (in the ledger) of that step with <c>job_type</c> <c>verify</c> or <c>review</c>.
+    /// </summary>
+    /// <param name="ledger">The mandate's ledger.</param>
+    /// <param name="step">The step of the correct job.</param>
+    /// <param name="reference">The id given.</param>
+    /// <param name="identity">What the id names on the bus when it is no report of the mandate; <see langword="null"/> when nothing has it.</param>
+    /// <returns><see langword="null"/> when accepted; otherwise the refusal with limit <see cref="MandateLimit.Ref"/>.</returns>
+    internal static MandateVerdict? CorrectRef(MandateLedger ledger, string step, EnvelopeId reference, (EnvelopeType Type, EnvelopeId? RepliesTo)? identity)
+    {
+        string id = reference.Value;
+        if (ledger.Reports.FirstOrDefault(r => r.Id == reference) is { } report)
+        {
+            return !IsStepVerify(report, step) ? Refused(MandateLimit.Ref, id + " is not a verify or review report of step '" + step + "' of this mandate")
+                : report.Status != ReportStatus.Done ? Refused(MandateLimit.Ref, id + " is not done")
+                : null;
+        }
+
+        if (identity is not { } named)
+        {
+            return Refused(MandateLimit.Ref, "nothing on the bus has the id " + id);
+        }
+
+        if (named.Type == EnvelopeType.Report)
+        {
+            return Refused(MandateLimit.Ref, id + " is not a verify or review report of step '" + step + "' of this mandate");
+        }
+
+        MandateReportEntry? settled = named.RepliesTo is { } target
+            ? ledger.Reports.FirstOrDefault(r => r.Id == target && IsStepVerify(r, step) && r.Status == ReportStatus.Done)
+            : null;
+        string word = named.Type.ToString().ToLowerInvariant();
+        return Refused(MandateLimit.Ref, id + " is a " + word + ", not a report: give the verify report of step '" + step + "'" + (settled is null ? string.Empty : " (" + settled.Id.Value + ")"));
+    }
+
+    private static bool IsStepVerify(MandateReportEntry report, string step) =>
+        string.Equals(report.Step, step, StringComparison.Ordinal)
+        && report.JobType is { } type
+        && (type == EnvelopeWire.ToWire(MandateJobKind.Verify) || type == EnvelopeWire.ToWire(MandateJobKind.Review));
 
     /// <summary>Decides whether Central may submit <paramref name="submit"/> under the mandate of <paramref name="ledger"/>.</summary>
     /// <param name="ledger">What the bus checkout says about the mandate.</param>

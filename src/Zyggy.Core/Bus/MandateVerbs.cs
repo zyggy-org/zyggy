@@ -431,6 +431,19 @@ public sealed partial class MandateSubmission
             return new MandateSubmitOutcome(verdict, null);
         }
 
+        // Spec 70, BR-4: a correct job's reference is a done verify or review report of the step, read by id before anything is written.
+        if (request.Kind == MandateJobKind.Correct && request.Reference is { } reference)
+        {
+            (EnvelopeType, EnvelopeId?)? identity = ledger.Reports.Any(r => r.Id == reference)
+                ? null
+                : await _inventory.IdentifyAsync(reference, ct).ConfigureAwait(false);
+            if (MandateRules.CorrectRef(ledger, request.Step, reference, identity) is { } refused)
+            {
+                LogRefused(request.Mandate.Value, MandateRules.ToWire(MandateLimit.Ref), refused.Detail!);
+                return new MandateSubmitOutcome(refused, null);
+            }
+        }
+
         if (mayDefault && branches.Count > 1)
         {
             var refused = new MandateVerdict(MandateLimit.Base, "the mandate has " + branches.Count.ToString(System.Globalization.CultureInfo.InvariantCulture) + " branches, give --base, one of " + string.Join(", ", branches));
