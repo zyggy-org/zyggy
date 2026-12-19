@@ -141,6 +141,97 @@ public sealed partial class MandateGranter
     }
 
     /// <summary>
+    /// Renews the live mandate <paramref name="id"/> (spec 67, BR-14): publishes a mandate with the same fields, the new expiry and
+    /// <c>renews: &lt;id&gt;</c>, and revokes the old one in the same commit. Refused while the old one has an open job or an open
+    /// provisional decision, is paused, has no allowance left, or has expired.
+    /// </summary>
+    /// <param name="id">The mandate's id.</param>
+    /// <param name="expires">The successor's expiry, judged against now as its <c>created</c>.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns><see cref="AskDecidePublished"/> with the successor, <see cref="AskDecideNotFound"/>, <see cref="AskDecideRefused"/> naming the cause, or <see cref="AskDecideFailed"/>.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="id"/> is null.</exception>
+    public async Task<AskDecideResult> RenewAsync(EnvelopeId id, DateTimeOffset expires, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(id);
+        BusIdentity me = _bus.Me;
+        if (me.Machine != MachineName.Central)
+        {
+            return new AskDecideRefused("machine", "only central renews a mandate");
+        }
+
+        MandateLedger ledger;
+        try
+        {
+            ledger = await _inventory.MandateLedgerAsync(id, ct).ConfigureAwait(false);
+        }
+        catch (BusBusyException ex)
+        {
+            return new AskDecideFailed("lock", ex.Message);
+        }
+
+        if (!ledger.FilePresent || ledger.Revoked)
+        {
+            return new AskDecideNotFound("no live mandate " + id.Value);
+        }
+
+        if (ledger.Mandate?.Mandate is not { } fields)
+        {
+            return new AskDecideRefused("mandate", "the mandate file does not verify");
+        }
+
+        DateTimeOffset now = _clock.GetUtcNow();
+        if (RenewRefusal(ledger, fields, now) is { } refusal)
+        {
+            return new AskDecideRefused("mandate", refusal);
+        }
+
+        MandateFields successor = fields with { Expires = expires, Renews = id };
+        var header = new EnvelopeHeader(me.Tenant, EnvelopeId.New(now), me.Machine, ledger.Mandate.Header.To, now, EnvelopePriority.Normal);
+        (Model? signed, AskDecideResult? stopped) = await AskDecideSupport.SignAsync(_signer, _signWith, me.Tenant, () => Model.CreateMandate(header, successor), ct).ConfigureAwait(false);
+        if (signed is null)
+        {
+            return stopped!;
+        }
+
+        string path = BusPaths.EnvelopeFile(BusPaths.Mandates(me.Tenant), signed.Header.Id);
+        AskDecideResult result = AskDecideSupport.Outcome(await _bus.RenewMandateAsync(ledger.Mandate, signed, ct).ConfigureAwait(false), signed.Header.Id, path);
+        if (result is AskDecidePublished)
+        {
+            LogRenewed(id.Value, signed.Header.Id.Value);
+        }
+
+        return result;
+    }
+
+    // Spec 67, BR-14: what keeps a mandate from being renewed, the first that applies; null when it may be.
+    private static string? RenewRefusal(MandateLedger ledger, MandateFields fields, DateTimeOffset now)
+    {
+        if (now >= fields.Expires)
+        {
+            return "the mandate expired: grant a new one";
+        }
+
+        if (ledger.OpenJobs.Count > 0)
+        {
+            return "the mandate has an open job " + ledger.OpenJobs[0].Id.Value + ": renew when it has reported";
+        }
+
+        if (ledger.OpenProvisional.Count > 0)
+        {
+            return ledger.OpenProvisional.Count.ToString(System.Globalization.CultureInfo.InvariantCulture) + " provisional decision(s) wait for the owner: zyggy decisions --provisional";
+        }
+
+        if (ledger.Paused)
+        {
+            return "the mandate is paused: resume it first";
+        }
+
+        return ledger.Counted.Count >= fields.MaxJobs
+            ? "the mandate's " + fields.MaxJobs.ToString(System.Globalization.CultureInfo.InvariantCulture) + " job(s) are used: grant a new one"
+            : null;
+    }
+
+    /// <summary>
     /// Resumes the live mandate <paramref name="id"/> (deliverable 18, "Pause"): writes a <c>decision</c> of kind <c>resume</c> with
     /// <c>in_reply_to</c> and <c>mandate</c> the id, addressed to the mandate's machine; reports before it no longer count towards a pause.
     /// </summary>
@@ -195,6 +286,9 @@ public sealed partial class MandateGranter
 
         return result;
     }
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "renewed mandate {Id} as {Successor}")]
+    private partial void LogRenewed(string id, string successor);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "resumed mandate {Id}")]
     private partial void LogResumed(string id);

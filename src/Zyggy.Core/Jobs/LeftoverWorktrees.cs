@@ -172,10 +172,15 @@ internal sealed partial class LeftoverWorktrees(GitClient git, string nodeDir, T
     // local branch and nothing else: no commit, no push. Only the job's own worktree of its project is touched; otherwise it is kept.
     private async Task<string?> DiscardReviewAsync(string folder, string id, CancellationToken ct)
     {
-        var worktrees = new WorktreeRun(git);
         if (ProjectOf(folder) is not { } project)
         {
             return File.Exists(Path.Join(folder, ".git")) ? "project not found" : "not a git worktree";
+        }
+
+        var (worktrees, ambiguous) = await RunForAsync(project, id, recovery: null, ct).ConfigureAwait(false);
+        if (ambiguous is not null)
+        {
+            return ambiguous;
         }
 
         if (await worktrees.NotOursAsync(project, folder, id, ct).ConfigureAwait(false) is { } notOurs)
@@ -190,6 +195,16 @@ internal sealed partial class LeftoverWorktrees(GitClient git, string nodeDir, T
 
         ClearReview(nodeDir, tenant, id);
         return null;
+    }
+
+    // Spec 67 BR-9: only the id is known here, so the job's branch is the one local branch zyggy/<id> or zyggy/<title>-<id>; with two
+    // nothing is committed, pushed or deleted and the folder is listed with both names. With none, zyggy/<id> is assumed and the
+    // checkout check keeps the folder.
+    private async Task<(WorktreeRun Run, string? Ambiguous)> RunForAsync(string project, string id, GitIdentity? recovery, CancellationToken ct)
+    {
+        var found = await new WorktreeRun(git).BranchesOfAsync(project, id, "refs/heads/", ct).ConfigureAwait(false);
+        var run = new WorktreeRun(git) { Recovery = recovery, KnownBranch = found.Count == 1 ? found[0] : null };
+        return (run, found.Count > 1 ? "branch: " + WorktreeRun.Ambiguous(id, found) : null);
     }
 
     private static string OneLine(string text) => text.Replace('\t', ' ').Replace('\r', ' ').Replace('\n', ' ');
@@ -210,10 +225,15 @@ internal sealed partial class LeftoverWorktrees(GitClient git, string nodeDir, T
     // null = cleaned (folder and branch gone, work on the origin); otherwise why the folder was kept.
     private async Task<string?> CleanOneAsync(string folder, string id, CancellationToken ct)
     {
-        var worktrees = new WorktreeRun(git) { Recovery = identity };
         if (ProjectOf(folder) is not { } project)
         {
             return File.Exists(Path.Join(folder, ".git")) ? "project not found" : "not a git worktree";
+        }
+
+        var (worktrees, ambiguous) = await RunForAsync(project, id, identity, ct).ConfigureAwait(false);
+        if (ambiguous is not null)
+        {
+            return ambiguous;
         }
 
         // Only the job's own branch in a worktree of its project is ever committed, pushed or deleted here.
@@ -222,7 +242,7 @@ internal sealed partial class LeftoverWorktrees(GitClient git, string nodeDir, T
             return notOurs;
         }
 
-        string branch = WorktreeRun.BranchFor(id);
+        string branch = worktrees.BranchOf(id);
 
         // Spec 62 §1.4: status, add and commit are tried once more after 5 s, as at Finish; when they still fail the folder is kept and
         // what the branch already has committed goes to origin/zyggy/<id> (never forced), so the model's commits are safe.

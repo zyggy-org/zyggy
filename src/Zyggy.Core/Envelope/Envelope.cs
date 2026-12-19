@@ -398,6 +398,12 @@ public sealed class Envelope
             AddList(entries, "evidence", decision.Evidence);
         }
 
+        // Spec 67, BR-12: written only when set, so an older reader is not broken.
+        if (decision.Provisional)
+        {
+            Add(entries, "provisional", "true");
+        }
+
         return Create(entries, header, body);
     }
 
@@ -429,6 +435,7 @@ public sealed class Envelope
         Add(entries, "expires", Timestamp(mandate.Expires));
         AddList(entries, "grants", [.. mandate.Grants.Select(EnvelopeWire.ToWire)]);
         Add(entries, "sessions", mandate.Sessions ? "true" : "false");
+        AddOptional(entries, "renews", mandate.Renews?.Value);
         return Create(entries, header, ReadOnlyMemory<byte>.Empty);
     }
 

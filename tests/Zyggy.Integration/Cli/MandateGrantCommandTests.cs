@@ -70,7 +70,9 @@ public sealed class MandateGrantCommandTests : IAsyncLifetime
             T.AddDays(3),
             Spec,
             SpecCommit,
-            [Branch]));
+            [Branch],
+            MaxJobsPerHour: 30,
+            MaxJobsPerStep: 8)); // spec 67 AC-16: a grant without the cap options writes 30 and 8
         console.Stdout.Should().Contain("  allowed_tools: Read, Edit, Bash(dotnet test *)\n").And.Contain("  expires: 2026-11-19T10:00:00Z\n").And.Contain("  grants: accept\n");
         (await _harness.Bus.LastCommitSubjectAsync(ct)).Should().Be("acme mandate " + id + " central→home-laptop");
     }
@@ -142,9 +144,9 @@ public sealed class MandateGrantCommandTests : IAsyncLifetime
 
         // Assert
         exit.Should().Be(0, after.Stderr);
-        // Spec 63 AC-8: each mandate's branches follow on a second line.
-        before.Stdout.Should().Be(id + "  home-laptop  calizr  active  jobs 0/3  3d 0h left  Build the booking pool\n  branches: " + Branch + "\n");
-        after.Stdout.Should().Be(id + "  home-laptop  calizr  active  jobs 1/3  2d 23h left  Build the booking pool\n  branches: " + Branch + "\n");
+        // Spec 63 AC-8: each mandate's branches follow on a second line. Spec 67 AC-16: the caps per hour and per step beside the jobs used.
+        before.Stdout.Should().Be(id + "  home-laptop  calizr  active  jobs 0/3  per hour: 30  per step: 8  3d 0h left  Build the booking pool\n  branches: " + Branch + "\n");
+        after.Stdout.Should().Be(id + "  home-laptop  calizr  active  jobs 1/3  per hour: 30  per step: 8  2d 23h left  Build the booking pool\n  branches: " + Branch + "\n");
     }
 
     [Fact]
@@ -165,7 +167,7 @@ public sealed class MandateGrantCommandTests : IAsyncLifetime
         var (submitExit, submit) = await SubmitRunAsync(id, "slice 1", ct: ct);
         submitExit.Should().Be(3);
         submit.Stderr.Should().StartWith("zyggy: refused: mandate revoked: ");
-        (await ShowAsync(ct)).Console.Stdout.Should().Contain("  revoked  jobs 0/3  no time left");
+        (await ShowAsync(ct)).Console.Stdout.Should().Contain("  revoked  jobs 0/3  per hour: 30  per step: 8  no time left");
     }
 
     [Fact]

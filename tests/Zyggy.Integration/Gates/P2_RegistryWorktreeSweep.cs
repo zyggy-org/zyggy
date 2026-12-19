@@ -132,7 +132,7 @@ public sealed partial class P2_RegistryWorktreeSweep : IAsyncLifetime
 
         // Act (a): `zyggy submit --worktree` from central, by registry name
         var (submitExit, submit) = await CliAsync(
-            ["submit", "--to", "home-laptop", "--project", "shop", "--worktree", "--timeout", "2", "--allowed-tools", "Read,Edit", "Add the feature file.\n"], ct);
+            ["submit", "--to", "home-laptop", "--project", "shop", "--worktree", "--description", "feature file", "--timeout", "2", "--allowed-tools", "Read,Edit", "Add the feature file.\n"], ct);
         submitExit.Should().Be(0, submit.Stderr);
         string id = SubmittedLine().Match(submit.Stdout).Groups["id"].Value;
 
@@ -145,7 +145,7 @@ public sealed partial class P2_RegistryWorktreeSweep : IAsyncLifetime
         report.Header.InReplyTo!.Value.Should().Be(id);
         report.Report!.Status.Should().Be(ReportStatus.Done, Encoding.UTF8.GetString(report.Body.Span));
         report.Report.FilesChanged.Should().Equal("src/feature.txt");
-        report.Report.DiffRef.Should().Be(await _harness.Bus.RunGitAsync(origin, ["rev-parse", "refs/heads/zyggy/" + id], ct));
+        report.Report.DiffRef.Should().Be(await _harness.Bus.RunGitAsync(origin, ["rev-parse", "refs/heads/zyggy/feature-file-" + id], ct));
         (await _harness.Bus.RunGitAsync(shop.Path, ["symbolic-ref", "--short", "HEAD"], ct)).Should().Be("main", "the checkout is untouched");
         var (verifyExit, verify) = await CliAsync(["verify"], ct, _harness.NodeJsonPath);
         verifyExit.Should().Be(0, verify.Stdout + verify.Stderr);

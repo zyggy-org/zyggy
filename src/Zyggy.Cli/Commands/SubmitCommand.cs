@@ -27,7 +27,7 @@ internal static class SubmitCommand
         var timeout = new Option<int?>("--timeout") { Description = "The time limit in minutes (1–1440; the node's default when absent)." };
         var allowedTools = new Option<string[]>("--allowed-tools") { Description = "Tool approval rules, comma-separated; may be repeated.", AllowMultipleArgumentsPerToken = false, Arity = ArgumentArity.ZeroOrMore };
         var priority = new Option<string?>("--priority") { Description = "low, normal or high (normal when absent)." };
-        var worktree = new Option<bool>("--worktree") { Description = "Run in a git worktree on branch zyggy/<id> and push the result to the project's origin (the project needs a default branch)." };
+        var worktree = new Option<bool>("--worktree") { Description = "Run in a git worktree on branch zyggy/<title>-<id> and push the result to the project's origin (the project needs a default branch); needs --branch or --description, the title." };
         var branch = new Option<string?>("--branch") { Description = "With --worktree: start from this branch on the project's origin when it exists and push a successful run to it (never the default branch)." };
         var description = new Option<string?>("--description") { Description = "One line saying what the branch holds after the job: the node's commit subject and a report line." };
         var body = new Argument<string?>("body") { Description = "The job's instructions; read from standard input when absent.", Arity = ArgumentArity.ZeroOrOne };
@@ -40,7 +40,7 @@ internal static class SubmitCommand
         var baseBranch = new Option<string?>("--base") { Description = "With --mandate: the branch the job starts from and pushes back to; one of the mandate's branches. Without it a mandate with one branch gives that branch (not with --session or --continue); a mandate with two or more needs it." };
         var session = new Option<bool>("--session") { Description = "With --mandate: deliver the task into a live session (the mandate must allow sessions)." };
         var maxTurns = new Option<int?>("--max-turns") { Description = "A model job's own turn limit (at least 1); the node lowers it to its claude.maxTurns and says so." };
-        var continueFrom = new Option<string?>("--continue") { Description = "With --worktree: start from branch zyggy/<job-id> of this earlier job on the project's origin (also under a mandate, same step)." };
+        var continueFrom = new Option<string?>("--continue") { Description = "With --worktree: start from the branch zyggy/<job-id> or zyggy/<title>-<job-id> of this earlier job on the project's origin (also under a mandate, same step)." };
         var model = new Option<string?>("--model") { Description = "Override for this job: the full Claude Code model id it must run on (never an alias), on the allow-list (instance/models.json models, else node.json claude.models); the target's node must publish the capability model." };
         var jobType = new Option<string?>("--type") { Description = "The job type: the job gets job_type and the model of that row of Central's table instance/models.json (zyggy models lists them)." };
         var attach = new Option<string?>("--attach") { Description = "A model job: send this file with the job (jobs/<id>.att, named and hashed in the signed job), at most the sender's jobs.attachMaxBytes; the target's node must publish the capability attach." };
@@ -306,9 +306,29 @@ internal static class SubmitCommand
         if (result is Submitted or SubmitDeferred)
         {
             await io.Out.WriteLineAsync(pick.Line);
+
+            // Spec 67 BR-13: one note per known wall the target machine published for the project; the job is sent all the same.
+            foreach (string note in WallNotes(await ReadRegistryAsync(configuration, request.To, ct), project))
+            {
+                await io.Error.WriteLineAsync(note);
+            }
         }
 
         return exit;
+    }
+
+    /// <summary>
+    /// The notes for the walls the target's registry lists for <paramref name="project"/> (a name, or a path as the registry publishes it);
+    /// an id this version does not know gets no note. Registry content is data: only the ids are used.
+    /// </summary>
+    private static IEnumerable<string> WallNotes(RegistryDocument? registry, string project)
+    {
+        string published = project.Replace('\\', '/');
+        RegistryProject? entry = registry?.Projects.FirstOrDefault(p =>
+            string.Equals(p.Name, project, StringComparison.Ordinal) || string.Equals(p.Path, published, StringComparison.Ordinal));
+        return entry is null
+            ? []
+            : entry.Walls.Select(KnownWalls.Find).OfType<KnownWall>().Select(w => w.Note(entry.Name));
     }
 
     // Deliverable 18: Central's submit under a mandate. No body, project, tools, agent, timeout, priority or worktree may be given: the

@@ -23,6 +23,12 @@ internal static class MandateCommand
 {
     private const string TimestampFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'";
 
+    // Spec 67 BR-15 (O6): what a grant writes when the option is absent. A reader of a mandate without the field still assumes
+    // MandateFields.DefaultMaxJobsPerHour and DefaultMaxJobsPerStep (6 and 4); a mandate already signed keeps what it carries.
+    private const int GrantDefaultMaxJobsPerHour = 30;
+
+    private const int GrantDefaultMaxJobsPerStep = 8;
+
     public static Command Create(CliEnvironment environment, VerbIo io, Action<IServiceCollection>? configure) =>
         new("mandate", "What the owner pre-approved Central to run on a machine: grant (Central, attended), show (anywhere), revoke and resume (Central, attended).")
         {
@@ -30,6 +36,7 @@ internal static class MandateCommand
             CreateShow(environment, io, configure),
             CreateRevoke(environment, io, configure),
             CreateResume(environment, io, configure),
+            CreateRenew(environment, io, configure),
         };
 
     /// <summary>The mandate as <c>zyggy mandate grant</c> prints it: every field, so the owner sees what was granted.</summary>
@@ -55,7 +62,7 @@ internal static class MandateCommand
         return sb.ToString();
     }
 
-    /// <summary>The list as <c>zyggy mandate show</c> prints it: one line per mandate with its state, jobs used and time left, then its branches.</summary>
+    /// <summary>The list as <c>zyggy mandate show</c> prints it: one line per mandate with its state, jobs used, the per-hour and per-step caps and time left, then its branches.</summary>
     internal static string RenderShow(IReadOnlyList<MandateLedger> ledgers, DateTimeOffset now)
     {
         if (ledgers.Count == 0)
@@ -76,6 +83,8 @@ internal static class MandateCommand
 
             sb.Append(ledger.Mandate.Header.To.Value).Append("  ").Append(f.Project).Append("  ").Append(StateWord(state))
                 .Append("  jobs ").Append(ledger.Counted.Count.ToString(CultureInfo.InvariantCulture)).Append('/').Append(f.MaxJobs.ToString(CultureInfo.InvariantCulture))
+                .Append("  per hour: ").Append(f.MaxJobsPerHour.ToString(CultureInfo.InvariantCulture))
+                .Append("  per step: ").Append(f.MaxJobsPerStep.ToString(CultureInfo.InvariantCulture))
                 .Append("  ").Append(state is MandateState.Revoked or MandateState.Expired ? "no time left" : TimeLeft(f.Expires - now) + " left")
                 .Append("  ").Append(f.Goal).Append('\n');
 
@@ -122,8 +131,8 @@ internal static class MandateCommand
         var branch = new Option<string[]>("--branch") { Description = "A branch a job may start from and push; may be repeated up to 5 times.", Arity = ArgumentArity.ZeroOrMore };
         var allowedTools = new Option<string[]>("--allowed-tools") { Description = "The tool ceiling, comma-separated; may be repeated.", Required = true, Arity = ArgumentArity.OneOrMore };
         var maxJobs = new Option<int>("--max-jobs") { Description = "Total jobs under the mandate, 1-200.", Required = true };
-        var perHour = new Option<int?>("--max-jobs-per-hour") { Description = "1-60 (6 when absent)." };
-        var perStep = new Option<int?>("--max-jobs-per-step") { Description = "1-20 (4 when absent)." };
+        var perHour = new Option<int?>("--max-jobs-per-hour") { Description = "1-60 (30 when absent)." };
+        var perStep = new Option<int?>("--max-jobs-per-step") { Description = "1-20 (8 when absent)." };
         var expires = new Option<string>("--expires") { Description = "A UTC timestamp (2026-11-20T18:00:00Z) or a duration (3d, 36h); at most 7 days ahead.", Required = true };
         var grant = new Option<string[]>("--grant") { Description = "accept, merge, release or deploy; may be repeated (accept when absent).", Arity = ArgumentArity.ZeroOrMore };
         var sessions = new Option<bool>("--sessions") { Description = "Tasks may be delivered into a live session." };
@@ -174,6 +183,29 @@ internal static class MandateCommand
         var id = new Argument<string>("id") { Description = "The mandate's id." };
         var command = new Command("resume", "Central, attended only: write a resume decision on a paused mandate; earlier reports no longer count towards a pause.") { id, BusHost.ConfigOption, BusHost.VerboseOption };
         command.SetAction((parseResult, ct) => ResumeAsync(environment, io, configure, parseResult, parseResult.GetValue(id), ct));
+        return command;
+    }
+
+    // Spec 67, BR-14: renew moves the expiry and nothing else; the old mandate is revoked in the same commit.
+    private static Command CreateRenew(CliEnvironment environment, VerbIo io, Action<IServiceCollection>? configure)
+    {
+        var id = new Argument<string>("id") { Description = "The mandate's id." };
+        var expires = new Option<string>("--expires") { Description = "The new expiry: a UTC timestamp or a duration (3d, 36h); at most 7 days ahead.", Required = true };
+        var command = new Command("renew", "Central, attended only: publish the same mandate with a new expiry and revoke the old one.") { id, expires, BusHost.ConfigOption, BusHost.VerboseOption };
+        command.SetAction((parseResult, ct) => ChangeAsync(
+            environment,
+            io,
+            configure,
+            parseResult,
+            parseResult.GetValue(id),
+            "renew",
+            "renewed",
+            withPatterns: false,
+            (services, mandate, token) =>
+                TryParseExpires(parseResult.GetValue(expires), services.GetRequiredService<TimeProvider>().GetUtcNow(), out DateTimeOffset when)
+                    ? services.GetRequiredService<MandateGranter>().RenewAsync(mandate, when, token)
+                    : Task.FromResult<AskDecideResult>(new AskDecideRefused("expires", "give a UTC timestamp (yyyy-MM-ddTHH:mm:ssZ) or a duration such as 3d or 36h")),
+            ct));
         return command;
     }
 
@@ -243,8 +275,8 @@ internal static class MandateCommand
             given.Spec,
             given.SpecCommit,
             given.Branches,
-            given.PerHour ?? MandateFields.DefaultMaxJobsPerHour,
-            given.PerStep ?? MandateFields.DefaultMaxJobsPerStep,
+            given.PerHour ?? GrantDefaultMaxJobsPerHour,
+            given.PerStep ?? GrantDefaultMaxJobsPerStep,
             grants.Count == 0 ? null : grants,
             given.Sessions);
 

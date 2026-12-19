@@ -1002,6 +1002,51 @@ public sealed partial class BusRepository
             ct);
     }
 
+    /// <summary>
+    /// Spec 67, BR-14: renews a mandate in one commit <c>&lt;tenant&gt; renew &lt;id&gt; central→&lt;machine&gt;</c>: writes
+    /// <paramref name="successor"/> into <c>mandates/</c> and moves <paramref name="old"/> to <c>mandates/revoked/</c>.
+    /// </summary>
+    /// <param name="old">The mandate as it stands in <c>mandates/</c>.</param>
+    /// <param name="successor">The signed successor, whose <c>renews</c> is the old mandate's id.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The write outcome.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when an argument is null.</exception>
+    /// <exception cref="InvalidOperationException">Thrown when this machine is not Central, an envelope is not a signed mandate of this tenant, the successor does not renew the old one, or the old one is not in <c>mandates/</c>.</exception>
+    public Task<WriteOutcome> RenewMandateAsync(Model old, Model successor, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(old);
+        ArgumentNullException.ThrowIfNull(successor);
+        string from = MandatePath(old, BusFolder.Mandates);
+        string to = MandatePath(old, BusFolder.RevokedMandates);
+        string path = MandatePath(successor, BusFolder.Mandates);
+        if (successor.Mandate?.Renews != old.Header.Id)
+        {
+            throw new InvalidOperationException("write rule: the successor does not renew " + old.Header.Id.Value);
+        }
+
+        if (!File.Exists(BusPaths.Resolve(_checkoutRoot, from)))
+        {
+            throw new InvalidOperationException("write rule: '" + from + "' is not in mandates/");
+        }
+
+        byte[] bytes = EnvelopeWriter.Serialize(successor);
+        return WriteAsync(
+            Subject("renew", old.Header.Id, old.Header.From.Value, old.Header.To.Value),
+            [from, to, path],
+            async token =>
+            {
+                Directory.CreateDirectory(BusPaths.Resolve(_checkoutRoot, BusPaths.RevokedMandates(_me.Tenant)));
+                if (Failure("mv", await _git.MoveAsync(_checkoutRoot, from, to, token).ConfigureAwait(false)) is { } moved)
+                {
+                    return moved;
+                }
+
+                await WriteFileAsync(path, bytes, token).ConfigureAwait(false);
+                return Failure("add", await _git.AddAsync(_checkoutRoot, [path], token).ConfigureAwait(false));
+            },
+            ct);
+    }
+
     /// <summary>The mandate branch of the write rule: Central only, a signed mandate of Central and this tenant, a path in the folder named.</summary>
     private string MandatePath(Model signedMandate, BusFolder folder)
     {

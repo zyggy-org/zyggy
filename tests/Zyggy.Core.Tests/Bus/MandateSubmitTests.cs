@@ -96,7 +96,8 @@ public sealed class MandateSubmitTests : IAsyncLifetime
         var ct = TestContext.Current.CancellationToken;
         await DropMandateAsync(Fields(), HomeLaptop, ct);
         DropRegistry(HomeLaptop, supervision: true);
-        MandateSubmitOutcome first = await Submission().SubmitAsync(new MandateJobRequest(HomeLaptop, MandateId, MandateJobKind.Build, "slice 2", Base: Branch), ct);
+        // the earlier job is a verify: a second open build of the step would be refused as a second driver (spec 67, BR-8)
+        MandateSubmitOutcome first = await Submission().SubmitAsync(new MandateJobRequest(HomeLaptop, MandateId, MandateJobKind.Verify, "slice 2", Base: Branch), ct);
         EnvelopeId earlier = first.Result.Should().BeOfType<Submitted>().Subject.Id;
 
         // Act
@@ -521,7 +522,8 @@ public sealed class MandateSubmitTests : IAsyncLifetime
         var ct = TestContext.Current.CancellationToken;
         await DropMandateAsync(Fields(), HomeLaptop, ct);
         DropRegistry(HomeLaptop, supervision: true);
-        MandateSubmitOutcome first = await Submission().SubmitAsync(new MandateJobRequest(HomeLaptop, MandateId, MandateJobKind.Build, "slice 2", Base: Branch), ct);
+        // the earlier job is a verify: a second open build of the step would be refused as a second driver (spec 67, BR-8)
+        MandateSubmitOutcome first = await Submission().SubmitAsync(new MandateJobRequest(HomeLaptop, MandateId, MandateJobKind.Verify, "slice 2", Base: Branch), ct);
         EnvelopeId earlier = first.Result.Should().BeOfType<Submitted>().Subject.Id;
 
         // Act

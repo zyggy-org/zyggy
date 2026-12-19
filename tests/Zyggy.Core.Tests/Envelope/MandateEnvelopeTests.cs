@@ -155,6 +155,7 @@ public sealed class MandateEnvelopeTests
         result.Rejection.Field.Should().Be(left);
     }
 
+    // Spec 67 AC-16: a hand-made mandate without the two caps is still read as 6 and 4.
     [Fact]
     public void Parse_OptionalFieldsAbsent_TheDefaults()
     {

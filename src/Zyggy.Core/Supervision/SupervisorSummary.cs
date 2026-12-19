@@ -49,6 +49,13 @@ internal static class SupervisorSummary
             .Append("accepted: ").Append(Listing([.. accepted], "; ", "none", AcceptedBudget)).Append('\n')
             .Append("decisions: ").Append(Listing([.. kinds], ", ", "none", int.MaxValue)).Append('\n')
             .Append("waiting for the owner: ").Append(Listing([.. waiting], ", ", "nothing", WaitingBudget));
+
+        // Spec 67, BR-12: the provisional decisions the owner has not closed stand; the summary lists them.
+        if (ledger.OpenProvisional.Count > 0)
+        {
+            text.Append("\nprovisional, open: ").Append(Listing([.. ledger.OpenProvisional.Select(d => d.Id.Value)], ", ", "none", WaitingBudget));
+        }
+
         return text.Length <= MaxLength ? text.ToString() : text.ToString(0, MaxLength);
     }
 

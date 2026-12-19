@@ -46,7 +46,8 @@ public sealed class WorktreeDescriptionTests : IDisposable
         { "timeout", false },
     };
 
-    private static string Branch(Model job) => "zyggy/" + job.Header.Id.Value;
+    // Spec 67 BR-9: a described job's branch carries the description as its title.
+    private static string Branch(Model job) => "zyggy/cart-slice-2-totals-" + job.Header.Id.Value;
 
     private Task<Model> JobAsync(string? branch, string? description, bool worktree = true, EnvelopeId? id = null) =>
         JobRunnerHarness.JobAsync(new JobFields(_project.Root, Worktree: worktree, Branch: branch, Description: description), id: id);
@@ -230,7 +231,7 @@ public sealed class WorktreeDescriptionTests : IDisposable
         var reply = await _h.Build().RunAsync(job, CancellationToken.None);
 
         // Assert
-        Body(reply).Should().Be("done\n\nbranch " + Branch(job) + " pushed at " + WorktreeGit.TipSha + "\n");
+        Body(reply).Should().Be("done\n\nbranch zyggy/" + job.Header.Id.Value + " pushed at " + WorktreeGit.TipSha + "\n");
     }
 
     // AC-13: the prompt for a job with branch and description equals, byte for byte, the prompt for the same job without them.

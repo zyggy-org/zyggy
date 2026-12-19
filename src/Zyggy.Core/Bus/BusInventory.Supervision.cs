@@ -87,6 +87,7 @@ public sealed partial class BusInventory
         var decided = new List<DecisionRecord>();
         var mandateOf = new Dictionary<EnvelopeId, EnvelopeId>();
         var mandateFor = new Dictionary<EnvelopeId, MachineName?>();
+        var live = new List<EnvelopeId>();
         using (await LockAsync(ct).ConfigureAwait(false))
         {
             foreach (string folder in new[] { BusPaths.Mandates(_me.Tenant), BusPaths.RevokedMandates(_me.Tenant) })
@@ -96,6 +97,10 @@ public sealed partial class BusInventory
                     (_, Envelope.Envelope? mandate) = await SummariseAsync(path, id, ct).ConfigureAwait(false);
                     bool verified = mandate is { Type: EnvelopeType.Mandate } && mandate.Header.Id == id && mandate.Header.From == MachineName.Central;
                     mandateFor[id] = verified ? mandate!.Header.To : mandateFor.GetValueOrDefault(id);
+                    if (verified && folder == BusPaths.Mandates(_me.Tenant))
+                    {
+                        live.Add(id);
+                    }
                 }
             }
 
@@ -170,7 +175,18 @@ public sealed partial class BusInventory
             }
         }
 
-        return new JobWatchInput(running, reports, decisions);
+        // Spec 67, BR-14: the live mandates, each with the jobs it has used, so the watch can tell one nearing its expiry.
+        var mandates = new List<WatchedMandate>();
+        foreach (EnvelopeId id in live)
+        {
+            MandateLedger ledger = await MandateLedgerAsync(id, ct).ConfigureAwait(false);
+            if (ledger is { Revoked: false, Mandate: { Mandate: { } fields } envelope })
+            {
+                mandates.Add(new WatchedMandate(id, envelope.Header.To, fields.Project, fields.Expires, ledger.Counted.Count, fields.MaxJobs));
+            }
+        }
+
+        return new JobWatchInput(running, reports, decisions) { Mandates = mandates };
     }
 
     /// <summary>

@@ -293,6 +293,12 @@ public sealed record RegistryDocument(
             entries["summary"] = Scalar(summary);
         }
 
+        // Spec 67 BR-13: the ids of the known walls, in name order; left out when empty.
+        if (project.Walls.Count > 0)
+        {
+            entries["walls"] = new FrontMatterSequence(project.Walls.Order(StringComparer.Ordinal).Select(Scalar));
+        }
+
         return new FrontMatterMapping(entries);
     }
 
@@ -489,7 +495,19 @@ public sealed record RegistryDocument(
                 return refusal;
             }
 
-            project = new RegistryProject(name, path, branch, agents, skills, summary);
+            // Spec 67 BR-13: the optional list of wall ids; absent (every file before spec 67) is no wall.
+            var walls = new List<string>();
+            if (mapping.Entries.TryGetValue("walls", out FrontMatterNode? wallsNode))
+            {
+                if (wallsNode is not FrontMatterSequence wallsSequence || wallsSequence.Items.Any(i => i is not FrontMatterScalar s || !Label.IsValid(s.Value)))
+                {
+                    return RegistryParse.Refused(field + ".walls", "not a list of labels");
+                }
+
+                walls.AddRange(wallsSequence.Items.Select(i => ((FrontMatterScalar)i).Value).Order(StringComparer.Ordinal));
+            }
+
+            project = new RegistryProject(name, path, branch, agents, skills, summary) { Walls = walls };
             return null;
         }
 

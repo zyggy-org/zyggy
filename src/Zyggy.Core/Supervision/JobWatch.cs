@@ -44,7 +44,20 @@ internal sealed record WatchedDecision(EnvelopeId Decision, DateTimeOffset Creat
 /// <param name="Running">The claimed jobs Central sent that have an accepted record.</param>
 /// <param name="Reports">The reports to Central under a mandate.</param>
 /// <param name="Decisions">The decisions under a mandate.</param>
-internal sealed record JobWatchInput(IReadOnlyList<WatchedJob> Running, IReadOnlyList<WatchedReport> Reports, IReadOnlyList<WatchedDecision> Decisions);
+internal sealed record JobWatchInput(IReadOnlyList<WatchedJob> Running, IReadOnlyList<WatchedReport> Reports, IReadOnlyList<WatchedDecision> Decisions)
+{
+    /// <summary>Gets the live mandates (spec 67, BR-14), so one within a day of its expiry is told once.</summary>
+    public IReadOnlyList<WatchedMandate> Mandates { get; init; } = [];
+}
+
+/// <summary>A live mandate as the watch sees it (spec 67, BR-14): ids, names and numbers only.</summary>
+/// <param name="Mandate">The mandate's id.</param>
+/// <param name="Machine">The machine it is for.</param>
+/// <param name="Project">Its project.</param>
+/// <param name="Expires">When it expires.</param>
+/// <param name="Used">The jobs it has used, its predecessors' included.</param>
+/// <param name="Max">Its <c>max_jobs</c>.</param>
+internal sealed record WatchedMandate(EnvelopeId Mandate, MachineName Machine, string Project, DateTimeOffset Expires, int Used, int Max);
 
 /// <summary>One line waiting for Central's session.</summary>
 /// <param name="Key">The event's key: its kind and ids, so it is told once.</param>
@@ -74,6 +87,8 @@ internal static class JobWatch
     internal const int SilentMax = 3;
 
     private static readonly TimeSpan Forget = Horizon * 2;
+
+    private static readonly TimeSpan RenewWarning = TimeSpan.FromHours(24);
 
     private const int LockTries = 40;
 
@@ -142,6 +157,12 @@ internal static class JobWatch
         {
             Watch(state, job, TimeSpan.FromMinutes(silentMinutes), now);
             Changed(state, job, TimeSpan.FromMinutes(tellMinutes), now);
+        }
+
+        // Spec 67, BR-14: once, when a live mandate is within 24 hours of its expiry.
+        foreach (WatchedMandate mandate in input.Mandates.Where(m => m.Expires > now && m.Expires - now <= RenewWarning))
+        {
+            Add(state, "expiring:" + mandate.Mandate.Value, now, now, ExpiringLine(mandate, now));
         }
 
         int added = Math.Max(0, state.Pending.Count - before);
@@ -332,6 +353,11 @@ internal static class JobWatch
             state.Pending.Add(new WatchLine(key, at, line));
         }
     }
+
+    private static string ExpiringLine(WatchedMandate mandate, DateTimeOffset now) =>
+        string.Create(
+            CultureInfo.InvariantCulture,
+            $"- mandate {mandate.Mandate.Value} ({mandate.Project} on {mandate.Machine.Value}) expires in {(int)Math.Ceiling((mandate.Expires - now).TotalHours)} h, {mandate.Used} of {mandate.Max} jobs used: zyggy mandate renew {mandate.Mandate.Value} --expires 7d");
 
     private static string ReportedLine(WatchedReport report) =>
         "- job " + report.Job.Value + " on " + report.Machine.Value + " reported "

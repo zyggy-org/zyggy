@@ -641,12 +641,27 @@ public static class EnvelopeParser
                 return false;
             }
 
+            // Spec 67, BR-14: the optional `renews`, the mandate this one renews.
+            if (!Text("renews", false, out string? renewsText))
+            {
+                return false;
+            }
+
+            EnvelopeId? renews = null;
+            if (renewsText is not null && (!EnvelopeId.TryParse(renewsText, out renews) || renews == header.Id))
+            {
+                return Reject(FieldReader.Invalid("renews", "must be the ULID of another mandate"));
+            }
+
             if (!body.IsEmpty)
             {
                 return Reject(FieldReader.Invalid("body", "must be empty"));
             }
 
-            mandate = new MandateFields(project!, goal!, allowedTools, maxJobs, expires!.Value, spec, specCommit, branches, perHour, perStep, grantTexts is null ? null : grants, sessions ?? false);
+            mandate = new MandateFields(project!, goal!, allowedTools, maxJobs, expires!.Value, spec, specCommit, branches, perHour, perStep, grantTexts is null ? null : grants, sessions ?? false)
+            {
+                Renews = renews,
+            };
             return true;
         }
 
@@ -1023,7 +1038,18 @@ public static class EnvelopeParser
                 return Reject(FieldReader.Invalid("body", "must be 1 to 1200 characters"));
             }
 
-            decision = new DecisionFields(kind, basis, undo!, mandate, project, step, evidence);
+            // Spec 67, BR-12: a provisional decision is an answer, correct or next under a mandate.
+            if (!Bool("provisional", out bool? provisional))
+            {
+                return false;
+            }
+
+            if (provisional == true && (mandate is null || kind is not (DecisionKind.Answer or DecisionKind.Correct or DecisionKind.Next)))
+            {
+                return Reject(FieldReader.Invalid("provisional", "is an answer, correct or next under a mandate"));
+            }
+
+            decision = new DecisionFields(kind, basis, undo!, mandate, project, step, evidence) { Provisional = provisional == true };
             return true;
         }
 

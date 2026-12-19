@@ -404,8 +404,29 @@ public sealed partial class SupervisorStepTests : IAsyncLifetime
         string template = SupervisorStep.Template();
 
         // Assert
-        template.Should().Be(TemplateBefore.Replace(Step4Before, Step4After, StringComparison.Ordinal));
+        template.Should().Be(TemplateBefore
+            .Replace(Step4Before, Step4After, StringComparison.Ordinal)
+            .Replace(EscalateBefore, ProvisionalAfter, StringComparison.Ordinal)
+            .Replace("[--evidence <id>]... --undo", "[--evidence <id>]... [--provisional] --undo", StringComparison.Ordinal));
     }
+
+    // Spec 67 AC-12 (BR-12, O3): the supervisor decides provisionally only what can be undone inside the project and never closes one.
+    [Fact]
+    public void Template_ProvisionalRule_NamesWhatIsNeverProvisional()
+    {
+        // Act
+        string template = SupervisorStep.Template();
+
+        // Assert
+        template.Should().Contain(ProvisionalAfter);
+    }
+
+    private const string EscalateBefore =
+        "   - Central proposes and the owner decides (escalate): anything that changes the spec's meaning or scope, deleting data, rewriting history, anything outward.\n";
+
+    private const string ProvisionalAfter =
+        "   - Central decides provisionally and goes on (answer, correct or next with `--provisional`, `--mandate` and the `--undo` line that reverses it): a question that can be undone inside the project, such as the spec's meaning or scope or a design choice. Take the recommended option and continue with what does not depend on it; the decision stands until the owner accepts or reverts it in an attended session. Never accept or correct a provisional decision yourself.\n"
+        + "   - Central proposes and the owner decides (escalate, and wait): anything outward, deleting data, rewriting history, a secret, a security rule, a cap. Release (and promote, once it exists) is never decided provisionally and is sent only as its grant allows; while a provisional decision of the mandate is open it is refused.\n";
 
     // Spec 63 AC-9: the fixed tool list is today's, in today's order.
     [Fact]

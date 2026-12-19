@@ -65,7 +65,7 @@ public sealed class MandateBranchCreateTests : IAsyncLifetime
 
         // Assert
         Model report = (await ReportsAsync(ct)).Single();
-        string? tip = await _project.ResolveAsync(_project.OriginDir, "refs/heads/zyggy/" + job, ct);
+        string? tip = await _project.ResolveAsync(_project.OriginDir, "refs/heads/zyggy/slice-1-" + job, ct);
         new
         {
             report.Report!.Status,
@@ -96,7 +96,7 @@ public sealed class MandateBranchCreateTests : IAsyncLifetime
         // Assert
         new
         {
-            Start = await _project.ResolveAsync(_project.OriginDir, "refs/heads/zyggy/" + second + "^", ct),
+            Start = await _project.ResolveAsync(_project.OriginDir, "refs/heads/zyggy/slice-2-" + second + "^", ct),
             First = await _project.ResolveAsync(_project.OriginDir, "refs/heads/" + Feature + ":src/new.txt", ct) is not null,
             Second = await _project.ResolveAsync(_project.OriginDir, "refs/heads/" + Feature + ":src/second.txt", ct) is not null,
         }.Should().BeEquivalentTo(new { Start = created, First = true, Second = true });
@@ -152,7 +152,7 @@ public sealed class MandateBranchCreateTests : IAsyncLifetime
         Model report = (await ReportsAsync(ct)).Single();
         new
         {
-            Start = await _project.ResolveAsync(_project.OriginDir, "refs/heads/zyggy/" + job + "^", ct),
+            Start = await _project.ResolveAsync(_project.OriginDir, "refs/heads/zyggy/slice-1-" + job + "^", ct),
             Branch = await _project.ResolveAsync(_project.OriginDir, "refs/heads/" + Feature, ct),
             NotCreated = !report.BodyText.Contains("base: created", StringComparison.Ordinal),
         }.Should().BeEquivalentTo(new { Start = main, Branch = (string?)null, NotCreated = true }, report.BodyText);

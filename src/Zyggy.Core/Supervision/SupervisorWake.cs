@@ -505,7 +505,8 @@ internal sealed partial class SupervisorWake : IDisposable
             }
 
             MandateState state = ledger.StateAt(now);
-            if (state == MandateState.Paused)
+            // Spec 67, BR-12: a pause the owner caused by reverting a provisional decision needs no escalation to him.
+            if (state == MandateState.Paused && !ledger.PausedByRevert)
             {
                 IReadOnlyList<MandateReportEntry> reports = SupervisorSummary.PauseReports(ledger);
                 MandateReportEntry third = reports[^1];
