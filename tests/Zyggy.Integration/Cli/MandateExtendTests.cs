@@ -4,11 +4,14 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 
 using Zyggy.Core.Bus;
+using Zyggy.Core.Configuration;
 using Zyggy.Core.Envelope;
 using Zyggy.Core.Jobs;
 using Zyggy.Core.Jobs.Hook;
 using Zyggy.Core.Registry;
+using Zyggy.Core.Tenancy;
 using Zyggy.Core.Tests.Infrastructure;
+using Zyggy.Integration.Infrastructure;
 
 using Model = Zyggy.Core.Envelope.Envelope;
 
@@ -84,6 +87,53 @@ public sealed class MandateExtendTests : IAsyncLifetime
             StepJobs = (int?)2,
             By = (DecisionAuthor?)DecisionAuthor.Session,
         });
+    }
+
+    // AC-10: when the bus refuses the push the decision stays to be pushed later: exit 7 and the line says so with the new cap.
+    [Fact]
+    public async Task Extend_PushRefused_SaysNotPushedYet()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        EnvelopeId mandate = await ExtendedNowAsync(reports: 1, ct);
+        string hook = Path.Combine(_harness.Bus.BareDir, "hooks", "pre-receive");
+        Directory.CreateDirectory(Path.GetDirectoryName(hook)!);
+        await File.WriteAllTextAsync(hook, "#!/bin/sh\necho 'pre-receive: refused by fixture' >&2\nexit 1\n", ct);
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(hook, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
+        // Act
+        var (exit, console) = await _harness.RunAsync(["mandate", "extend", mandate.Value, "--step", "s1", "--jobs", "2"], _centralJson, ct: ct);
+
+        // Assert
+        new { Exit = exit, Line = console.Stdout.TrimEnd().EndsWith("step 's1': 2 more job(s), cap now 6  (not pushed yet)", StringComparison.Ordinal) }
+            .Should().BeEquivalentTo(new { Exit = 7, Line = true }, console.Stdout + console.Stderr);
+    }
+
+    // AC-10 (the shared write path of the mandate verbs the extend verb now runs through): a verb without its own line, revoke, says
+    // "(not pushed yet)" after its default line when the bus refuses the push.
+    [Fact]
+    public async Task Revoke_PushRefused_DefaultLineSaysNotPushedYet()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        EnvelopeId mandate = await ExtendedNowAsync(reports: 1, ct);
+        string hook = Path.Combine(_harness.Bus.BareDir, "hooks", "pre-receive");
+        Directory.CreateDirectory(Path.GetDirectoryName(hook)!);
+        await File.WriteAllTextAsync(hook, "#!/bin/sh\necho 'pre-receive: refused by fixture' >&2\nexit 1\n", ct);
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(hook, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
+        // Act
+        var (exit, console) = await _harness.RunAsync(["mandate", "revoke", mandate.Value], _centralJson, ct: ct);
+
+        // Assert
+        new { Exit = exit, Stdout = console.Stdout.TrimEnd() }
+            .Should().BeEquivalentTo(new { Exit = 7, Stdout = "revoked " + mandate.Value + "  (not pushed yet)" }, console.Stderr);
     }
 
     // AC-10: before the extension a submit for the step is refused at the old cap; after it two more pass and the next is refused.
@@ -216,6 +266,70 @@ public sealed class MandateExtendTests : IAsyncLifetime
             .Should().BeEquivalentTo(new { Exit = 3, Refusal = true }, console.Stderr);
     }
 
+    // AC-10: a step_jobs decision not signed by Central is not counted: the cap stays. Its bytes changed after signing (the extra jobs,
+    // the sender) or a key Central does not hold.
+    [Theory]
+    [InlineData("step_jobs: 2", "step_jobs: 4")]
+    [InlineData("from: central", "from: home-laptop")]
+    [InlineData("key_id: acme/1", "key_id: acme/9")]
+    public async Task Submit_AfterAForgedStepJobsDecision_CapUnchanged(string from, string to)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await SeedStepJobsDecisionAsync(from, to, ct);
+
+        // Act
+        var (exit, console) = await SubmitAsync("build", ct);
+
+        // Assert
+        new { Exit = exit, Refusal = console.Stderr.Contains("max_jobs_per_step", StringComparison.Ordinal) }
+            .Should().BeEquivalentTo(new { Exit = 3, Refusal = true }, console.Stderr);
+    }
+
+    // AC-10: after an extension by 2 the node's intake takes the job above the old cap (the production listener and runner, fake claude).
+    [Fact]
+    public async Task Intake_AfterExtendByTwo_JobAboveTheOldCap_ClaimedAndRun()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        using WorktreeProject project = await WorktreeProject.CreateAsync(_harness.Bus, ct);
+        string capture = _harness.Scratch.File("capture.bin");
+        await using ServiceProvider laptop = await LaptopAsync(project, capture, ct);
+        EnvelopeId mandate = await ExtendedNowAsync(reports: 2, ct);
+        SeededJob job = await SeedJobAsync(mandate, ct);
+
+        // Act
+        (await laptop.GetRequiredService<IBusProvider>().PullAsync(ct)).Succeeded.Should().BeTrue();
+        await laptop.GetRequiredService<BusListener>().ProcessOnceAsync(ct);
+
+        // Assert
+        Model report = await ReportInReplyToAsync(job.Id, ct);
+        new { report.Report!.Status, report.Report.Reason, ModelRan = File.Exists(capture) }
+            .Should().BeEquivalentTo(new { Status = ReportStatus.Done, Reason = (string?)null, ModelRan = true }, report.BodyText);
+    }
+
+    // AC-10: after an extension by 2 the node's intake refuses the third job above the old cap, without a model call.
+    [Fact]
+    public async Task Intake_AfterExtendByTwo_ThirdJobAboveTheOldCap_Refused()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        using WorktreeProject project = await WorktreeProject.CreateAsync(_harness.Bus, ct);
+        string capture = _harness.Scratch.File("capture.bin");
+        await using ServiceProvider laptop = await LaptopAsync(project, capture, ct);
+        EnvelopeId mandate = await ExtendedNowAsync(reports: 4, ct);
+        SeededJob job = await SeedJobAsync(mandate, ct);
+
+        // Act
+        (await laptop.GetRequiredService<IBusProvider>().PullAsync(ct)).Succeeded.Should().BeTrue();
+        await laptop.GetRequiredService<BusListener>().ProcessOnceAsync(ct);
+
+        // Assert
+        Model report = await ReportInReplyToAsync(job.Id, ct);
+        new { report.Report!.Status, report.Report.Reason, ModelRan = File.Exists(capture) }
+            .Should().BeEquivalentTo(new { Status = ReportStatus.Rejected, Reason = (string?)"mandate_invalid", ModelRan = false }, report.BodyText);
+    }
+
     // AC-10: the job hook verb refuses every way of running the verb under a bare Bash and Bash(zyggy *), with BR-10's rule.
     [Theory]
     [InlineData("Bash", "zyggy mandate extend 01M9T710FFFFFFFFFFFFFFFFFF --step s1 --jobs 2")]
@@ -281,6 +395,104 @@ public sealed class MandateExtendTests : IAsyncLifetime
             console.Io,
             ct);
         return (exit, console);
+    }
+
+    // A mandate granted on the real clock (the node judges at the real time), with `reports` done reports on s1 and an extension by 2.
+    private async Task<EnvelopeId> ExtendedNowAsync(int reports, CancellationToken ct)
+    {
+        (string central, Dictionary<string, string?> health) = _harness.SupervisedCentral();
+        var (granted, grantConsole) = await _harness.RunAsync(
+            [
+                "mandate", "grant", "--to", "home-laptop", "--project", "shop", "--goal", "Build the booking pool",
+                "--spec", "_specs/12-booking-pool.md", "--spec-commit", "0123456789abcdef0123456789abcdef01234567",
+                "--allowed-tools", "Read,Edit", "--max-jobs", "20", "--max-jobs-per-step", "2", "--expires", "3d",
+            ],
+            central,
+            extraEnvironment: health,
+            ct: ct);
+        granted.Should().Be(0, grantConsole.Stderr);
+        EnvelopeId mandate = EnvelopeId.Parse(grantConsole.Stdout.Split(' ', 3)[1]);
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        for (int i = 1; i <= reports; i++)
+        {
+            DateTimeOffset at = now.AddMinutes(-30 + i);
+            var fields = new ReportFields(ReportStatus.Done, null, NumTurns: 5, Model: "claude-test", Mandate: mandate, Step: "s1", JobType: i % 2 == 1 ? "build" : "verify");
+            await _harness.Bus.SeedSignedReportAsync(
+                CliHarness.HomeLaptop, CliHarness.Central, EnvelopeId.New(at.AddMinutes(-1)), TestKeys.Acme1, _harness.Store, "## REPORT\nsummary: ok\n", created: at, fields: fields, ct: ct);
+        }
+
+        var (extended, extendConsole) = await _harness.RunAsync(["mandate", "extend", mandate.Value, "--step", "s1", "--jobs", "2"], _centralJson, ct: ct);
+        extended.Should().Be(0, extendConsole.Stderr);
+        return mandate;
+    }
+
+    private Task<SeededJob> SeedJobAsync(EnvelopeId mandate, CancellationToken ct) => _harness.Bus.SeedSignedJobAsync(
+        CliHarness.Central,
+        CliHarness.HomeLaptop,
+        TestKeys.Acme1,
+        _harness.Store,
+        "Build the step.\n",
+        fields: new JobFields("shop", Worktree: true, TimeoutMinutes: 2, AllowedTools: ["Read", "Edit"], Mandate: mandate, Step: "s1", JobType: "build"),
+        ct: ct);
+
+    private async Task<ServiceProvider> LaptopAsync(WorktreeProject project, string capture, CancellationToken ct)
+    {
+        var environment = new Dictionary<string, string>
+        {
+            ["ZYGGY_FAKE_CLAUDE_SCENARIO"] = "done",
+            ["ZYGGY_FAKE_CLAUDE_CAPTURE"] = capture,
+        };
+        NodeConfiguration configuration = TestHost.NodeConfigurationFor(_harness.Bus, CliHarness.HomeLaptop);
+        ServiceProvider services = TestHost.BuildRunnerListener(_harness.Bus, CliHarness.HomeLaptop, _harness.Store, FakeClaude.ExecutablePath, configuration, o =>
+        {
+            o.NodeDir = project.NodeDir;
+            o.TimeoutOverride = TimeSpan.FromSeconds(30);
+            o.ModelEnvironment = environment;
+        });
+        services.GetRequiredService<RegistrySnapshot>().Replace(new RegistryDocument(
+            CliHarness.Acme,
+            CliHarness.HomeLaptop,
+            RegistryOs.Windows,
+            DateTimeOffset.UtcNow,
+            null,
+            null,
+            [new RegistryProject("shop", project.Path.Replace('\\', '/'), "main", [], [], null)]));
+        (await services.GetRequiredService<BusListener>().StartAsync(ct)).Should().Be(BusStartupResult.Clean);
+        return services;
+    }
+
+    private async Task<Model> ReportInReplyToAsync(EnvelopeId job, CancellationToken ct)
+    {
+        string folder = BusPaths.Reports(CliHarness.Acme, CliHarness.HomeLaptop);
+        string listing = await _harness.Bus.RunGitAsync(_harness.Bus.BareDir, ["ls-tree", "-r", "--name-only", "main", "--", folder], ct);
+        foreach (string path in listing.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Where(p => p.EndsWith(".md", StringComparison.Ordinal)))
+        {
+            Model report = await _harness.ParseOnMainAsync(path, ct);
+            if (report.Header.InReplyTo == job)
+            {
+                return report;
+            }
+        }
+
+        throw new InvalidOperationException("no report answers " + job.Value);
+    }
+
+    // A next decision with step_jobs 4 for s1 in reply to the mandate, in central's decisions folder, that does not pass the one
+    // signature-and-sender check: its bytes altered after signing, or written by home-laptop.
+    // (An envelope with another sender than central cannot even be built: the model refuses `from` other than central for a decision.)
+    private async Task SeedStepJobsDecisionAsync(string from, string to, CancellationToken ct)
+    {
+        EnvelopeId id = EnvelopeId.New(T.AddMinutes(-10));
+        Model decision = Model.CreateDecision(
+            new EnvelopeHeader(CliHarness.Acme, id, CliHarness.Central, CliHarness.HomeLaptop, T.AddMinutes(-10), EnvelopePriority.Normal, _mandate),
+            new DecisionFields(DecisionKind.Next, DecisionBasis.Reported, "nothing to undo", _mandate, "shop", "s1") { By = DecisionAuthor.Session, StepJobs = 2 },
+            "Go on with s1.\n"u8.ToArray());
+        EnvelopeResult signed = await new EnvelopeSigner(_harness.Store).SignAsync(decision, TestKeys.Acme1, ct);
+        signed.IsAccepted.Should().BeTrue(signed.Rejection?.ToString());
+        string text = System.Text.Encoding.UTF8.GetString(EnvelopeWriter.Serialize(signed.Envelope!));
+        text.Should().Contain(from, "the forgery must change the signed bytes");
+        byte[] stored = System.Text.Encoding.UTF8.GetBytes(text.Replace(from, to, StringComparison.Ordinal));
+        await _harness.Bus.SeedRawFileAsync(BusPaths.EnvelopeFile(BusPaths.Decisions(CliHarness.Acme, CliHarness.Central), id), stored, "seed: forged decision", ct);
     }
 
     private async Task NotActiveAsync(string state, CancellationToken ct)

@@ -249,7 +249,7 @@ internal static class MandateCommand
         var step = new Option<string>("--step") { Description = "The step label.", Required = true };
         var jobs = new Option<int>("--jobs") { Description = "How many more jobs the step may take: 1 to 4 (at most 8 extra in total).", Required = true };
         var command = new Command("extend", "Central, attended only: give a step of a mandate 1 to 4 more jobs (at most 8 extra per step).") { id, step, jobs, BusHost.ConfigOption, BusHost.VerboseOption };
-        command.SetAction((parseResult, ct) => ExtendAsync(environment, io, configure, parseResult, parseResult.GetValue(id), parseResult.GetValue(step) ?? string.Empty, parseResult.GetValue(jobs), ct));
+        command.SetAction((parseResult, ct) => ExtendAsync(environment, io, configure, parseResult, parseResult.GetValue(id), parseResult.GetRequiredValue(step), parseResult.GetValue(jobs), ct));
         return command;
     }
 
