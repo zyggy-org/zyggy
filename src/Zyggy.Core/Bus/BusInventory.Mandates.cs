@@ -117,6 +117,7 @@ public sealed partial class BusInventory
         {
             OpenProvisional = [.. provisional.Where(p => !closings.Any(c => c.InReplyTo == p.Id))],
             Reverted = reverted,
+            Chain = chain,
             Decisions = [.. decisions.Where(d => (d.Fields.Mandate is { } m && chain.Contains(m)) || under.Contains(d.InReplyTo)).OrderBy(d => d.Id.Value, StringComparer.Ordinal)],
         };
     }

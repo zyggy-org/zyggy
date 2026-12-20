@@ -54,7 +54,7 @@ internal static class MandateSteps
                 _ => "open",
             };
             sb.Append(step).Append("  ").Append(state)
-                .Append("  jobs ").Append(Number(jobs.Length)).Append('/').Append(Number(fields.MaxJobsPerStep))
+                .Append("  jobs ").Append(Number(jobs.Length)).Append('/').Append(Number(ledger.StepCapOf(step)))
                 .Append(" (").AppendJoin(", ", PerKind(jobs)).Append(')')
                 .Append(sum.Tail()).Append('\n');
         }

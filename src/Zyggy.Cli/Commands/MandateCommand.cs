@@ -37,6 +37,7 @@ internal static class MandateCommand
             CreateSteps(environment, io, configure),
             CreateRevoke(environment, io, configure),
             CreateResume(environment, io, configure),
+            CreateExtend(environment, io, configure),
             CreateRenew(environment, io, configure),
         };
 
@@ -239,6 +240,45 @@ internal static class MandateCommand
         var command = new Command("resume", "Central, attended only: write a resume decision on a paused mandate; earlier reports no longer count towards a pause.") { id, BusHost.ConfigOption, BusHost.VerboseOption };
         command.SetAction((parseResult, ct) => ResumeAsync(environment, io, configure, parseResult, parseResult.GetValue(id), ct));
         return command;
+    }
+
+    // Spec 70, BR-10: the owner gives a stuck step 1 to 4 more jobs, at most 8 extra; attended only, never from a run or a job.
+    private static Command CreateExtend(CliEnvironment environment, VerbIo io, Action<IServiceCollection>? configure)
+    {
+        var id = new Argument<string>("id") { Description = "The mandate's id." };
+        var step = new Option<string>("--step") { Description = "The step label.", Required = true };
+        var jobs = new Option<int>("--jobs") { Description = "How many more jobs the step may take: 1 to 4 (at most 8 extra in total).", Required = true };
+        var command = new Command("extend", "Central, attended only: give a step of a mandate 1 to 4 more jobs (at most 8 extra per step).") { id, step, jobs, BusHost.ConfigOption, BusHost.VerboseOption };
+        command.SetAction((parseResult, ct) => ExtendAsync(environment, io, configure, parseResult, parseResult.GetValue(id), parseResult.GetValue(step) ?? string.Empty, parseResult.GetValue(jobs), ct));
+        return command;
+    }
+
+    private static async Task<int> ExtendAsync(CliEnvironment environment, VerbIo io, Action<IServiceCollection>? configure, ParseResult parseResult, string? idText, string step, int jobs, CancellationToken ct)
+    {
+        if (environment.HooksOff || !string.IsNullOrEmpty(environment.Get("ZYGGY_JOB")))
+        {
+            await io.Error.WriteLineAsync("zyggy: refused: a step is extended only in an attended session");
+            return ExitCodes.Configuration;
+        }
+
+        int cap = 0;
+        return await ChangeAsync(
+            environment,
+            io,
+            configure,
+            parseResult,
+            idText,
+            "extend",
+            "extended",
+            withPatterns: true,
+            async (services, mandate, token) =>
+            {
+                (AskDecideResult result, int newCap) = await services.GetRequiredService<MandateGranter>().ExtendAsync(mandate, step, jobs, services.GetRequiredService<DecisionWriter>(), token);
+                cap = newCap;
+                return result;
+            },
+            ct,
+            published => "extended " + published.Id.Value + "  step '" + step + "': " + jobs.ToString(CultureInfo.InvariantCulture) + " more job(s), cap now " + cap.ToString(CultureInfo.InvariantCulture));
     }
 
     // Spec 67, BR-14: renew moves the expiry and nothing else; the old mandate is revoked in the same commit.
@@ -445,7 +485,8 @@ internal static class MandateCommand
         string done,
         bool withPatterns,
         Func<IServiceProvider, EnvelopeId, CancellationToken, Task<AskDecideResult>> act,
-        CancellationToken ct)
+        CancellationToken ct,
+        Func<AskDecidePublished, string>? line = null)
     {
         if (environment.HooksOff)
         {
@@ -498,10 +539,10 @@ internal static class MandateCommand
         switch (result)
         {
             case AskDecidePublished { Pushed: true } published:
-                await io.Out.WriteLineAsync(done + " " + published.Id.Value);
+                await io.Out.WriteLineAsync(line?.Invoke(published) ?? done + " " + published.Id.Value);
                 return ExitCodes.Ok;
             case AskDecidePublished deferred:
-                await io.Out.WriteLineAsync(done + " " + deferred.Id.Value + "  (not pushed yet)");
+                await io.Out.WriteLineAsync((line?.Invoke(deferred) ?? done + " " + deferred.Id.Value) + "  (not pushed yet)");
                 return ExitCodes.PushDeferred;
             case AskDecideNotFound notFound:
                 await io.Error.WriteLineAsync("zyggy: mandate " + verb + ": " + notFound.Detail);

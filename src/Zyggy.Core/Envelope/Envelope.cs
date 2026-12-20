@@ -410,6 +410,12 @@ public sealed class Envelope
             Add(entries, "by", EnvelopeWire.ToWire(by));
         }
 
+        // Spec 70, BR-10: the owner's extra jobs for a step, only when set.
+        if (decision.StepJobs is { } stepJobs)
+        {
+            Add(entries, "step_jobs", stepJobs.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+
         return Create(entries, header, body);
     }
 

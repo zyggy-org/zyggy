@@ -291,6 +291,98 @@ public sealed partial class MandateGranter
         return result;
     }
 
+    /// <summary>
+    /// Gives <paramref name="step"/> of the live mandate <paramref name="id"/> <paramref name="jobs"/> more jobs (spec 70, BR-10): writes
+    /// a <c>decision</c> of kind <c>next</c> in reply to the mandate, with the mandate, the step and <c>step_jobs</c>, by the session.
+    /// Central only; the verb refuses an unattended run before it calls this. Refused, nothing written: <paramref name="jobs"/> outside
+    /// 1 to 4, the mandate not active, the step without a job under the mandate, the step's extra jobs would pass 8.
+    /// </summary>
+    /// <param name="id">The mandate's id.</param>
+    /// <param name="step">The step label.</param>
+    /// <param name="jobs">The extra jobs, 1 to 4.</param>
+    /// <param name="writer">Central's decision writer.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The decision and the step's new cap, or the refusal.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when an argument is null.</exception>
+    public async Task<(AskDecideResult Result, int Cap)> ExtendAsync(EnvelopeId id, string step, int jobs, DecisionWriter writer, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(id);
+        ArgumentNullException.ThrowIfNull(step);
+        ArgumentNullException.ThrowIfNull(writer);
+        if (_bus.Me.Machine != MachineName.Central)
+        {
+            return (new AskDecideRefused("machine", "only central extends a step"), 0);
+        }
+
+        if (jobs is < 1 or > 4)
+        {
+            return (new AskDecideRefused("jobs", "mandate extend: --jobs is 1 to 4"), 0);
+        }
+
+        MandateLedger ledger;
+        try
+        {
+            ledger = await _inventory.MandateLedgerAsync(id, ct).ConfigureAwait(false);
+        }
+        catch (BusBusyException ex)
+        {
+            return (new AskDecideFailed("lock", ex.Message), 0);
+        }
+
+        if (!ledger.FilePresent || ledger.Revoked)
+        {
+            return (new AskDecideNotFound("no live mandate " + id.Value), 0);
+        }
+
+        if (ledger.Mandate?.Mandate is not { } fields)
+        {
+            return (new AskDecideRefused("mandate", "the mandate file does not verify"), 0);
+        }
+
+        MandateState state = ledger.StateAt(_clock.GetUtcNow());
+        if (state != MandateState.Active)
+        {
+            return (new AskDecideRefused("mandate", "mandate extend: the mandate is " + state.ToString().ToLowerInvariant()), 0);
+        }
+
+        if (!ledger.Counted.Any(j => string.Equals(j.Step, step, StringComparison.Ordinal)))
+        {
+            return (new AskDecideRefused("step", "mandate extend: step '" + step + "' has no job under the mandate"), 0);
+        }
+
+        int extra = ledger.ExtraJobs(step);
+        if (extra + jobs > MandateLedger.MaxExtraJobsPerStep)
+        {
+            return (new AskDecideRefused("step", "mandate extend: step '" + step + "' already has " + extra.ToString(System.Globalization.CultureInfo.InvariantCulture) + " extra jobs: grant a new mandate"), 0);
+        }
+
+        string count = jobs.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var request = new DecisionRequest(
+            id,
+            ledger.Mandate.Header.To,
+            DecisionKind.Next,
+            DecisionBasis.Reported,
+            "The owner gave step '" + step + "' " + count + " more job(s).\n",
+            "zyggy mandate revoke " + id.Value,
+            Mandate: id,
+            Project: fields.Project,
+            Step: step)
+        {
+            By = DecisionAuthor.Session,
+            StepJobs = jobs,
+        };
+        AskDecideResult result = await writer.DecideAsync(request, null, ct).ConfigureAwait(false);
+        if (result is AskDecidePublished)
+        {
+            LogExtended(id.Value, step, jobs);
+        }
+
+        return (result, ledger.StepCapOf(step) + jobs);
+    }
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "extended step {Step} of mandate {Id} by {Jobs} job(s)")]
+    private partial void LogExtended(string id, string step, int jobs);
+
     [LoggerMessage(Level = LogLevel.Information, Message = "renewed mandate {Id} as {Successor}")]
     private partial void LogRenewed(string id, string successor);
 

@@ -85,6 +85,12 @@ internal sealed class JobHookPolicy
             return HookDecision.Deny(HookDecision.OutlookReadRule, command);
         }
 
+        // Spec 70, BR-10: a step's extra jobs are the owner's to give; no run reaches the verb, whatever its rules say.
+        if (shell && ShellCommand.RunsMandateExtend(command))
+        {
+            return HookDecision.Deny(HookDecision.MandateExtendRule, command);
+        }
+
         // A pattern rule vouches only for a simple command; one that is not simple is matched, and scanned, as a whole.
         var notSimple = shell ? ShellCommand.WhyNotSimple(command, ShellCommand.DialectOf(tool)) : null;
         IReadOnlyList<string> parts = !shell ? [] : notSimple is null ? ShellCommand.Parts(command) : [command];

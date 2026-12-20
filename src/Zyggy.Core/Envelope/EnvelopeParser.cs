@@ -1066,7 +1066,18 @@ public static class EnvelopeParser
                 by = writer;
             }
 
-            decision = new DecisionFields(kind, basis, undo!, mandate, project, step, evidence) { Provisional = provisional == true, By = by };
+            // Spec 70, BR-10: the owner's extra jobs for a step, 1 to 4, on a next under a mandate that names the step.
+            if (!Int("step_jobs", 1, out int? stepJobs))
+            {
+                return false;
+            }
+
+            if (stepJobs is not null && (stepJobs > 4 || kind != DecisionKind.Next || mandate is null || step is null))
+            {
+                return Reject(FieldReader.Invalid("step_jobs", "is 1 to 4, on a next under a mandate that names a step"));
+            }
+
+            decision = new DecisionFields(kind, basis, undo!, mandate, project, step, evidence) { Provisional = provisional == true, By = by, StepJobs = stepJobs };
             return true;
         }
 

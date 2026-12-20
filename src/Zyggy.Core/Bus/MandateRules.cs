@@ -234,6 +234,32 @@ public sealed record MandateLedger(
     /// </summary>
     internal IReadOnlyList<DecisionRecord> Decisions { get; init; } = [];
 
+    /// <summary>Spec 70, BR-10: the most extra jobs the owner's extensions may give one step in total.</summary>
+    public const int MaxExtraJobsPerStep = 8;
+
+    /// <summary>
+    /// The extra jobs the owner gave <paramref name="step"/> (spec 70, BR-10): the sum of <c>step_jobs</c> of the mandate's verified
+    /// decisions of Central (read through the one signature-and-sender check) of kind <c>next</c> that reply to the mandate (or a
+    /// mandate it renews) and name the step; at most <see cref="MaxExtraJobsPerStep"/>.
+    /// </summary>
+    /// <param name="step">The step label.</param>
+    /// <returns>The extra jobs, 0 to 8.</returns>
+    public int ExtraJobs(string? step) => Math.Min(
+        MaxExtraJobsPerStep,
+        Decisions
+            .Where(d => d.Fields is { Kind: DecisionKind.Next, StepJobs: { } } && string.Equals(d.Fields.Step, step, StringComparison.Ordinal) && (d.InReplyTo == Id || Chain.Contains(d.InReplyTo)))
+            .Sum(d => d.Fields.StepJobs!.Value));
+
+    /// <summary>
+    /// The cap of <paramref name="step"/> on both ends: the mandate's <c>max_jobs_per_step</c> plus the owner's extra jobs (spec 70, BR-10).
+    /// </summary>
+    /// <param name="step">The step label.</param>
+    /// <returns>The cap; 0 when the mandate does not verify.</returns>
+    public int StepCapOf(string? step) => (Mandate?.Mandate?.MaxJobsPerStep ?? 0) + ExtraJobs(step);
+
+    /// <summary>Gets the mandate's id and the ids of the mandates it renews (spec 67, BR-14).</summary>
+    internal IReadOnlySet<EnvelopeId> Chain { get; init; } = new HashSet<EnvelopeId>();
+
     /// <summary>
     /// Gets a value indicating whether the owner reverted a provisional decision after the last resume (spec 67, BR-12, O13): the
     /// mandate is paused until his resume.
@@ -608,7 +634,7 @@ public static class MandateRules
     // refusal names the counts per kind: build, prove, verify, correct, review first, then the other kinds, then the jobs without job_type.
     private static MandateVerdict? StepCap(MandateLedger ledger, string? step, EnvelopeId? self)
     {
-        int max = ledger.Mandate!.Mandate!.MaxJobsPerStep;
+        int max = ledger.StepCapOf(step);
         MandateJobEntry[] counted = [.. ledger.CountedForStep(step).Where(j => j.Id != self)];
         if (counted.Length < max)
         {
@@ -653,9 +679,9 @@ public static class MandateRules
             return stuck;
         }
 
-        int max = ledger.Mandate!.Mandate!.MaxJobsPerStep;
         foreach (string step in ledger.Counted.Where(j => j.Step is not null).Select(j => j.Step!).Distinct(StringComparer.Ordinal))
         {
+            int max = ledger.StepCapOf(step); // spec 70, BR-10: an extended step is no longer stuck
             IReadOnlyList<MandateJobEntry> jobs = ledger.CountedForStep(step);
             MandateReportEntry[] reports = [.. ledger.Reports.Where(r => string.Equals(r.Step, step, StringComparison.Ordinal))];
             IReadOnlyList<DecisionRecord> decisions = MandateSteps.DecisionsOf(ledger, step);
