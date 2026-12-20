@@ -253,9 +253,12 @@ public sealed class SupervisorIdleTests : IAsyncLifetime
         await _harness.RunAsync(Quiet, ct, Services);
 
         // Assert
-        Model[] escalates = [.. (await DecisionsAsync(ct)).Where(d => d.Decision!.Kind == DecisionKind.Escalate)];
-        new { Runs = _model.Runs.Count, Escalates = escalates.Length, Text = escalates[0].BodyText.Contains("the supervisor decided twice without starting a job", StringComparison.Ordinal), escalates[0].Header.InReplyTo }
-            .Should().BeEquivalentTo(new { Runs = 0, Escalates = 1, Text = true, InReplyTo = (EnvelopeId?)report }, Log());
+        Model[] decisions = [.. await DecisionsAsync(ct)];
+        Model[] escalates = [.. decisions.Where(d => d.Decision!.Kind == DecisionKind.Escalate)];
+        // The waiting list (OwnerView) lists an item whose newest decision is an escalate: the report's newest decision is that escalate.
+        DecisionKind newestOnReport = decisions.Where(d => d.Header.InReplyTo == report).OrderByDescending(d => d.Header.Id.Value, StringComparer.Ordinal).First().Decision!.Kind;
+        new { Runs = _model.Runs.Count, Escalates = escalates.Length, Text = escalates[0].BodyText.Contains("the supervisor decided twice without starting a job", StringComparison.Ordinal), escalates[0].Header.InReplyTo, Waiting = newestOnReport }
+            .Should().BeEquivalentTo(new { Runs = 0, Escalates = 1, Text = true, InReplyTo = (EnvelopeId?)report, Waiting = DecisionKind.Escalate }, Log());
     }
 
     // AC-7: not tripped: a session's decision after one run decision; two run decisions with a job between them; two without a writer.

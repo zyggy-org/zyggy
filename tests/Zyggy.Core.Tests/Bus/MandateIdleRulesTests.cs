@@ -39,6 +39,39 @@ public sealed class MandateIdleRulesTests
         tripped.Should().BeFalse();
     }
 
+    // AC-7: not tripped by the owner's resume after a run's next, by a session's accept after a run's next, by one supervisor next
+    // after a session's accept, nor by two decisions without `by`.
+    [Theory]
+    [InlineData(DecisionKind.Next, DecisionAuthor.Run, DecisionKind.Resume, DecisionAuthor.Session)]
+    [InlineData(DecisionKind.Next, DecisionAuthor.Run, DecisionKind.Accept, DecisionAuthor.Session)]
+    [InlineData(DecisionKind.Accept, DecisionAuthor.Session, DecisionKind.Next, DecisionAuthor.Run)]
+    [InlineData(DecisionKind.Next, null, DecisionKind.Next, null)]
+    public void DecidedTwiceWithoutJob_NotBothRunSteps_NotTripped(DecisionKind olderKind, DecisionAuthor? olderBy, DecisionKind newerKind, DecisionAuthor? newerBy)
+    {
+        // Arrange
+        MandateLedger ledger = Ledger([], [Decision(olderKind, olderBy, -20), Decision(newerKind, newerBy, -10)]);
+
+        // Act
+        bool tripped = MandateRules.DecidedTwiceWithoutJob(ledger);
+
+        // Assert
+        tripped.Should().BeFalse();
+    }
+
+    // AC-7: two run nexts with no job after the older: tripped.
+    [Fact]
+    public void DecidedTwiceWithoutJob_TwoRunNextsWithoutJob_Tripped()
+    {
+        // Arrange
+        MandateLedger ledger = Ledger([], [Decision(DecisionKind.Next, DecisionAuthor.Run, -20), Decision(DecisionKind.Next, DecisionAuthor.Run, -10)]);
+
+        // Act
+        bool tripped = MandateRules.DecidedTwiceWithoutJob(ledger);
+
+        // Assert
+        tripped.Should().BeTrue();
+    }
+
     // AC-7: an open job created after the older run decision: not tripped.
     [Fact]
     public void DecidedTwiceWithoutJob_OpenJobCreatedAfterTheOlder_NotTripped()

@@ -2,7 +2,6 @@ using Microsoft.Extensions.DependencyInjection;
 
 using Zyggy.Core.Bus;
 using Zyggy.Core.Envelope;
-using Zyggy.Core.Jobs;
 using Zyggy.Core.Secrets;
 using Zyggy.Core.Tenancy;
 using Zyggy.Core.Tests.Infrastructure;
