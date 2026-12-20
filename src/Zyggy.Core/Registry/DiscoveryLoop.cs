@@ -276,6 +276,7 @@ public sealed partial class DiscoveryLoop
         ScanNoticeKind.SlowScan => $"scan took {notice.Detail}",
         ScanNoticeKind.FolderUnreadable => $"folder unreadable {notice.Subject}",
         ScanNoticeKind.FolderCapReached => $"folder cap reached ({notice.Detail})",
+        ScanNoticeKind.JobNeedsRefused => $"job needs left out in {notice.Subject}: {notice.Detail} breaks a limit or does not parse",
         _ => notice.Kind + " " + notice.Subject,
     };
 

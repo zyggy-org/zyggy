@@ -44,6 +44,12 @@ public enum ScanNoticeKind
     /// Subject is the root being walked, Detail the cap.
     /// </summary>
     FolderCapReached,
+
+    /// <summary>
+    /// A project's <c>.claude/zyggy-needs.json</c> does not parse or breaks a limit (spec 70 BR-11); no job needs are published for it.
+    /// Subject is the project, Detail the file's relative path.
+    /// </summary>
+    JobNeedsRefused,
 }
 
 /// <summary>One notice of a scan.</summary>

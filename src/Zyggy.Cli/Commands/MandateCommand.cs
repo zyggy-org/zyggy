@@ -92,6 +92,12 @@ internal static class MandateCommand
 
             // Spec 63 (AC-8): the mandate's branches, so a supervisor run knows which --base the next step takes.
             sb.Append(BranchesLine(f.Branches));
+
+            // Spec 70 BR-11: the work's calls the ceiling did not cover at the grant, as recorded.
+            foreach (string need in f.MissingNeeds)
+            {
+                sb.Append("  not covered: ").Append(need).Append('\n');
+            }
         }
 
         return sb.ToString();

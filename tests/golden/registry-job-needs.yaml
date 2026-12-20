@@ -1,0 +1,17 @@
+machine: home-laptop
+os: windows
+projects:
+  - agents: []
+    name: plain
+    path: C:/dev/plain
+    skills: []
+  - agents: []
+    default_branch: main
+    job_needs:
+      build: [Agent, 'Bash: dotnet test Zyggy.slnx']
+      verify: ['Bash: dotnet test Zyggy.slnx']
+    name: shop
+    path: C:/dev/shop
+    skills: []
+schema: 1
+tenant: acme

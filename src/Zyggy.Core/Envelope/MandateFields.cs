@@ -110,4 +110,17 @@ public sealed record MandateFields(
     /// <see langword="null"/> when it renews none.
     /// </summary>
     public EnvelopeId? Renews { get; init; }
+
+    /// <summary>The most entries of <see cref="MissingNeeds"/> (spec 70 D8); the last is <c>and &lt;n&gt; more</c> when more were missing.</summary>
+    public const int MissingNeedsMax = 40;
+
+    /// <summary>The longest entry of <see cref="MissingNeeds"/>: a kind, <c>": "</c> and a call of at most 200 characters.</summary>
+    public const int MissingNeedLengthMax = 220;
+
+    /// <summary>
+    /// Gets the <c>missing_needs</c> (spec 70 BR-11): the work's calls the ceiling did not cover at the grant, entries
+    /// <c>&lt;kind&gt;: &lt;call&gt;</c>, at most <see cref="MissingNeedsMax"/>. Data to warn with: nothing reads it to allow or refuse.
+    /// Empty omits the key.
+    /// </summary>
+    public IReadOnlyList<string> MissingNeeds { get; init; } = [];
 }

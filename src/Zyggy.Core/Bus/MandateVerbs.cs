@@ -77,6 +77,10 @@ public sealed partial class MandateGranter
             return new AskDecideRefused(ProtectedBranchField, protectedBranch + " is a protected branch");
         }
 
+        // Spec 70 BR-11 (A5): the work's calls the ceiling does not cover are noted and recorded, never refused; the tools stay as given.
+        (IReadOnlyList<string> missing, bool published) = await MissingNeedsAsync(to, fields, ct).ConfigureAwait(false);
+        fields = fields with { MissingNeeds = MandateToolCheck.Recorded(missing) };
+
         DateTimeOffset now = _clock.GetUtcNow();
         var header = new EnvelopeHeader(me.Tenant, EnvelopeId.New(now), me.Machine, to, now, EnvelopePriority.Normal);
         (Model? signed, AskDecideResult? stopped) = await AskDecideSupport.SignAsync(_signer, _signWith, me.Tenant, () => Model.CreateMandate(header, fields), ct).ConfigureAwait(false);
@@ -87,13 +91,33 @@ public sealed partial class MandateGranter
 
         string path = BusPaths.EnvelopeFile(BusPaths.Mandates(me.Tenant), signed.Header.Id);
         AskDecideResult result = AskDecideSupport.Outcome(await _bus.PublishMandateAsync(signed, ct).ConfigureAwait(false), signed.Header.Id, path);
-        if (result is AskDecidePublished published)
+        if (result is AskDecidePublished done)
         {
             LogGranted(signed.Header.Id.Value, to.Value, fields.Project);
-            return published with { Notes = [.. origin.Missing.Select(b => OriginBranchCheck.MissingNote(b, fields.Project))] };
+            return done with
+            {
+                Notes =
+                [
+                    .. origin.Missing.Select(b => OriginBranchCheck.MissingNote(b, fields.Project)),
+                    .. published ? [] : new[] { fields.Project + " on " + to.Value + " publishes no job needs: only the templates' own calls were checked" },
+                    .. missing.Select(m => "tools do not cover: " + m),
+                    .. missing.Count == 0 ? [] : new[] { missing.Count.ToString(System.Globalization.CultureInfo.InvariantCulture) + " call(s) of the work are not covered: a job that needs one is stopped by the node's hook; revoke and grant again with the tools added" },
+                ],
+            };
         }
 
         return result;
+    }
+
+    // Spec 70 BR-11: the target's published needs for the project (none when its registry or the project is absent), and every missing need.
+    private async Task<(IReadOnlyList<string> Missing, bool Published)> MissingNeedsAsync(MachineName to, MandateFields fields, CancellationToken ct)
+    {
+        IReadOnlyList<Registry.RegistryDocument> registries = await _inventory.RegistryAsync(ct).ConfigureAwait(false);
+        IReadOnlyDictionary<string, IReadOnlyList<string>>? needs = registries
+            .FirstOrDefault(r => r.Machine == to)?.Projects
+            .FirstOrDefault(p => string.Equals(p.Name, fields.Project, StringComparison.Ordinal))?.JobNeeds;
+        bool published = needs is { Count: > 0 };
+        return (MandateToolCheck.Missing(fields.AllowedTools, fields.Spec, fields.SpecCommit, needs ?? new Dictionary<string, IReadOnlyList<string>>()), published);
     }
 
     /// <summary>Revokes the live mandate <paramref name="id"/>: moves it to <c>mandates/revoked/</c>.</summary>

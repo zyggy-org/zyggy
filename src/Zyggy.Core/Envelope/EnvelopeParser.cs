@@ -653,6 +653,19 @@ public static class EnvelopeParser
                 return Reject(FieldReader.Invalid("renews", "must be the ULID of another mandate"));
             }
 
+            // Spec 70, BR-11: the optional list of the work's calls the ceiling did not cover at the grant.
+            if (!List("missing_needs", out IReadOnlyList<string>? missingNeeds))
+            {
+                return false;
+            }
+
+            if (missingNeeds is not null
+                && (missingNeeds.Count is 0 or > MandateFields.MissingNeedsMax
+                    || missingNeeds.Any(n => n.Length is 0 or > MandateFields.MissingNeedLengthMax || n.Any(char.IsControl))))
+            {
+                return Reject(FieldReader.Invalid("missing_needs", "must be 1-40 entries of 1-220 printable characters"));
+            }
+
             if (!body.IsEmpty)
             {
                 return Reject(FieldReader.Invalid("body", "must be empty"));
@@ -661,6 +674,7 @@ public static class EnvelopeParser
             mandate = new MandateFields(project!, goal!, allowedTools, maxJobs, expires!.Value, spec, specCommit, branches, perHour, perStep, grantTexts is null ? null : grants, sessions ?? false)
             {
                 Renews = renews,
+                MissingNeeds = missingNeeds ?? [],
             };
             return true;
         }

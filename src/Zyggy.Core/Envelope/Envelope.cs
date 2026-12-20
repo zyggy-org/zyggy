@@ -448,6 +448,7 @@ public sealed class Envelope
         AddList(entries, "grants", [.. mandate.Grants.Select(EnvelopeWire.ToWire)]);
         Add(entries, "sessions", mandate.Sessions ? "true" : "false");
         AddOptional(entries, "renews", mandate.Renews?.Value);
+        AddList(entries, "missing_needs", mandate.MissingNeeds.Count > 0 ? mandate.MissingNeeds : null);
         return Create(entries, header, ReadOnlyMemory<byte>.Empty);
     }
 

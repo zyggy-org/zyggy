@@ -73,9 +73,9 @@ public sealed class MandateDefaultCapsTests : IAsyncLifetime
         var (exit, console) = await _harness.RunAsync(["mandate", "show"], _harness.HomeLaptopNodeJson, more: Clock, ct: ct);
 
         // Assert
-        new { exit, console.Stdout }.Should().BeEquivalentTo(
-            new { exit = 0, Stdout = id + "  home-laptop  shop  active  jobs 0/20  per hour: 30  per step: 8  3d 0h left  Build the booking pool\n  branches: (none)\n" },
-            console.Stderr);
+        // Spec 70 BR-11: the recorded "not covered" lines follow (MandateGrantToolsTests); the first two lines are this test's.
+        new { exit, Starts = console.Stdout.StartsWith(id + "  home-laptop  shop  active  jobs 0/20  per hour: 30  per step: 8  3d 0h left  Build the booking pool\n  branches: (none)\n", StringComparison.Ordinal) }
+            .Should().BeEquivalentTo(new { exit = 0, Starts = true }, console.Stdout + console.Stderr);
     }
 
     // AC-16: the grant's help names the new defaults beside each cap option.

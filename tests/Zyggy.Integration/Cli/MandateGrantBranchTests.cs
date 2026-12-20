@@ -68,7 +68,8 @@ public sealed class MandateGrantBranchTests : IAsyncLifetime
         // Assert
         exit.Should().Be(0, console.Stderr);
         Model mandate = await _harness.ParseOnMainAsync(BusPaths.EnvelopeFile(BusPaths.Mandates(CliHarness.Acme), EnvelopeId.Parse(IdFrom(console.Stdout))), ct);
-        new { mandate.Mandate!.Branches, Notes = console.Stdout.Split('\n').Count(l => l.StartsWith("  note: ", StringComparison.Ordinal)), Ends = console.Stdout.EndsWith(MissingNote, StringComparison.Ordinal) }
+        // Spec 70 BR-11 adds the tool notes after the branch note; only the branch notes are counted here.
+        new { mandate.Mandate!.Branches, Notes = console.Stdout.Split('\n').Count(l => l.StartsWith("  note: ", StringComparison.Ordinal) && l.Contains(" is not on the origin of ", StringComparison.Ordinal)), Ends = console.Stdout.Contains(MissingNote, StringComparison.Ordinal) }
             .Should().BeEquivalentTo(new { Branches = new[] { Missing }, Notes = 1, Ends = true }, console.Stdout);
     }
 
