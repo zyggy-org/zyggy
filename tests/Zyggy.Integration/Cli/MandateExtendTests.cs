@@ -89,6 +89,53 @@ public sealed class MandateExtendTests : IAsyncLifetime
         });
     }
 
+    // AC-10: when the bus refuses the push the decision stays to be pushed later: exit 7 and the line says so with the new cap.
+    [Fact]
+    public async Task Extend_PushRefused_SaysNotPushedYet()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        EnvelopeId mandate = await ExtendedNowAsync(reports: 1, ct);
+        string hook = Path.Combine(_harness.Bus.BareDir, "hooks", "pre-receive");
+        Directory.CreateDirectory(Path.GetDirectoryName(hook)!);
+        await File.WriteAllTextAsync(hook, "#!/bin/sh\necho 'pre-receive: refused by fixture' >&2\nexit 1\n", ct);
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(hook, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
+        // Act
+        var (exit, console) = await _harness.RunAsync(["mandate", "extend", mandate.Value, "--step", "s1", "--jobs", "2"], _centralJson, ct: ct);
+
+        // Assert
+        new { Exit = exit, Line = console.Stdout.TrimEnd().EndsWith("step 's1': 2 more job(s), cap now 6  (not pushed yet)", StringComparison.Ordinal) }
+            .Should().BeEquivalentTo(new { Exit = 7, Line = true }, console.Stdout + console.Stderr);
+    }
+
+    // AC-10 (the shared write path of the mandate verbs the extend verb now runs through): a verb without its own line, revoke, says
+    // "(not pushed yet)" after its default line when the bus refuses the push.
+    [Fact]
+    public async Task Revoke_PushRefused_DefaultLineSaysNotPushedYet()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        EnvelopeId mandate = await ExtendedNowAsync(reports: 1, ct);
+        string hook = Path.Combine(_harness.Bus.BareDir, "hooks", "pre-receive");
+        Directory.CreateDirectory(Path.GetDirectoryName(hook)!);
+        await File.WriteAllTextAsync(hook, "#!/bin/sh\necho 'pre-receive: refused by fixture' >&2\nexit 1\n", ct);
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(hook, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
+        // Act
+        var (exit, console) = await _harness.RunAsync(["mandate", "revoke", mandate.Value], _centralJson, ct: ct);
+
+        // Assert
+        new { Exit = exit, Stdout = console.Stdout.TrimEnd() }
+            .Should().BeEquivalentTo(new { Exit = 7, Stdout = "revoked " + mandate.Value + "  (not pushed yet)" }, console.Stderr);
+    }
+
     // AC-10: before the extension a submit for the step is refused at the old cap; after it two more pass and the next is refused.
     [Fact]
     public async Task Submit_AfterExtendByTwo_TwoMorePass_TheNextRefusedAtTheNewCap()
