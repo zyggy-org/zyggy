@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 using Zyggy.Core.Bus;
 using Zyggy.Core.Envelope;
+using Zyggy.Core.Processes;
 using Zyggy.Core.Registry;
 using Zyggy.Core.Tenancy;
 using Zyggy.Core.Tests.Infrastructure;
@@ -115,6 +116,29 @@ public sealed class SupervisorStepCapTests : IAsyncLifetime
             Log());
     }
 
+    // AC-9: once the node escalated a step at its cap, the item (its newest report) is on the owner's waiting list.
+    [Fact]
+    public async Task WorkWaiting_AfterStepAtItsCapEscalate_ListsTheStepsReport()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        EnvelopeId mandate = await SeedMandateAsync(ct);
+        EnvelopeId build = await SeedReportAsync(mandate, "s1", "build", now.AddMinutes(-40), ct);
+        await SeedDecisionAsync(build, mandate, DecisionKind.Next, now.AddMinutes(-35), ct);
+        EnvelopeId verify = await SeedReportAsync(mandate, "s1", "verify", now.AddMinutes(-30), ct);
+        await SeedDecisionAsync(verify, mandate, DecisionKind.Correct, now.AddMinutes(-20), ct);
+        _model.Script = (_, _) => new Step([]);
+        await _harness.RunUntilAsync(async () => (await DecisionsAsync(ct)).Any(d => d.Decision!.Kind == DecisionKind.Escalate), Limit, ct, Services);
+
+        // Act
+        var (exit, console) = await WorkWaitingAsync(ct);
+
+        // Assert
+        new { Exit = exit, Listed = console.Stdout.Contains(verify.Value, StringComparison.Ordinal) }
+            .Should().BeEquivalentTo(new { Exit = 0, Listed = true }, console.Stdout + console.Stderr + Log());
+    }
+
     // AC-9: a step at its cap whose verify report has no decision yet is not stuck: the report still gets its supervisor run.
     [Fact]
     public async Task Wake_StepAtItsCapVerifyUndecided_ReportRunStarts_NoNodeEscalate()
@@ -140,6 +164,26 @@ public sealed class SupervisorStepCapTests : IAsyncLifetime
     private string Log() => string.Join('\n', _harness.LogLines);
 
     private void Services(IServiceCollection services) => _model.Register(services);
+
+    private Task<(int Exit, VerbConsole Console)> WorkWaitingAsync(CancellationToken ct)
+    {
+        Dictionary<string, string?> environment = _memory.Env();
+        environment["ZYGGY_NODE_JSON"] = _harness.NodeJsonPath;
+        return ZyggyCliInProcess.RunAsync(
+            ["work", "--waiting"],
+            environment,
+            s =>
+            {
+                s.Configure<GitHubBusOptions>(o =>
+                {
+                    o.HandlerFactory = () => _harness.Head;
+                    o.GitEnvironment = _harness.Bus.GitEnvironment;
+                    o.Jitter = () => 0;
+                });
+                s.AddSingleton<IProcessRunner>(_harness.Hooks);
+            },
+            ct: ct).WaitAsync(TimeSpan.FromMinutes(3), ct);
+    }
 
     private async Task<EnvelopeId> SeedMandateAsync(CancellationToken ct)
     {
