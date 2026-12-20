@@ -21,6 +21,9 @@ public sealed class JobHookMandateExtendTests
     [InlineData("Bash", "echo 01M9T710FFFFFFFFFFFFFFFFFF | xargs zyggy mandate extend")]
     [InlineData("Bash", "zyggy \"mandate\" 'extend' 01M9T710FFFFFFFFFFFFFFFFFF --step s --jobs 2")]
     [InlineData("Bash", "ZYGGY_HOOKS= ZYGGY_JOB= zyggy mandate   extend 01M9T710FFFFFFFFFFFFFFFFFF --step s --jobs 2")]
+    [InlineData("Bash", "zyggy mandate\\\n\nextend 01M9T710FFFFFFFFFFFFFFFFFF --step s --jobs 2")]
+    [InlineData("Bash", "zyggy mandate\\\r\n\nextend 01M9T710FFFFFFFFFFFFFFFFFF --step s --jobs 2")]
+    [InlineData("Bash", "zyggy mandate ex\\tend 01M9T710FFFFFFFFFFFFFFFFFF --step s --jobs 2")]
     [InlineData("PowerShell", "& zyggy mandate extend 01M9T710FFFFFFFFFFFFFFFFFF --step s --jobs 2")]
     [InlineData("PowerShell", "& 'C:/tools/zyggy.exe' mandate extend 01M9T710FFFFFFFFFFFFFFFFFF --step s --jobs 2")]
     public void Decide_RunsMandateExtend_DeniedWhateverTheRules(string tool, string command)

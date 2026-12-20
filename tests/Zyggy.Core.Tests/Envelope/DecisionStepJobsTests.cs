@@ -113,6 +113,16 @@ public sealed class DecisionStepJobsTests
         (result.Rejection?.Reason, result.Rejection?.Field).Should().Be((EnvelopeRejectionReason.InvalidField, "step_jobs"));
     }
 
+    [Fact]
+    public void Parse_StepJobsOnAnAccept_DetailSaysWhereItBelongs()
+    {
+        // Act
+        EnvelopeResult result = EnvelopeParser.Parse(EnvelopeText.From(Golden.Md(Name)).WithValue("kind", "accept").ToBytes(), Acme);
+
+        // Assert
+        result.Rejection?.Detail.Should().Contain("is 1 to 4, on a next under a mandate that names a step");
+    }
+
     [Theory]
     [InlineData("kind", "accept")]
     [InlineData("mandate", null)]
