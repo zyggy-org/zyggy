@@ -51,6 +51,62 @@ public sealed class MandateStepsTests
             + "total  jobs 2/20  rework 0  timeouts 0  cost 1.00 USD  2 min  interventions 0\n");
     }
 
+    // AC-8: a job of a kind outside the list and one without job_type are named after the kinds; a cost keeps two decimals.
+    [Fact]
+    public void Render_UnknownKindAndNoJobType_ListedLast()
+    {
+        // Arrange
+        MandateReportEntry odd = Report(1, "s1", "survey", ReportStatus.Done, 1.5m, 0);
+        MandateReportEntry none = Report(2, "s1", "build", ReportStatus.Done, null, 0) with { JobType = null };
+        MandateLedger ledger = Ledger([odd, none], []);
+
+        // Act
+        string text = MandateSteps.Render(ledger);
+
+        // Assert
+        text.Should().StartWith("s1  open  jobs 2/4 (build 0, prove 0, verify 0, correct 0, other 1, without job_type 1)  rework 0  timeouts 0  cost 1.50 USD, 1 job(s) without cost  0 min  interventions 0\n");
+    }
+
+    // AC-8: a timeout report counts as a timeout and adds its minutes.
+    [Fact]
+    public void Render_TimeoutReport_CountedAsTimeout()
+    {
+        // Arrange
+        MandateReportEntry timeout = Report(1, "s1", "build", ReportStatus.Timeout, null, 7200) with { Reason = "timeout" };
+        MandateLedger ledger = Ledger([timeout], []);
+
+        // Act
+        string text = MandateSteps.Render(ledger);
+
+        // Assert
+        text.Should().StartWith("s1  open  jobs 1/4 (build 1, prove 0, verify 0, correct 0)  rework 0  timeouts 1  cost 0.00 USD, 1 job(s) without cost  120 min  interventions 0\n");
+    }
+
+    // AC-8: a ledger whose mandate does not verify is not rendered.
+    [Fact]
+    public void Render_MandateDoesNotVerify_Throws()
+    {
+        // Arrange
+        MandateLedger ledger = Ledger([], []) with { Mandate = null };
+
+        // Act
+        Action act = () => MandateSteps.Render(ledger);
+
+        // Assert
+        act.Should().Throw<ArgumentException>().WithParameterName("ledger");
+    }
+
+    // AC-8: a null ledger is refused by both entry points.
+    [Fact]
+    public void RenderAndDecisionsOf_NullLedger_Throw()
+    {
+        // Act
+        Action[] acts = [() => MandateSteps.Render(null!), () => MandateSteps.DecisionsOf(null!, "s1")];
+
+        // Assert
+        acts.Should().AllSatisfy(a => a.Should().Throw<ArgumentNullException>());
+    }
+
     // AC-8: a decision's own step wins over the step of the report it replies to; one with neither belongs to no step.
     [Fact]
     public void DecisionsOf_OwnStepOrReportStep_OnlyThoseOfTheStep()

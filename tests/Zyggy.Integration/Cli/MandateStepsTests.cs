@@ -101,6 +101,109 @@ public sealed class MandateStepsTests : IAsyncLifetime
             .Should().BeEquivalentTo(new { Exit = 1, Stderr = "zyggy: mandate steps: no mandate " + unknown + " on the bus" });
     }
 
+    // AC-8: an id that is no ULID is a usage error.
+    [Fact]
+    public async Task MandateSteps_IdNotAUlid_UsageError()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+
+        // Act
+        var (exit, console) = await _harness.RunAsync(["mandate", "steps", "nope"], _centralJson, more: Clock, ct: ct);
+
+        // Assert
+        new { Exit = exit, Stderr = console.Stderr.TrimEnd() }
+            .Should().BeEquivalentTo(new { Exit = 2, Stderr = "zyggy: mandate steps: the id must be a ULID" });
+    }
+
+    // AC-8: a mandate file that does not verify is named as such, nothing summed.
+    [Fact]
+    public async Task MandateSteps_MandateFileDoesNotVerify_NotFound()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        EnvelopeId forged = EnvelopeId.New(T.AddDays(-2));
+        await _harness.Bus.SeedRawFileAsync(BusPaths.EnvelopeFile(BusPaths.Mandates(CliHarness.Acme), forged), Encoding.UTF8.GetBytes("not an envelope\n"), "seed: forged mandate", ct);
+
+        // Act
+        var (exit, console) = await _harness.RunAsync(["mandate", "steps", forged.Value], _centralJson, more: Clock, ct: ct);
+
+        // Assert
+        new { Exit = exit, Stdout = console.Stdout, Stderr = console.Stderr.TrimEnd() }
+            .Should().BeEquivalentTo(new { Exit = 1, Stdout = string.Empty, Stderr = "zyggy: mandate steps: the mandate " + forged.Value + " does not verify" });
+    }
+
+    // AC-8: a node.json that is not there: nothing is read, nothing printed on stdout.
+    [Fact]
+    public async Task MandateSteps_NoConfiguration_ConfigurationError()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        string missing = _harness.Scratch.File("missing-node.json");
+
+        // Act
+        var (exit, console) = await _harness.RunAsync(["mandate", "steps", _mandate.Value], missing, more: Clock, ct: ct);
+
+        // Assert
+        new { Exit = exit, Stdout = console.Stdout }.Should().BeEquivalentTo(new { Exit = 3, Stdout = string.Empty }, console.Stderr);
+    }
+
+    // AC-8: a bus.localPath that is not a git repository: the configuration error, nothing summed.
+    [Fact]
+    public async Task MandateSteps_LocalPathNotARepository_ConfigurationError()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        string notARepo = _harness.Scratch.File("not-a-repo");
+        Directory.CreateDirectory(notARepo);
+        string nodeJson = _harness.WriteNodeJson(CliHarness.Central, notARepo, "central-norepo");
+
+        // Act
+        var (exit, console) = await _harness.RunAsync(["mandate", "steps", _mandate.Value], nodeJson, more: Clock, ct: ct);
+
+        // Assert
+        new { Exit = exit, Stdout = console.Stdout, Stderr = console.Stderr }
+            .Should().BeEquivalentTo(new { Exit = 3, Stdout = string.Empty, Stderr = "zyggy: configuration error: bus.localPath is not a git repository\n" });
+    }
+
+    // AC-8: the bus cannot be pulled: one line says so and the checkout as it is is summed.
+    [Fact]
+    public async Task MandateSteps_PullFails_SaysSoAndSumsTheCheckout()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await _harness.Bus.RunGitAsync(_harness.Bus.SenderDir, ["remote", "set-url", "origin", _harness.Scratch.File("no-such-remote")], ct);
+
+        // Act
+        var (exit, console) = await _harness.RunAsync(["mandate", "steps", _mandate.Value], _centralJson, more: Clock, ct: ct);
+
+        // Assert
+        new { Exit = exit, Stderr = console.Stderr.Replace("\r\n", "\n", StringComparison.Ordinal), Total = console.Stdout.Contains("total  jobs 5/20", StringComparison.Ordinal) }
+            .Should().BeEquivalentTo(new { Exit = 0, Stderr = "zyggy: mandate steps: bus not pulled, showing the checkout as it is\n", Total = true });
+    }
+
+    // AC-8: another zyggy process holds the checkout's write lock for the whole wait: a configuration error, nothing summed.
+    [Fact]
+    public async Task MandateSteps_CheckoutLockedThroughout_ConfigurationError()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        using IDisposable? held = await BusCheckoutLock.AcquireAsync(_harness.Bus.SenderDir, BusCheckoutLock.WriteLockName, TimeSpan.FromSeconds(1), TimeProvider.System, ct);
+
+        // Act
+        var (exit, console) = await DriveAsync(_harness.RunAsync(["mandate", "steps", _mandate.Value], _centralJson, more: Clock, ct: ct), ct);
+
+        // Assert
+        new { Held = held is not null, Exit = exit, Stdout = console.Stdout, Stderr = console.Stderr.Replace("\r\n", "\n", StringComparison.Ordinal) }
+            .Should().BeEquivalentTo(new
+            {
+                Held = true,
+                Exit = 3,
+                Stdout = string.Empty,
+                Stderr = "zyggy: mandate steps: bus not pulled, showing the checkout as it is\nzyggy: configuration error: the bus checkout is busy: another zyggy process held its lock\n",
+            });
+    }
+
     // AC-8: a supervisor run may call the verb: its fixed tool list allows it through the job hook's own policy.
     [Fact]
     public void SupervisorTools_MandateSteps_AllowedByTheHook()
@@ -117,6 +220,19 @@ public sealed class MandateStepsTests : IAsyncLifetime
     }
 
     private void Clock(IServiceCollection services) => services.AddSingleton<TimeProvider>(_clock);
+
+    // Moves the fake clock in steps of 10 seconds until the verb ends, so every lock wait runs out; at most 2 minutes of real time.
+    private async Task<(int Exit, VerbConsole Console)> DriveAsync(Task<(int Exit, VerbConsole Console)> running, CancellationToken ct)
+    {
+        DateTimeOffset giveUp = DateTimeOffset.UtcNow.AddMinutes(2);
+        while (!running.IsCompleted && DateTimeOffset.UtcNow < giveUp)
+        {
+            _clock.Advance(TimeSpan.FromSeconds(10));
+            await Task.Delay(TimeSpan.FromMilliseconds(50), ct);
+        }
+
+        return await running;
+    }
 
     private DateTimeOffset Next() => T.AddHours(-3).AddMinutes(++_sequence);
 

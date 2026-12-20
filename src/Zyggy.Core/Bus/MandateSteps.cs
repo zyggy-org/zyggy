@@ -2,7 +2,6 @@ using System.Globalization;
 using System.Text;
 
 using Zyggy.Core.Envelope;
-using Zyggy.Core.Runs;
 
 namespace Zyggy.Core.Bus;
 
@@ -46,7 +45,8 @@ internal static class MandateSteps
             DecisionRecord[] decisions = [.. DecisionsOf(ledger, step)];
             var sum = Sum.Of(ledger, step, jobs, decisions);
             total.Add(sum);
-            DecisionKind? newest = decisions.Length == 0 ? null : decisions.OrderBy(d => d.Created).ThenBy(d => d.Id.Value, StringComparer.Ordinal).Last().Fields.Kind;
+            // The ledger's decisions are oldest first by id (a ULID, so by time); the step's keep that order.
+            DecisionKind? newest = decisions.Length == 0 ? null : decisions[^1].Fields.Kind;
             string state = newest switch
             {
                 DecisionKind.Accept => "accepted",
@@ -114,12 +114,11 @@ internal static class MandateSteps
         public static Sum Of(MandateLedger ledger, string step, MandateJobEntry[] jobs, DecisionRecord[] decisions)
         {
             string correct = EnvelopeWire.ToWire(MandateJobKind.Correct);
-            string timeout = RunFailureReasonWire.ToWire(RunFailureReason.Timeout);
             MandateReportEntry[] reports = [.. ledger.Reports.Where(r => string.Equals(r.Step, step, StringComparison.Ordinal) && r.ModelStarted && r.Status != ReportStatus.Rejected)];
             return new Sum
             {
                 Rework = jobs.Count(j => j.JobType == correct),
-                Timeouts = reports.Count(r => r.Status == ReportStatus.Timeout || string.Equals(r.Reason, timeout, StringComparison.Ordinal)),
+                Timeouts = reports.Count(r => r.Status == ReportStatus.Timeout),
                 Cost = reports.Sum(r => r.CostUsd ?? 0m),
                 WithoutCost = reports.Count(r => r.CostUsd is null),
                 Seconds = reports.Sum(r => r.DurationSeconds ?? 0),
