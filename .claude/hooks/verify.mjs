@@ -12,10 +12,18 @@
 //                                                     slice gate; never records the tree as verified
 // Kit 3.0.0: the format check (dotnet format --verify-no-changes) never runs in the slice gate; it runs once per feature,
 // in the final review (the feature gate, then the Analysis), like the analyzers.
+// Unreleased (2026-12-17): the feature gate runs every `dotnet build` of verify.commands with --no-incremental, so the
+// analyzers see every file; the slice gate's build stays incremental.
 //   --verbose (with either gate)                      every command's full output; by default one line per command
 //                                                     with the test count lines under it (3.25.0), and, for a failing one, its failing tests and at most 30 lines;
 //                                                     with either, for a red dotnet test that names no failing test
 //                                                     (a quiet one), the command that shows their messages (3.22.0)
+//   --force (with either gate)                        runs the gate even when the record holds it green on this tree
+// Unreleased (LessonsLearnedDeskizr slice 6, BR-16, BR-17): each green slice or feature gate is written, with its
+// arguments, its tree and its commit, to the committed record .claude/gates.json; a gate green on the current tree with
+// the same arguments is printed from the record and not run again (exit 0), so a job in another worktree, or the merge
+// into dev of a branch whose tree dev did not change, runs no gate twice. A red run removes that gate's record and every
+// record of its tree. The guard reads the green tree from the record as well as from the state file.
 // Kit 2.6.4: no red check (2.6.1 and 2.6.2 removed); the slice's tests prove they can fail through the mutation check of
 // the dotnet-shared pack (scripts/mutation-check.mjs), which build-slice runs after the slice gate.
 // Also imported by guard.mjs, which refuses a slice file (_specs/<Feature>/slice-<n>.md, written by builds before kit 2.6.0)
@@ -23,12 +31,15 @@
 
 import { spawnSync, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const CONFIG = '.claude/spec-driven.json';
 const STATE = '.claude/spec-driven.state.json';
+/** BR-16: the committed record of green gates, one per gate and arguments. */
+export const GATES = '.claude/gates.json';
 /** The review agents' reports: not source, not part of the proof. */
 const ARTIFACTS = 'artifacts';
 
@@ -44,13 +55,14 @@ export function loadConfig(root) {
   return JSON.parse(readFileSync(file, 'utf8'));
 }
 
+// git's error stream is captured, so a warning such as Windows' "LF will be replaced by CRLF" stays out of the gate's output.
 function git(root, args) {
-  return execFileSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+  return execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 256 * 1024 * 1024 });
 }
 
 /** A hash of HEAD plus every uncommitted change outside the specs folder and the artifacts folder. */
 export function treeFingerprint(root, specsDir = '_specs') {
-  const scope = ['--', '.', `:(exclude)${specsDir}`, `:(exclude)${ARTIFACTS}`, `:(exclude)${STATE}`];
+  const scope = ['--', '.', `:(exclude)${specsDir}`, `:(exclude)${ARTIFACTS}`, `:(exclude)${STATE}`, `:(exclude)${GATES}`];
   const hash = createHash('sha256');
   try {
     hash.update(git(root, ['rev-parse', 'HEAD']));
@@ -72,6 +84,82 @@ export function treeFingerprint(root, specsDir = '_specs') {
     }
   }
   return hash.digest('hex');
+}
+
+/**
+ * The port's records, left out of the gate tree like the specs folder (BR-31; Central's answer for the owner, 2026-12-19):
+ * the item notes, the roadmap and the deviation list of the port folder (Pack value **Port folder** in CLAUDE.md, default
+ * _port/). The reference scripts and everything else under the port folder stay in the tree. Pathspecs for `git rm`.
+ */
+export function portRecords(root) {
+  let folder = '_port';
+  try {
+    const claude = readFileSync(join(root, 'CLAUDE.md'), 'utf8');
+    const line = claude.split(/\r?\n/).find((l) => l.startsWith('- **Port folder**:'));
+    const value = line ? /`([^`]+)`/.exec(line)?.[1] : null;
+    if (value) folder = value.split('\\').join('/').replace(/\/+$/, '');
+  } catch { /* no CLAUDE.md: the default */ }
+  return [`:(glob)${folder}/items/*/note.md`, `${folder}/roadmap.md`, `${folder}/deviations.md`];
+}
+
+/**
+ * BR-16: the tree a gate runs on, the same in every worktree and commit that holds the same files: `git write-tree` of a
+ * copy of the index with the working tree's changes added (untracked files git does not ignore included), the specs
+ * folder, artifacts/, the record and the state file left out. Null outside a git repository.
+ */
+export function gateTree(root, specsDir = '_specs') {
+  let tmp = null;
+  try {
+    tmp = mkdtempSync(join(tmpdir(), 'spec-driven-gate-tree-'));
+    const index = join(tmp, 'index');
+    const real = resolve(root, git(root, ['rev-parse', '--git-path', 'index']).trim());
+    if (existsSync(real)) copyFileSync(real, index);
+    const env = { ...process.env, GIT_INDEX_FILE: index };
+    const run = (args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', env, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 256 * 1024 * 1024 });
+    run(['add', '-A', '--', '.']);
+    run(['rm', '-r', '-q', '--cached', '--ignore-unmatch', '--', specsDir, ARTIFACTS, GATES, STATE, ...portRecords(root)]);
+    return run(['write-tree']).trim();
+  } catch {
+    return null;
+  } finally {
+    if (tmp) rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+/** The green gates of the record; an absent or unreadable record (a merge conflict) holds none. */
+export function readGates(root) {
+  try {
+    const record = JSON.parse(readFileSync(join(root, GATES), 'utf8'));
+    return Array.isArray(record.gates) ? record.gates : [];
+  } catch {
+    return [];
+  }
+}
+
+const sameArgs = (a, b) => JSON.stringify(a ?? []) === JSON.stringify(b ?? []);
+
+/** BR-17: the record's green run of this gate with these arguments on this tree, or null. Without a gate, any gate. */
+export function greenRecord(root, tree, gate = null, args = null) {
+  if (!tree) return null;
+  return readGates(root).find((g) => g.tree === tree && (gate === null || (g.gate === gate && sameArgs(g.args, args)))) ?? null;
+}
+
+/**
+ * BR-16: a green run replaces the record of its gate and arguments; a red run removes it and every record of its tree,
+ * whatever the gate, so a tree red once is green again only after a green run. The file is written only on a change.
+ */
+export function recordGate(root, { gate, args, tree, ok }) {
+  const before = readGates(root);
+  const kept = before.filter((g) => !(g.gate === gate && sameArgs(g.args, args)) && (ok || !tree || g.tree !== tree));
+  if (!ok && kept.length === before.length) return;
+  let commit = null;
+  try {
+    commit = git(root, ['rev-parse', 'HEAD']).trim();
+  } catch {
+    commit = null; // no commit yet
+  }
+  const gates = ok && tree ? [...kept, { gate, args: args ?? [], tree, commit, date: new Date().toISOString() }] : kept;
+  writeFileSync(join(root, GATES), `${JSON.stringify({ gates }, null, 2)}\n`);
 }
 
 function tail(text, lines = 40) {
@@ -179,7 +267,20 @@ const NO_TESTS = 'No test matches the given testcase filter|No test is available
 const FORMAT_CHECK = '\\bdotnet\\s+format\\b';
 
 /**
- * The commands of a gate. The feature gate (the default) is every command of verify.commands. The slice gate is
+ * Unreleased (2026-12-17, the coding rules after their test on Deskizr): the feature gate's `dotnet build` is a clean build.
+ * An incremental build recompiles a project only when an input is newer than its last output, so the analyzers report
+ * nothing on a project it skips: after `.editorconfig` is replaced by a copy that keeps its original's older date, an
+ * incremental build passes while a clean one fails. `--no-incremental` goes right after
+ * `dotnet build`; a command that already has it, and every other command, is left as it is.
+ */
+export function cleanBuild(command) {
+  if (/(?:^|\s)--no-incremental(?:\s|$)/.test(command)) return command;
+  return command.replace(/\bdotnet\s+build(?=\s|$)/g, 'dotnet build --no-incremental');
+}
+
+/**
+ * The commands of a gate. The feature gate (the default) is every command of verify.commands, each `dotnet build` of them
+ * as a clean build (cleanBuild). The slice gate is
  * the same list without the format check (verify.format, or FORMAT_CHECK; returned as skipped), and with the
  * integration command (verify.integration.command) filtered to the given tests:
  * `${command} ${filter}`, where {tests} in filter is each name put into test ({name}), joined by separator.
@@ -198,7 +299,7 @@ export function gateCommands(config, gate = { mode: 'feature' }) {
   }
   const verify = config.verify ?? {};
   const commands = verify.commands ?? [];
-  if (gate.mode !== 'slice') return { mode: 'feature', commands, skipped: [], integrationTests: null, note: null, filtered: null, noTests: null };
+  if (gate.mode !== 'slice') return { mode: 'feature', commands: commands.map(cleanBuild), skipped: [], integrationTests: null, note: null, filtered: null, noTests: null };
   const tests = gate.tests ?? [];
   if (tests.length === 0) throw new Error('the slice gate needs the integration tests written in this slice: --slice <test> [<test>...]');
   for (const name of tests) {
@@ -290,13 +391,14 @@ if (isMain) {
   }
   const args = process.argv.slice(2);
   const verbose = args.includes('--verbose');
-  const [flag, ...tests] = args.filter((a) => a !== '--verbose');
+  const force = args.includes('--force');
+  const [flag, ...tests] = args.filter((a) => a !== '--verbose' && a !== '--force');
   let gate;
   if (flag === undefined || (flag === '--feature' && tests.length === 0)) gate = { mode: 'feature' };
   else if (flag === '--slice') gate = { mode: 'slice', tests };
   else if (flag === '--reference') gate = { mode: 'reference', tests };
   else {
-    console.error('Usage: node .claude/hooks/verify.mjs [--feature | --slice <test> [<test>...] | --reference <test> [<test>...]] [--verbose]');
+    console.error('Usage: node .claude/hooks/verify.mjs [--feature | --slice <test> [<test>...] | --reference <test> [<test>...]] [--verbose] [--force]');
     process.exit(1);
   }
   let plan;
@@ -311,6 +413,15 @@ if (isMain) {
     : plan.mode === 'reference'
       ? `reference gate (against the original; tests: ${plan.integrationTests.join(', ')})`
       : 'feature gate (every Verification Command, every integration test)';
+  // BR-17: a gate green on this tree with the same arguments is printed from the record, not run again; --force runs it.
+  const recorded = plan.mode === 'reference' ? null : { gate: plan.mode, args: plan.integrationTests ?? [], tree: gateTree(root, config.specsDir) };
+  const green = recorded && !force ? greenRecord(root, recorded.tree, recorded.gate, recorded.args) : null;
+  if (green) {
+    console.log(`gate \`${green.gate}\` green on this tree at \`${(green.commit ?? 'no commit').slice(0, 12)}\` (\`${green.date}\`): not run again; \`--force\` to run it`);
+    writeState(root, { verifiedFingerprint: treeFingerprint(root, config.specsDir), gate: plan.mode, integrationTests: plan.integrationTests ?? 'all', fromRecord: GATES });
+    console.log(`Verification green: ${label}.`);
+    process.exit(0);
+  }
   if (verbose) console.log(`Running the ${label}.`);
   if (plan.note) console.log(`Note: ${plan.note}.`);
   for (const command of plan.skipped) console.log(`SKIP  ${command}  (the format check runs once per feature, in the final review)`);
@@ -343,6 +454,7 @@ if (isMain) {
     process.exit(outcome.ok ? 0 : 1);
   }
   const ran = { gate: plan.mode, integrationTests: plan.integrationTests ?? 'all' };
+  recordGate(root, { ...recorded, ok: outcome.ok });
   if (outcome.ok) {
     writeState(root, { verifiedFingerprint: treeFingerprint(root, config.specsDir), ...ran });
     console.log(`Verification green: ${label}.`);

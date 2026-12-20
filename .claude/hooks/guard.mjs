@@ -43,7 +43,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadConfig, projectRoot, readState, runVerify, treeFingerprint, writeState } from './verify.mjs';
+import { gateTree, greenRecord, loadConfig, projectRoot, readState, runVerify, treeFingerprint, writeState } from './verify.mjs';
 
 const REVIEW_AGENTS = ['spec-critic', 'spec-reviewer', 'parity-reviewer'];
 /** Review agents that change no file but their report (parity-reviewer: the porting pack's, which has no tools list). */
@@ -645,6 +645,8 @@ function main() {
   if (new RegExp(`^${specsDir}/[^/]+/slice-\\d+\\.md$`).test(rel)) {
     const fingerprint = treeFingerprint(root, specsDir);
     if (readState(root).verifiedFingerprint === fingerprint) return;
+    // LessonsLearnedDeskizr BR-16, BR-17: a gate the committed record holds green on this tree (another worktree's run).
+    if (greenRecord(root, gateTree(root, specsDir))) return;
     const outcome = runVerify(root, config);
     if (outcome.empty) return; // nothing established yet; the slice file says so
     if (!outcome.ok) {
