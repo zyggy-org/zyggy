@@ -124,6 +124,21 @@ public sealed class MandateStepCapRulesTests
         stuck.Should().BeEmpty();
     }
 
+    // AC-9: the verify report undecided while the build report and the mandate each have a decision: not stuck (each report needs
+    // a decision that replies to it).
+    [Fact]
+    public void StuckSteps_VerifyUndecidedOtherDecisionsPresent_None()
+    {
+        // Arrange
+        MandateLedger ledger = Ledger([Build, Verify], [Decision(MandateId, DecisionKind.Resume, -48), Decision(Build.Id, DecisionKind.Next, -45)]);
+
+        // Act
+        var stuck = MandateRules.StuckSteps(ledger, Now);
+
+        // Assert
+        stuck.Should().BeEmpty();
+    }
+
     // AC-9: with a stuck step, an old correct is no decision event: BR-7 does not fire.
     [Fact]
     public void IdleDecision_StepStuck_Null()
