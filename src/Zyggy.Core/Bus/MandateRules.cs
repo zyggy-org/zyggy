@@ -198,6 +198,7 @@ public sealed record MandateLedger(
     [
         .. Counted.Where(j => string.Equals(j.Step, step, StringComparison.Ordinal)
             && j.ModelStarted
+            && !string.Equals(j.JobType, EnvelopeWire.ToWire(MandateJobKind.Merge), StringComparison.Ordinal) // spec 70, BR-9 (A4): only the total and hourly caps count a merge
             && (j.Pushed || !string.Equals(j.JobType, EnvelopeWire.ToWire(MandateJobKind.Brief), StringComparison.Ordinal))),
     ];
 
@@ -392,6 +393,7 @@ public static class MandateRules
             && now - newest.Created >= IdleAfter
             && !JobCreatedAfter(ledger, newest.Created)
             && !DecidedTwiceWithoutJob(ledger)
+            && StuckSteps(ledger, now).Count == 0 // spec 70, BR-9: a stuck step goes to the owner, BR-7 does not fire
                 ? newest
                 : null;
     }
@@ -454,7 +456,7 @@ public static class MandateRules
             return Refused(MandateLimit.HourlyCap, "the mandate allows " + fields.MaxJobsPerHour + " job(s) an hour");
         }
 
-        if (StepCap(ledger, submit.Step, self: null) is { } stepCap)
+        if (submit.Kind != MandateJobKind.Merge && StepCap(ledger, submit.Step, self: null) is { } stepCap)
         {
             return stepCap;
         }
@@ -522,7 +524,8 @@ public static class MandateRules
             return Refused(MandateLimit.TotalCap, "the mandate's " + max + " job(s) are used");
         }
 
-        if (StepCap(ledger, fields.Step, job.Header.Id) is { } stepCap)
+        if (!string.Equals(fields.JobType, EnvelopeWire.ToWire(MandateJobKind.Merge), StringComparison.Ordinal)
+            && StepCap(ledger, fields.Step, job.Header.Id) is { } stepCap)
         {
             return stepCap;
         }
@@ -612,19 +615,62 @@ public static class MandateRules
             return null;
         }
 
+        return Refused(
+            MandateLimit.StepCap,
+            "step '" + step + "' has had its " + max + " job(s): " + CountsPerKind(counted) + " (brief and runs that failed before the model are not counted)");
+    }
+
+    /// <summary>
+    /// The counts per kind of <paramref name="jobs"/>, as the step cap's refusal and BR-9's escalate name them: build, prove, verify,
+    /// correct, review first, then the other kinds, then the jobs without <c>job_type</c>.
+    /// </summary>
+    internal static string CountsPerKind(IEnumerable<MandateJobEntry> jobs)
+    {
         string[] order =
         [
-            .. new[] { MandateJobKind.Build, MandateJobKind.Prove, MandateJobKind.Verify, MandateJobKind.Correct, MandateJobKind.Review, MandateJobKind.Merge, MandateJobKind.Release, MandateJobKind.Deploy }
+            .. new[] { MandateJobKind.Build, MandateJobKind.Prove, MandateJobKind.Verify, MandateJobKind.Correct, MandateJobKind.Review, MandateJobKind.Release, MandateJobKind.Deploy }
                 .Select(EnvelopeWire.ToWire),
         ];
-        IEnumerable<string> perKind = counted
+        return string.Join(", ", jobs
             .GroupBy(j => j.JobType ?? "without job_type")
             .OrderBy(g => Array.IndexOf(order, g.Key) is var i and >= 0 ? i : order.Length)
             .ThenBy(g => g.Key, StringComparer.Ordinal)
-            .Select(g => g.Key + " " + g.Count().ToString(System.Globalization.CultureInfo.InvariantCulture));
-        return Refused(
-            MandateLimit.StepCap,
-            "step '" + step + "' has had its " + max + " job(s): " + string.Join(", ", perKind) + " (brief and runs that failed before the model are not counted)");
+            .Select(g => g.Key + " " + g.Count().ToString(System.Globalization.CultureInfo.InvariantCulture)));
+    }
+
+    /// <summary>
+    /// Spec 70, BR-9: the <b>stuck</b> steps of an active mandate, oldest first: the step's counted jobs reached
+    /// <c>max_jobs_per_step</c>, it has no open job, every report of it has a decision, and the newest of the step's decisions (BR-8's
+    /// definition) is neither <c>accept</c> nor <c>escalate</c>. Pure: read from the bus, so a restart sees the same.
+    /// </summary>
+    /// <returns>Per stuck step its label, its counted jobs and its reports, oldest first.</returns>
+    internal static IReadOnlyList<(string Step, IReadOnlyList<MandateJobEntry> Jobs, IReadOnlyList<MandateReportEntry> Reports)> StuckSteps(MandateLedger ledger, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(ledger);
+        var stuck = new List<(string, IReadOnlyList<MandateJobEntry>, IReadOnlyList<MandateReportEntry>)>();
+        if (ledger.StateAt(now) != MandateState.Active)
+        {
+            return stuck;
+        }
+
+        int max = ledger.Mandate!.Mandate!.MaxJobsPerStep;
+        foreach (string step in ledger.Counted.Where(j => j.Step is not null).Select(j => j.Step!).Distinct(StringComparer.Ordinal))
+        {
+            IReadOnlyList<MandateJobEntry> jobs = ledger.CountedForStep(step);
+            MandateReportEntry[] reports = [.. ledger.Reports.Where(r => string.Equals(r.Step, step, StringComparison.Ordinal))];
+            IReadOnlyList<DecisionRecord> decisions = MandateSteps.DecisionsOf(ledger, step);
+            if (jobs.Count >= max
+                && reports.Length > 0
+                && !ledger.OpenJobs.Any(j => string.Equals(j.Step, step, StringComparison.Ordinal))
+                && reports.All(r => ledger.Decisions.Any(d => d.InReplyTo == r.Id))
+                && decisions.Count > 0
+                && decisions[^1].Fields.Kind is not (DecisionKind.Accept or DecisionKind.Escalate))
+            {
+                stuck.Add((step, jobs, reports));
+            }
+        }
+
+        return stuck;
     }
 
     private static MandateGrant? GrantFor(MandateJobKind kind) => kind switch

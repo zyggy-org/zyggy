@@ -408,7 +408,8 @@ public sealed partial class SupervisorStepTests : IAsyncLifetime
             .Replace(Step4Before, Step4After, StringComparison.Ordinal)
             .Replace(EscalateBefore, ProvisionalAfter, StringComparison.Ordinal)
             .Replace("[--evidence <id>]... --undo", "[--evidence <id>]... [--provisional] --undo", StringComparison.Ordinal)
-            .Replace(MergeLine, MergeLine + ProofRules, StringComparison.Ordinal));
+            .Replace(MergeLine, MergeLine + ProofRules, StringComparison.Ordinal)
+            .Replace("`zyggy mandate show`, `zyggy decisions`", "`zyggy mandate show`, `zyggy mandate steps`, `zyggy decisions`", StringComparison.Ordinal));
     }
 
     private const string MergeLine =
@@ -418,7 +419,12 @@ public sealed partial class SupervisorStepTests : IAsyncLifetime
     private const string ProofRules =
         "   The order of a step's jobs is build, then prove, then verify; after a `correct`, prove and verify again. After a `timeout` report of a build, correct or prove job, submit the same kind once more with `--continue <that job>`; a second timeout in a row is escalated.\n"
         + "   Accept a verify report whose own run shows every criterion met, also when it says `evidence differs`, and quote the difference in the accept's text. Send a `correct` job only for a criterion the verify's own run shows not met; the evidence file stays as the builder wrote it.\n"
+        + CapRule
         + DecisionRule;
+
+    // Spec 70 AC-9 (BR-9): the supervisor's cap rule.
+    private const string CapRule =
+        "   Read what each step used with `zyggy mandate steps {{mandate}}`. When a step has no job left, accept it if its newest verify report shows every criterion met, else escalate; start no further step while one waits for the owner.\n";
 
     // Spec 70 AC-6 (BR-7): what a run does on a decision event.
     private const string DecisionRule =

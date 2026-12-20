@@ -60,6 +60,18 @@ internal static class SupervisorSummary
     }
 
     /// <summary>
+    /// Spec 70, BR-9: the body of the node's <c>escalate</c> on a step that used its jobs and is not accepted, with the counts per
+    /// kind and the two lines that finish or stop it.
+    /// </summary>
+    public static string StepAtCap(EnvelopeId mandate, string step, IReadOnlyList<MandateJobEntry> jobs)
+    {
+        ArgumentNullException.ThrowIfNull(jobs);
+        return "step '" + step + "' used its " + jobs.Count.ToString(CultureInfo.InvariantCulture) + " job(s) (" + MandateRules.CountsPerKind(jobs)
+            + ") and is not accepted. To finish it: zyggy mandate extend " + mandate.Value + " --step \"" + step
+            + "\" --jobs <1-4>. To stop: zyggy mandate revoke " + mandate.Value;
+    }
+
+    /// <summary>
     /// The body of the <c>escalate</c> decision on the third failing report of a paused mandate: the three reports with their status
     /// and reason, and the command that resumes it.
     /// </summary>

@@ -549,6 +549,24 @@ internal sealed partial class SupervisorWake : IDisposable
                     ct).ConfigureAwait(false);
             }
 
+            // Spec 70, BR-9: a step at its cap and not accepted is handed to the owner once, by the node; no run starts for it.
+            foreach ((string step, IReadOnlyList<MandateJobEntry> jobs, IReadOnlyList<MandateReportEntry> reports) in MandateRules.StuckSteps(ledger, now))
+            {
+                await WriteAsync(
+                    new DecisionRequest(
+                        reports[^1].Id,
+                        mandate.Header.To,
+                        DecisionKind.Escalate,
+                        DecisionBasis.Reported,
+                        SupervisorSummary.StepAtCap(ledger.Id, step, jobs),
+                        "zyggy mandate revoke " + ledger.Id.Value,
+                        ledger.Id,
+                        fields.Project,
+                        step,
+                        [.. reports.TakeLast(10).Select(r => r.Id.Value)]),
+                    ct).ConfigureAwait(false);
+            }
+
             // An exhausted mandate is closed once its last job has reported, so the summary holds every step.
             bool closed = state is MandateState.Revoked or MandateState.Expired || (state == MandateState.Exhausted && ledger.OpenJobs.Count == 0);
             if (closed && !decisions.Any(d => d.InReplyTo == ledger.Id && d.Fields.Kind == DecisionKind.Stop))
