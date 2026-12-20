@@ -11,13 +11,11 @@
       "date": "2026-12-20T19:33:00.690Z"
     },
     {
-      "gate": "slice",
-      "args": [
-        "SupervisorIdleTests"
-      ],
+      "gate": "feature",
+      "args": [],
       "tree": "91472641511fe514037c7dc2441c08af4622a122",
-      "commit": "2084f28811ffe5cd83b19bb6eeaf6129973f9b76",
-      "date": "2026-12-20T20:19:55.456Z"
+      "commit": "05e52d3e1d821ddfd39c245e16d8d70eef22e3bf",
+      "date": "2026-12-20T21:06:46.486Z"
     }
   ]
 }
