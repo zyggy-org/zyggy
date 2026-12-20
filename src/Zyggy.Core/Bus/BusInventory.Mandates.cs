@@ -86,6 +86,8 @@ public sealed partial class BusInventory
                 reports.Add(new MandateReportEntry(reportId, job, report.Header.Created, fields.Status, fields.Reason, fields.Step, usageLimit, modelStarted, fields.JobType, fields.FilesChanged is { Count: > 0 })
                 {
                     WorkDone = fields.WorkStatus == ReportStatus.Done,
+                    CostUsd = fields.CostUsd,
+                    DurationSeconds = fields.DurationSeconds,
                 });
             }
         }

@@ -456,7 +456,7 @@ public sealed partial class SupervisorStepTests : IAsyncLifetime
         "   - Central decides provisionally and goes on (answer, correct or next with `--provisional`, `--mandate` and the `--undo` line that reverses it): a question that can be undone inside the project, such as the spec's meaning or scope or a design choice. Take the recommended option and continue with what does not depend on it; the decision stands until the owner accepts or reverts it in an attended session. Never accept or correct a provisional decision yourself.\n"
         + "   - Central proposes and the owner decides (escalate, and wait): anything outward, deleting data, rewriting history, a secret, a security rule, a cap. Release (and promote, once it exists) is never decided provisionally and is sent only as its grant allows; while a provisional decision of the mandate is open it is refused.\n";
 
-    // Spec 63 AC-9: the fixed tool list is today's, in today's order.
+    // Spec 63 AC-9: the fixed tool list is today's, in today's order; spec 70 AC-8 adds only `zyggy mandate steps`.
     [Fact]
     public void Tools_FixedList_EqualToTodays()
     {
@@ -472,6 +472,7 @@ public sealed partial class SupervisorStepTests : IAsyncLifetime
             "Bash(zyggy work --waiting)",
             "Bash(zyggy report *)",
             "Bash(zyggy mandate show)",
+            "Bash(zyggy mandate steps *)",
             "Bash(zyggy decisions)",
             "Bash(zyggy decisions *)",
             "Bash(zyggy decide *)",

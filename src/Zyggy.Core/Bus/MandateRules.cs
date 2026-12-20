@@ -143,6 +143,12 @@ public sealed record MandateReportEntry(
     /// housekeeping failed, so it does not count toward the pause.
     /// </summary>
     public bool WorkDone { get; init; }
+
+    /// <summary>Gets the report's <c>cost_usd</c> (spec 70, BR-8); <see langword="null"/> when it carries none.</summary>
+    public decimal? CostUsd { get; init; }
+
+    /// <summary>Gets the report's <c>duration_seconds</c> (spec 70, BR-8); <see langword="null"/> when it carries none.</summary>
+    public int? DurationSeconds { get; init; }
 }
 
 /// <summary>

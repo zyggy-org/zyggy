@@ -34,6 +34,7 @@ internal static class MandateCommand
         {
             CreateGrant(environment, io, configure),
             CreateShow(environment, io, configure),
+            CreateSteps(environment, io, configure),
             CreateRevoke(environment, io, configure),
             CreateResume(environment, io, configure),
             CreateRenew(environment, io, configure),
@@ -168,6 +169,60 @@ internal static class MandateCommand
         var command = new Command("show", "List every mandate with its state, jobs used and time left.") { BusHost.ConfigOption, BusHost.VerboseOption };
         command.SetAction((parseResult, ct) => ShowAsync(environment, io, configure, parseResult, ct));
         return command;
+    }
+
+    // Spec 70, BR-8: read-only, any machine; one line per step, the total, the decisions without a writer.
+    private static Command CreateSteps(CliEnvironment environment, VerbIo io, Action<IServiceCollection>? configure)
+    {
+        var id = new Argument<string>("id") { Description = "The mandate's id." };
+        var command = new Command("steps", "Per step of a mandate: jobs per kind, rework, timeouts, cost, minutes and interventions, then a total.") { id, BusHost.ConfigOption, BusHost.VerboseOption };
+        command.SetAction((parseResult, ct) => StepsAsync(environment, io, configure, parseResult, parseResult.GetValue(id), ct));
+        return command;
+    }
+
+    private static async Task<int> StepsAsync(CliEnvironment environment, VerbIo io, Action<IServiceCollection>? configure, ParseResult parseResult, string? idText, CancellationToken ct)
+    {
+        if (!EnvelopeId.TryParse(idText, out EnvelopeId? id))
+        {
+            await io.Error.WriteLineAsync("zyggy: mandate steps: the id must be a ULID");
+            return ExitCodes.Usage;
+        }
+
+        (NodeConfiguration? configuration, int exitCode) = BusHost.LoadConfiguration(parseResult, environment, io);
+        if (configuration is null)
+        {
+            return exitCode;
+        }
+
+        await using ServiceProvider services = BusHost.BuildServices(configuration, parseResult.GetValue(BusHost.VerboseOption), environment, configure);
+        int checkout = await BusHost.CheckCheckoutAsync(services, configuration, io, ct);
+        if (checkout != ExitCodes.Ok)
+        {
+            return checkout;
+        }
+
+        try
+        {
+            BusSyncResult pulled = await services.GetRequiredService<BusRepository>().PullAsync(ct);
+            if (!pulled.Succeeded)
+            {
+                await io.Error.WriteLineAsync("zyggy: mandate steps: bus not pulled, showing the checkout as it is");
+            }
+
+            MandateLedger ledger = await services.GetRequiredService<BusInventory>().MandateLedgerAsync(id, ct);
+            if (ledger.Mandate?.Mandate is null)
+            {
+                await io.Error.WriteLineAsync("zyggy: mandate steps: " + (ledger.FilePresent ? "the mandate " + id.Value + " does not verify" : "no mandate " + id.Value + " on the bus"));
+                return ExitCodes.NotFound;
+            }
+
+            await io.Out.WriteAsync(MandateSteps.Render(ledger));
+            return ExitCodes.Ok;
+        }
+        catch (BusBusyException ex)
+        {
+            return BusHost.ConfigurationError(io, ex.Message);
+        }
     }
 
     private static Command CreateRevoke(CliEnvironment environment, VerbIo io, Action<IServiceCollection>? configure)

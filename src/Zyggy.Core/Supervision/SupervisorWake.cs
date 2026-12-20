@@ -80,6 +80,7 @@ internal sealed partial class SupervisorWake : IDisposable
         "Bash(zyggy work --waiting)",
         "Bash(zyggy report *)",
         "Bash(zyggy mandate show)",
+        "Bash(zyggy mandate steps *)",
         "Bash(zyggy decisions)",
         "Bash(zyggy decisions *)",
         "Bash(zyggy decide *)",
