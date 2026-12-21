@@ -1108,6 +1108,21 @@ Next action: the owner has approved the roadmap change (decisions above). Invoke
 - **Open points**: whether `zyggy-core` gets the same licence at the same time (the owner asked for the change on `zyggy`); timing of the switch — recommended after "install and upgrade that a non-author can do" works, so a stranger's first install succeeds; what stays private — spec-driven-kit, the instance repositories and memory.
 - **Status**: **Planned**; no spec yet.
 
+### 75. Spec 70 follow-ups (added 2026-12-21 — owner's go of 2026-12-21)
+- **Why**: spec 70 (reliability without a tuner) shipped with a list of follow-ups under its status (`_specs/70-reliability-without-a-tuner/spec.md`, § Follow-ups).
+- **Goal**: close that list: tests for the 17 surviving mutants that point to missing tests (`_specs/70-reliability-without-a-tuner/mutation-feature.md`); the three low security findings (`_specs/70-reliability-without-a-tuner/security-review.md`); the test gaps on the supervisor starting the next job after a decision it did not follow up (AC-6) and on the mandate's recorded missing needs (AC-12); the flaky `StopDuringHangRun` test.
+- **Non-goals**: the open part of the medium security finding (the attended marker): that is 76.
+- **Depends on**: 70 (Done).
+- **Risks**: low; mostly tests. A fix of a low security finding that touches a shared contract becomes ⚠️.
+- **Status**: **Not started**; no spec yet (mostly a bugfix/test series; a spec only where behavior changes).
+
+### 76. Attended marker on the node (added 2026-12-21 — owner's go of 2026-12-21)
+- **Why**: the open part of spec 70's medium security finding (`_specs/70-reliability-without-a-tuner/security-review.md`): today whether a run is attended is read from the job's environment, which the job itself can influence.
+- **Goal**: the node, not the job's environment, decides whether a run is attended. Proposal (job 01MAC20N's report): a marker the node writes in its run folder, read by `MandateVerbs.ExtendAsync` and `DecisionWriter`.
+- **Depends on**: 70 (Done).
+- **Risks**: ⚠️ medium — a security boundary between the job and the node; needs its own spec.
+- **Status**: **Not started**; needs its own spec.
+
 ## Open questions for the user (founding-spec conflicts and gaps found while building this roadmap)
 
 Raised here so the technical-analyst does not have to rediscover them. Only the user amends the founding spec. Rows marked **Resolved 2026-09-28** reflect the tenancy review of that day; **on 2026-09-29 the user confirmed every remaining proposed resolution** (`Decided 2026-09-29`) and withdrew O15–O17 with candidate C. Where a founding-spec section was affected, the orchestrator amended it on 2026-09-29. "Affects" uses the 2026-09-29 numbering (after the drop of the candidate-C deliverable).
