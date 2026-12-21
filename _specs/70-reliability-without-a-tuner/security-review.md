@@ -48,6 +48,7 @@
   - Turn off response files in `CliApplication.cs` (`ResponseFileTokenReplacer = null`).
   - Have the node decide whether a run is attended, from a marker a job cannot read or set, instead of the child's environment. `ExtendAsync` / `DecisionWriter` would accept `step_jobs` only when that marker is present.
   - Keep the hook rule as a second layer.
+- **Status (2026-12-21)**: the response-file route is fixed in 3298fe2. The root parser in `CliApplication.cs` runs with `ResponseFileTokenReplacer = null`, so `zyggy @file` is never expanded. The test `MandateExtendTests.Extend_ThroughResponseFile_NotExpanded_NothingWritten` failed first: exit 0 and a decision written. It now passes: exit 2 and nothing written. Still open as a proposal: the node, not the child's environment, decides whether a run is attended.
 
 ### F2: the decision writer (`by`) comes from the process environment (low)
 
