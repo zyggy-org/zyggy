@@ -159,6 +159,24 @@ public sealed class DecideDecisionIdTests : IAsyncLifetime
             console.Stderr);
     }
 
+    // AC-5: a job that has reported is answered through its latest report, and the line names that report and the job.
+    [Fact]
+    public async Task Decide_ReplyToReportedJob_AnswersTheLatestReport_PrintsTheReportLine()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var job = EnvelopeId.New(DateTimeOffset.UtcNow.AddMinutes(-20));
+        string report = (await _harness.Bus.SeedSignedReportAsync(CliHarness.HomeLaptop, CliHarness.Central, job, TestKeys.Acme1, _harness.Store, "done\n", created: DateTimeOffset.UtcNow.AddMinutes(-5), ct: ct)).Id.Value;
+
+        // Act
+        var (exit, console) = await DecideAsync(job.Value, "accept", ct);
+
+        // Assert
+        new { Exit = exit, Out = console.Stdout, Target = await InReplyToOfNewestAsync(ct) }.Should().BeEquivalentTo(
+            new { Exit = 0, Out = "decided " + console.Stdout.Split(' ', 3)[1].Trim() + "  central→home-laptop  (report " + report + " of job " + job.Value + ")\n", Target = (report, CliHarness.HomeLaptop) },
+            console.Stderr);
+    }
+
     // Edge case: a reply to a decision whose target is gone from the bus gives the existing not-found line.
     [Fact]
     public async Task Decide_ReplyToDecisionWhoseTargetIsGone_NotFoundLine()
