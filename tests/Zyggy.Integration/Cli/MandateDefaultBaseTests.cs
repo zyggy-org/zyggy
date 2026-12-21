@@ -129,7 +129,8 @@ public sealed class MandateDefaultBaseTests : IAsyncLifetime
         // Arrange
         var ct = TestContext.Current.CancellationToken;
         string mandate = await GrantAsync([First], ct);
-        var (firstExit, first) = await SubmitAsync(mandate, [], ct);
+        // the earlier job is a verify: a second open build of the step would be refused as a second driver (spec 67, BR-8)
+        var (firstExit, first) = await SubmitAsync(mandate, [], ct, kind: "verify");
         firstExit.Should().Be(0, first.Stderr);
         string earlier = first.Stdout.Split(' ', 3)[1];
 
@@ -147,8 +148,8 @@ public sealed class MandateDefaultBaseTests : IAsyncLifetime
 
     private void Clock(IServiceCollection services) => services.AddSingleton<TimeProvider>(_clock);
 
-    private Task<(int Exit, VerbConsole Console)> SubmitAsync(string mandate, string[] more, CancellationToken ct) =>
-        _harness.RunAsync(["submit", "--to", "home-laptop", "--mandate", mandate, "--kind", "build", "--step", "s1", .. more], _centralJson, more: Clock, ct: ct);
+    private Task<(int Exit, VerbConsole Console)> SubmitAsync(string mandate, string[] more, CancellationToken ct, string kind = "build") =>
+        _harness.RunAsync(["submit", "--to", "home-laptop", "--mandate", mandate, "--kind", kind, "--step", "s1", .. more], _centralJson, more: Clock, ct: ct);
 
     private async Task<string> GrantAsync(string[] branches, CancellationToken ct, bool sessions = false)
     {

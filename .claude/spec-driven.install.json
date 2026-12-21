@@ -1,8 +1,8 @@
 {
-  "kitVersion": "3.29.0",
-  "updatedFrom": "3.0.0",
+  "kitVersion": "3.34.0",
+  "updatedFrom": "3.29.0",
   "kit": {
-    "commit": "bb5cf649a574076be90f3ab1eaf1f78bf8abfb57"
+    "commit": "447ece8b65593aba6858eb790dda2053a468a207"
   },
   "level": 3,
   "manualSkills": false,
@@ -11,22 +11,23 @@
   ],
   "files": {
     ".claude/agents/spec-critic.md": "4a568176c928a8c8c1fcbd09509f4765ea06d2f166610a8dd69cb23cd78ccef8",
-    ".claude/agents/spec-reviewer.md": "4d4053d0e40782daabe6e4123b3ea0f061682ba7591803cc9b99c927ea1b2c8b",
-    ".claude/hooks/guard.mjs": "ad63eb04b9606a3fc4431e501d24a1acfe11f65ed213901658470ed30e3dc7d7",
-    ".claude/hooks/verify.mjs": "6c5b358ed64e97ada6b10ecf8d23ebeade09f6b57081d2c98252477d9f4fa6dc",
+    ".claude/agents/spec-reviewer.md": "7dc7fe0f9629c9c96913a6c7d2355996299297f4f10f4ee18d48acac41eabf64",
+    ".claude/hooks/guard.mjs": "f7238af2f0c9a523e78a002ad4c12f7f81f618be453368a61cb0602d30fe80cc",
+    ".claude/hooks/verify.mjs": "a338bcbdcc890e49d32165e4e8008d2f9ba9b11575c8f9c07a3e1aca537dff4d",
     ".claude/templates/settings-fragment.json": "6ab2e306b807607ca66bbc8eb8c651e3317a78d6c68b46ecda12799d2a8201e6",
     ".claude/templates/spec-driven.json": "b5122c9ab25ac310dd12555fd8b5144ed29d6c4fde2ec1f954ffd0e3f8cfb9a0",
     ".claude/skills/amend-spec/SKILL.md": "9ac9cdbbce3d53a81101f873e5822623ae78c15242f59badcb1405636fde184a",
     ".claude/skills/bugfix/SKILL.md": "b605ee046b268d42aef31d01455eb6f2f7e149264581833fa0c3b47fc85f36ae",
-    ".claude/skills/build-slice/SKILL.md": "e072e116e00009ea1a34ccc5e75ef760d28b344fa37db53527e3636ff875f4b8",
+    ".claude/skills/build-slice/SKILL.md": "99bea77259ee61bcb2da1fb1a4a8d37d4cc3d9f779696dbcc78ee675e90cdc5f",
     ".claude/skills/investigate/SKILL.md": "a45435ceca53f2e34fb581bc0176e163c967e8f31aaaef316d153a63b16523eb",
-    ".claude/skills/new-feature/SKILL.md": "e2b271fb83f02793afc90673f3993ac0339af68bdafdbca019307995236f3df6",
-    ".claude/skills/write-spec/SKILL.md": "28cc2acbf98110d191aabdcdbe8d3b8543a8fb1b93c61893e15202f31d710b89",
-    ".claude/templates/project-settings.md": "e9135e0f39c7f5aa9ae1795df1eda5ac2f48dcc4eebbc260141b42f5762a2944",
+    ".claude/skills/new-feature/SKILL.md": "745b8722420febdf23233b29c8f3a173ad20c2e454199d998707e8ee8fb787f6",
+    ".claude/skills/write-spec/SKILL.md": "43d1d3b2fc693e909fc6e60641f46248695cc82973b8a0e174ca9b2dba6470ee",
+    ".claude/templates/project-settings.md": "99ccc416761371e489bc35681f502f57505d2d6a28bd03c47abf132ec3c99d31",
     ".claude/templates/spec-template.md": "b203016ce0744bf93c56b89943112e4ef07380807ba1de27cef6c77c0265731c",
     ".claude/rules/spec-driven.md": "ba15c9bca0e7c3e192ff12d9ce502ab7664cdb6ff065c2aab7ad19490bba8dd5",
     ".claude/rules/testing-for-agents.md": "7a32a29dbb849cfd1a5b3b2b5294b6db18aeef69a4f8420920daa0665c728119",
-    "scripts/mutation-check.mjs": "f9f4f5f7b434ffe9e2487a6b789bd0cf3b8c1c64b23364172ac8076765947523"
+    "scripts/mutation-check.mjs": "f9f4f5f7b434ffe9e2487a6b789bd0cf3b8c1c64b23364172ac8076765947523",
+    ".claude/rules/coding-csharp.md": "36f3fdf9c06cfbd69d6dddb4a690cb9fbd1aa970a98df60e24848fdd70d78488"
   },
   "addedAsk": [
     "Bash(git commit)",

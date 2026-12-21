@@ -50,7 +50,7 @@ public static class EnvelopeWire
 
     /// <summary>Returns the wire string of a mandate job kind (deliverable 18).</summary>
     /// <param name="value">The member.</param>
-    /// <returns><c>brief</c>, <c>build</c>, <c>verify</c>, <c>correct</c>, <c>merge</c>, <c>release</c>, <c>deploy</c> or <c>review</c>.</returns>
+    /// <returns><c>brief</c>, <c>build</c>, <c>verify</c>, <c>correct</c>, <c>merge</c>, <c>release</c>, <c>deploy</c>, <c>review</c> or <c>prove</c>.</returns>
     /// <exception cref="ArgumentOutOfRangeException">Thrown for an undefined member.</exception>
     public static string ToWire(MandateJobKind value) => value switch
     {
@@ -62,6 +62,7 @@ public static class EnvelopeWire
         MandateJobKind.Release => "release",
         MandateJobKind.Deploy => "deploy",
         MandateJobKind.Review => "review",
+        MandateJobKind.Prove => "prove",
         _ => throw new ArgumentOutOfRangeException(nameof(value)),
     };
 
@@ -142,6 +143,24 @@ public static class EnvelopeWire
     /// <param name="value">The member when recognised.</param>
     /// <returns><see langword="true"/> when <paramref name="wire"/> is an exact wire string.</returns>
     public static bool TryFromWire(string? wire, out DecisionBasis value) => TryMatch(wire, Enum.GetValues<DecisionBasis>(), ToWire, out value);
+
+    /// <summary>Returns the wire string of a decision's writer (spec 70, BR-6).</summary>
+    /// <param name="value">The member.</param>
+    /// <returns><c>node</c>, <c>run</c> or <c>session</c>.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">Thrown for an undefined member.</exception>
+    public static string ToWire(DecisionAuthor value) => value switch
+    {
+        DecisionAuthor.Node => "node",
+        DecisionAuthor.Run => "run",
+        DecisionAuthor.Session => "session",
+        _ => throw new ArgumentOutOfRangeException(nameof(value)),
+    };
+
+    /// <summary>Maps a wire string to a decision's writer.</summary>
+    /// <param name="wire">The wire string.</param>
+    /// <param name="value">The member when recognised.</param>
+    /// <returns><see langword="true"/> when <paramref name="wire"/> is an exact wire string.</returns>
+    public static bool TryFromWire(string? wire, out DecisionAuthor value) => TryMatch(wire, Enum.GetValues<DecisionAuthor>(), ToWire, out value);
 
     /// <summary>Returns the wire string of a priority.</summary>
     /// <param name="value">The member.</param>

@@ -69,9 +69,22 @@ public sealed partial class BusInventory
             states[mandate.Value] = (await MandateLedgerAsync(mandate, ct).ConfigureAwait(false)).StateAt(now);
         }
 
+        // Spec 70, BR-7: the newest decision of every idle mandate is an event of kind decision; it is handled once a newer decision
+        // or a job after it exists, and then the mandate is no longer idle, so an idle mandate's event is never handled.
+        var idle = new List<(EnvelopeId Id, SupervisorEventKind Kind, MachineName Machine, EnvelopeId? Mandate)>();
+        foreach (MandateLedger ledger in await MandatesAsync(ct).ConfigureAwait(false))
+        {
+            if (ledger.Mandate is { } mandate && MandateRules.IdleDecision(ledger, now) is { } decision)
+            {
+                idle.Add((decision.Id, SupervisorEventKind.Decision, mandate.Header.To, ledger.Id));
+                states[ledger.Id.Value] = MandateState.Active;
+            }
+        }
+
         return [.. found
+            .Concat(idle)
             .OrderBy(f => f.Id.Value, StringComparer.Ordinal)
-            .Select(f => new SupervisorEvent(f.Id, f.Kind, f.Machine, f.Mandate, f.Mandate is null ? null : states[f.Mandate.Value], handled.Contains(f.Id.Value)) { Memory = memory.Contains(f.Id.Value) })];
+            .Select(f => new SupervisorEvent(f.Id, f.Kind, f.Machine, f.Mandate, f.Mandate is null ? null : states[f.Mandate.Value], f.Kind != SupervisorEventKind.Decision && handled.Contains(f.Id.Value)) { Memory = memory.Contains(f.Id.Value) })];
     }
 
     /// <summary>
@@ -87,6 +100,7 @@ public sealed partial class BusInventory
         var decided = new List<DecisionRecord>();
         var mandateOf = new Dictionary<EnvelopeId, EnvelopeId>();
         var mandateFor = new Dictionary<EnvelopeId, MachineName?>();
+        var live = new List<EnvelopeId>();
         using (await LockAsync(ct).ConfigureAwait(false))
         {
             foreach (string folder in new[] { BusPaths.Mandates(_me.Tenant), BusPaths.RevokedMandates(_me.Tenant) })
@@ -96,6 +110,10 @@ public sealed partial class BusInventory
                     (_, Envelope.Envelope? mandate) = await SummariseAsync(path, id, ct).ConfigureAwait(false);
                     bool verified = mandate is { Type: EnvelopeType.Mandate } && mandate.Header.Id == id && mandate.Header.From == MachineName.Central;
                     mandateFor[id] = verified ? mandate!.Header.To : mandateFor.GetValueOrDefault(id);
+                    if (verified && folder == BusPaths.Mandates(_me.Tenant))
+                    {
+                        live.Add(id);
+                    }
                 }
             }
 
@@ -170,7 +188,18 @@ public sealed partial class BusInventory
             }
         }
 
-        return new JobWatchInput(running, reports, decisions);
+        // Spec 67, BR-14: the live mandates, each with the jobs it has used, so the watch can tell one nearing its expiry.
+        var mandates = new List<WatchedMandate>();
+        foreach (EnvelopeId id in live)
+        {
+            MandateLedger ledger = await MandateLedgerAsync(id, ct).ConfigureAwait(false);
+            if (ledger is { Revoked: false, Mandate: { Mandate: { } fields } envelope })
+            {
+                mandates.Add(new WatchedMandate(id, envelope.Header.To, fields.Project, fields.Expires, ledger.Counted.Count, fields.MaxJobs));
+            }
+        }
+
+        return new JobWatchInput(running, reports, decisions) { Mandates = mandates };
     }
 
     /// <summary>

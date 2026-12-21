@@ -36,6 +36,8 @@ public sealed class MandateGrantTests : IAsyncLifetime
 
     private readonly FakeTimeProvider _clock = new(T);
 
+    private readonly RecordingLogger<MandateGranter> _granterLog = new();
+
     private InMemorySecretStore _store = null!;
 
     public async ValueTask InitializeAsync()
@@ -203,10 +205,14 @@ public sealed class MandateGrantTests : IAsyncLifetime
     private static MandateFields Fields() => new(
         "calizr",
         "Build the booking pool",
-        ["Read", "Edit", "Bash(dotnet test *)"],
+        ["Read", "Edit", "Write", "Bash(git *)", "Bash(dotnet test *)"], // spec 70 BR-11: covers the templates' own calls, so nothing is missing
         3,
         T.AddDays(3),
         Branches: ["feature/12-booking-pool"]);
+
+    // Spec 70 BR-11 adds its own notes (here: no job needs published); these tests count the branch notes only.
+    private static string[] BranchNotes(AskDecideResult result) =>
+        [.. ((result as AskDecidePublished)?.Notes ?? []).Where(n => n.Contains(" is not on the origin of ", StringComparison.Ordinal))];
 
     private async Task<Model> DropMandateAsync(CancellationToken ct, bool revoked = false)
     {
@@ -237,7 +243,7 @@ public sealed class MandateGrantTests : IAsyncLifetime
         AskDecideResult result = await Granter(Central, LocalCalizr).GrantAsync(HomeLaptop, Fields(), TestContext.Current.CancellationToken);
 
         // Assert
-        result.Should().BeOfType<AskDecidePublished>().Which.Notes.Should()
+        BranchNotes(result).Should()
             .Equal("feature/12-booking-pool is not on the origin of calizr yet: the first build step that pushes creates it from the default branch");
     }
 
@@ -252,7 +258,7 @@ public sealed class MandateGrantTests : IAsyncLifetime
         AskDecideResult result = await Granter(Central, LocalCalizr).GrantAsync(HomeLaptop, Fields(), TestContext.Current.CancellationToken);
 
         // Assert
-        new { Notes = (result as AskDecidePublished)?.Notes, Asked = _processes.CallsOf("ls-remote").Select(c => string.Join(' ', c.Arguments)).ToList() }
+        new { Notes = BranchNotes(result), Asked = _processes.CallsOf("ls-remote").Select(c => string.Join(' ', c.Arguments)).ToList() }
             .Should().BeEquivalentTo(new { Notes = Array.Empty<string>(), Asked = AskedForTheBranch });
     }
 
@@ -332,9 +338,98 @@ public sealed class MandateGrantTests : IAsyncLifetime
         result.Should().BeOfType<AskDecidePublished>();
     }
 
+    // Spec 67 AC-15: only Central renews; a laptop is refused before anything is read or written.
+    [Fact]
+    public async Task RenewAsync_OnALaptop_RefusedMachine()
+    {
+        // Act
+        AskDecideResult result = await Granter(HomeLaptop).RenewAsync(EnvelopeId.New(T), T.AddDays(7), TestContext.Current.CancellationToken);
+
+        // Assert
+        new { Result = result, Calls = _processes.Calls.Count }.Should().Be(new { Result = (AskDecideResult)new AskDecideRefused("machine", "only central renews a mandate"), Calls = 0 });
+    }
+
+    [Fact]
+    public async Task RenewAsync_NullId_Throws()
+    {
+        // Act
+        Func<Task> act = () => Granter(Central).RenewAsync(null!, T.AddDays(7), TestContext.Current.CancellationToken);
+
+        // Assert
+        await act.Should().ThrowAsync<ArgumentNullException>().WithParameterName("id");
+    }
+
+    // Spec 67 AC-15: a mandate file that does not verify is not renewed.
+    [Fact]
+    public async Task RenewAsync_FileDoesNotVerify_Refused()
+    {
+        // Arrange
+        EnvelopeId id = EnvelopeId.New(T);
+        _checkout.Drop(BusPaths.EnvelopeFile(BusPaths.Mandates(Acme), id), "not an envelope\n"u8.ToArray());
+
+        // Act
+        AskDecideResult result = await Granter(Central).RenewAsync(id, T.AddDays(7), TestContext.Current.CancellationToken);
+
+        // Assert
+        result.Should().Be(new AskDecideRefused("mandate", "the mandate file does not verify"));
+    }
+
+    // Spec 67 AC-15: the checkout lock held for the whole wait is a failure at the lock, nothing written.
+    [Fact]
+    public async Task RenewAsync_LockHeld_FailedAtLock()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        Directory.CreateDirectory(Path.Combine(_checkout.Root, ".git"));
+        using IDisposable? other = await BusCheckoutLock.AcquireAsync(_checkout.Root, BusCheckoutLock.WriteLockName, TimeSpan.Zero, _clock, ct);
+
+        // Act
+        Task<AskDecideResult> task = Granter(Central).RenewAsync(EnvelopeId.New(T), T.AddDays(7), ct);
+        for (int i = 0; i < 200 && !task.IsCompleted; i++)
+        {
+            _clock.Advance(TimeSpan.FromSeconds(1));
+            await Task.Delay(5, ct);
+        }
+
+        // Assert
+        (await task).Should().BeOfType<AskDecideFailed>().Which.Stage.Should().Be("lock");
+    }
+
+    // Spec 67 AC-15: a successor that cannot be signed stops the renewal: nothing is written.
+    [Fact]
+    public async Task RenewAsync_SigningKeyMissing_NotPublished_NothingWritten()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var granted = (AskDecidePublished)await Granter(Central).GrantAsync(HomeLaptop, Fields(), ct);
+        int before = _processes.CallsOf("commit").Count();
+
+        // Act
+        AskDecideResult result = await Granter(Central, signWith: KeyId.Parse("acme/9")).RenewAsync(granted.Id, T.AddDays(2), ct);
+
+        // Assert
+        new { Published = result is AskDecidePublished, Commits = _processes.CallsOf("commit").Count() }.Should().BeEquivalentTo(new { Published = false, Commits = before });
+    }
+
+    // Spec 67 AC-15: a published renewal is logged once, naming the old mandate and its successor.
+    [Fact]
+    public async Task RenewAsync_Published_LogsTheRenewal()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var granted = (AskDecidePublished)await Granter(Central).GrantAsync(HomeLaptop, Fields(), ct);
+        _clock.Advance(TimeSpan.FromSeconds(10));
+
+        // Act
+        var renewed = (AskDecidePublished)await Granter(Central).RenewAsync(granted.Id, T.AddDays(2), ct);
+
+        // Assert
+        _granterLog.Entries.Select(e => e.Message).Should().Contain("renewed mandate " + granted.Id.Value + " as " + renewed.Id.Value);
+    }
+
     private string? LocalCalizr(string project) => project == "calizr" ? Path.Combine(_checkout.Root, "calizr") : null;
 
-    private MandateGranter Granter(MachineName me, Func<string, string?>? localProject = null)
+    private MandateGranter Granter(MachineName me, Func<string, string?>? localProject = null, KeyId? signWith = null)
     {
         BusRepository bus = Repository(me);
         var signer = new EnvelopeSigner(_store);
@@ -343,9 +438,9 @@ public sealed class MandateGrantTests : IAsyncLifetime
             bus,
             new BusInventory(bus, _checkout.Root, signer, _clock, new RecordingLogger<BusInventory>()),
             signer,
-            TestKeys.Acme1,
+            signWith ?? TestKeys.Acme1,
             _clock,
-            new RecordingLogger<MandateGranter>(),
+            _granterLog,
             localProject is null ? null : new OriginBranchCheck(git, (name, _) => localProject(name)));
     }
 }

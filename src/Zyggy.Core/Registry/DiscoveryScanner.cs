@@ -360,15 +360,41 @@ public sealed partial class DiscoveryScanner
     private async Task<RegistryProject> ProjectAsync(string name, string path, DiscoveryDetail detail, List<ScanNotice> notices, CancellationToken cancellationToken)
     {
         string? branch = await DefaultBranchAsync(path, cancellationToken).ConfigureAwait(false);
+        IReadOnlyList<string> walls = await WallsAsync(path, cancellationToken).ConfigureAwait(false);
         if (detail == DiscoveryDetail.Names)
         {
-            return new RegistryProject(name, null, branch, [], [], null);
+            return new RegistryProject(name, null, branch, [], [], null) { Walls = walls };
         }
 
         IReadOnlyList<RegistryEntry> agents = ReadAgents(name, path, notices);
         IReadOnlyList<RegistryEntry> skills = ReadSkills(name, path, notices);
         string? summary = ReadSummary(name, path, notices);
-        return new RegistryProject(name, Published(path), branch, agents, skills, summary);
+        return new RegistryProject(name, Published(path), branch, agents, skills, summary) { Walls = walls, JobNeeds = ReadJobNeeds(name, path, notices) };
+    }
+
+    /// <summary>
+    /// The known walls this project shows (spec 67 BR-13), ids in ordinal order, at every detail level and on every machine alike (O8):
+    /// <see cref="KnownWalls.AskRule"/> when the project's own <c>.claude/settings.json</c> or <c>.claude/settings.local.json</c> holds a
+    /// <c>permissions.ask</c> rule (user-level and managed settings are not read), <see cref="KnownWalls.NoOrigin"/> when the project has no
+    /// <c>origin</c> remote. Only ids leave the machine, never a rule's text.
+    /// </summary>
+    private async Task<IReadOnlyList<string>> WallsAsync(string path, CancellationToken cancellationToken)
+    {
+        // Added in ordinal order (ask-rule before no-origin); the registry file orders them again when written.
+        var walls = new List<string>();
+        if (HasAskRule(path))
+        {
+            walls.Add(KnownWalls.AskRule);
+        }
+
+        string gitPath = Path.Join(path, ".git");
+        bool isRepository = Directory.Exists(gitPath) || File.Exists(gitPath);
+        if (!isRepository || await _git.ConfigGetAsync(path, "remote.origin.url", cancellationToken).ConfigureAwait(false) is null)
+        {
+            walls.Add(KnownWalls.NoOrigin);
+        }
+
+        return walls;
     }
 
     private async Task<string?> DefaultBranchAsync(string path, CancellationToken cancellationToken)

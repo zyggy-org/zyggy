@@ -190,11 +190,101 @@ public sealed class MandateBusTests : IAsyncLifetime
         _processes.Calls.Should().BeEmpty();
     }
 
+    // Spec 67 AC-15: renew writes the successor and moves the old one to revoked/ in one commit.
+    [Fact]
+    public async Task RenewMandateAsync_OnCentral_SuccessorWrittenOldMoved_OneCommit()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        Model old = await MandateAsync(Central, ct);
+        Model successor = await MandateAsync(Central, ct, T.AddMinutes(1), old.Header.Id);
+        string live = BusPaths.EnvelopeFile(BusPaths.Mandates(Acme), old.Header.Id);
+        string revoked = BusPaths.EnvelopeFile(BusPaths.RevokedMandates(Acme), old.Header.Id);
+        string written = BusPaths.EnvelopeFile(BusPaths.Mandates(Acme), successor.Header.Id);
+        _checkout.Drop(live, EnvelopeWriter.Serialize(old));
+
+        // Act
+        WriteOutcome outcome = await Repository(Central).RenewMandateAsync(old, successor, ct);
+
+        // Assert
+        new
+        {
+            Outcome = outcome,
+            Written = _checkout.Read(written),
+            Moved = _processes.CallsOf("mv").Single().Arguments.Contains(live) && _processes.CallsOf("mv").Single().Arguments.Contains(revoked),
+            Subject = _processes.CallsOf("commit").Single().StandardInput!.StartsWith($"acme renew {old.Header.Id.Value} central→home-laptop", StringComparison.Ordinal),
+        }.Should().BeEquivalentTo(new { Outcome = (WriteOutcome)new Pushed(1), Written = EnvelopeWriter.Serialize(successor), Moved = true, Subject = true });
+    }
+
+    // Spec 67: a successor that does not renew the old one is a caller bug, refused before any git call.
+    [Fact]
+    public async Task RenewMandateAsync_SuccessorRenewsAnother_ThrowsWriteRule_NoGitCall()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        Model old = await MandateAsync(Central, ct);
+        Model successor = await MandateAsync(Central, ct, T.AddMinutes(1), EnvelopeId.New(T.AddMinutes(-5)));
+        _checkout.Drop(BusPaths.EnvelopeFile(BusPaths.Mandates(Acme), old.Header.Id), EnvelopeWriter.Serialize(old));
+
+        // Act
+        Func<Task> act = () => Repository(Central).RenewMandateAsync(old, successor, ct);
+
+        // Assert
+        (await act.Should().ThrowAsync<InvalidOperationException>()).WithMessage("write rule: the successor does not renew " + old.Header.Id.Value);
+        _processes.Calls.Should().BeEmpty();
+    }
+
+    // Spec 67: the old mandate must stand in mandates/.
+    [Fact]
+    public async Task RenewMandateAsync_NoLiveFile_ThrowsWriteRule_NoGitCall()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        Model old = await MandateAsync(Central, ct);
+        Model successor = await MandateAsync(Central, ct, T.AddMinutes(1), old.Header.Id);
+
+        // Act
+        Func<Task> act = () => Repository(Central).RenewMandateAsync(old, successor, ct);
+
+        // Assert
+        (await act.Should().ThrowAsync<InvalidOperationException>()).WithMessage("write rule: '" + BusPaths.EnvelopeFile(BusPaths.Mandates(Acme), old.Header.Id) + "' is not in mandates/");
+        _processes.Calls.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task RenewMandateAsync_NullSuccessor_Throws()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        Model old = await MandateAsync(Central, ct);
+
+        // Act
+        Func<Task> act = () => Repository(Central).RenewMandateAsync(old, null!, ct);
+
+        // Assert
+        await act.Should().ThrowAsync<ArgumentNullException>().WithParameterName("successor");
+    }
+
+    [Fact]
+    public async Task RenewMandateAsync_NullOld_Throws()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        Model successor = await MandateAsync(Central, ct);
+
+        // Act
+        Func<Task> act = () => Repository(Central).RenewMandateAsync(null!, successor, ct);
+
+        // Assert
+        await act.Should().ThrowAsync<ArgumentNullException>().WithParameterName("old");
+    }
+
     private static MandateFields Fields() => new("calizr", "Build the booking pool", ["Read"], 3, T.AddDays(1));
 
-    private async Task<Model> MandateAsync(MachineName from, CancellationToken ct)
+    private async Task<Model> MandateAsync(MachineName from, CancellationToken ct, DateTimeOffset? created = null, EnvelopeId? renews = null)
     {
-        Model mandate = Model.CreateMandate(new EnvelopeHeader(Acme, EnvelopeId.New(T), from, HomeLaptop, T), Fields());
+        DateTimeOffset at = created ?? T;
+        Model mandate = Model.CreateMandate(new EnvelopeHeader(Acme, EnvelopeId.New(at), from, HomeLaptop, at), Fields() with { Renews = renews });
         return (await new EnvelopeSigner(_store).SignAsync(mandate, TestKeys.Acme1, ct)).Envelope!;
     }
 

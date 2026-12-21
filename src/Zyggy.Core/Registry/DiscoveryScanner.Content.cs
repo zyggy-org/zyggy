@@ -167,6 +167,107 @@ public sealed partial class DiscoveryScanner
         return cleaned;
     }
 
+    /// <summary>
+    /// Whether the project's own settings (<c>.claude/settings.json</c>, <c>.claude/settings.local.json</c>) hold at least one
+    /// <c>permissions.ask</c> rule (spec 67 BR-13). A linked, unreadable or malformed file shows no wall; the rule's text is never kept.
+    /// </summary>
+    private static bool HasAskRule(string path)
+    {
+        foreach (string file in (ReadOnlySpan<string>)["settings.json", "settings.local.json"])
+        {
+            var info = new FileInfo(Path.Join(path, ".claude", file));
+            if (!info.Exists || IsReparsePoint(info) || !TryReadHead(info.FullName, out byte[] head))
+            {
+                continue;
+            }
+
+            try
+            {
+                using var document = System.Text.Json.JsonDocument.Parse(head, new System.Text.Json.JsonDocumentOptions { CommentHandling = System.Text.Json.JsonCommentHandling.Skip, AllowTrailingCommas = true });
+                if (document.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object
+                    && document.RootElement.TryGetProperty("permissions", out System.Text.Json.JsonElement permissions)
+                    && permissions.ValueKind == System.Text.Json.JsonValueKind.Object
+                    && permissions.TryGetProperty("ask", out System.Text.Json.JsonElement ask)
+                    && ask.ValueKind == System.Text.Json.JsonValueKind.Array
+                    && ask.GetArrayLength() > 0)
+                {
+                    return true;
+                }
+            }
+            catch (System.Text.Json.JsonException)
+            {
+                // A malformed settings file shows no wall: Claude Code reports it itself.
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// The project's <c>.claude/zyggy-needs.json</c> (spec 70 BR-11): per kind the sample calls, in the file's order. An absent or linked
+    /// file publishes nothing; a file that does not parse or breaks a limit (a kind other than build, prove, verify or correct, more than
+    /// 40 calls of a kind, a call that is not 1-200 printable characters on one line) is left out whole with one
+    /// <see cref="ScanNoticeKind.JobNeedsRefused"/> notice; a call that matches a secret pattern leaves the file out with a
+    /// <see cref="ScanNoticeKind.SecretRedacted"/> notice. The file's text is never in a notice.
+    /// </summary>
+    private Dictionary<string, IReadOnlyList<string>> ReadJobNeeds(string project, string path, List<ScanNotice> notices)
+    {
+        var none = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
+        var info = new FileInfo(Path.Join(path, ".claude", "zyggy-needs.json"));
+        if (!info.Exists || IsReparsePoint(info) || !TryReadHead(info.FullName, out byte[] head))
+        {
+            return none;
+        }
+
+        var needs = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
+        try
+        {
+            using var document = System.Text.Json.JsonDocument.Parse(head);
+            if (document.RootElement.ValueKind != System.Text.Json.JsonValueKind.Object)
+            {
+                return Refused();
+            }
+
+            foreach (System.Text.Json.JsonProperty kind in document.RootElement.EnumerateObject())
+            {
+                if (kind.Value.ValueKind != System.Text.Json.JsonValueKind.Array
+                    || kind.Value.EnumerateArray().Any(c => c.ValueKind != System.Text.Json.JsonValueKind.String)
+                    || needs.ContainsKey(kind.Name))
+                {
+                    return Refused();
+                }
+
+                needs[kind.Name] = [.. kind.Value.EnumerateArray().Select(c => c.GetString()!)];
+            }
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return Refused();
+        }
+
+        if (!RegistryText.IsValidNeeds(needs))
+        {
+            return Refused();
+        }
+
+        foreach (string call in needs.Values.SelectMany(c => c))
+        {
+            if (_patterns is not null && _patterns.TryMatch(call, out string pattern))
+            {
+                notices.Add(new ScanNotice(ScanNoticeKind.SecretRedacted, project, pattern));
+                return none;
+            }
+        }
+
+        return needs;
+
+        Dictionary<string, IReadOnlyList<string>> Refused()
+        {
+            notices.Add(new ScanNotice(ScanNoticeKind.JobNeedsRefused, project, ".claude/zyggy-needs.json"));
+            return none;
+        }
+    }
+
     private static bool TryEnumerate<T>(DirectoryInfo folder, Func<DirectoryInfo, IEnumerable<T>> list, out IEnumerable<T> items)
     {
         items = [];

@@ -283,6 +283,15 @@ public sealed record RegistryDocument(
             entries["default_branch"] = Scalar(branch);
         }
 
+        // Spec 70 BR-11: the sample calls per kind, kinds in name order, each kind's calls in the file's order; left out when empty.
+        if (project.JobNeeds.Count > 0)
+        {
+            entries["job_needs"] = new FrontMatterMapping(project.JobNeeds.ToDictionary(
+                pair => pair.Key,
+                pair => (FrontMatterNode)new FrontMatterSequence(pair.Value.Select(Scalar)),
+                StringComparer.Ordinal));
+        }
+
         if (project.Path is { } path)
         {
             entries["path"] = Scalar(path);
@@ -291,6 +300,12 @@ public sealed record RegistryDocument(
         if (project.Summary is { } summary)
         {
             entries["summary"] = Scalar(summary);
+        }
+
+        // Spec 67 BR-13: the ids of the known walls, in name order; left out when empty.
+        if (project.Walls.Count > 0)
+        {
+            entries["walls"] = new FrontMatterSequence(project.Walls.Order(StringComparer.Ordinal).Select(Scalar));
         }
 
         return new FrontMatterMapping(entries);
@@ -489,7 +504,40 @@ public sealed record RegistryDocument(
                 return refusal;
             }
 
-            project = new RegistryProject(name, path, branch, agents, skills, summary);
+            // Spec 67 BR-13: the optional list of wall ids; absent (every file before spec 67) is no wall.
+            var walls = new List<string>();
+            if (mapping.Entries.TryGetValue("walls", out FrontMatterNode? wallsNode))
+            {
+                if (wallsNode is not FrontMatterSequence wallsSequence || wallsSequence.Items.Any(i => i is not FrontMatterScalar s || !Label.IsValid(s.Value)))
+                {
+                    return RegistryParse.Refused(field + ".walls", "not a list of labels");
+                }
+
+                walls.AddRange(wallsSequence.Items.Select(i => ((FrontMatterScalar)i).Value).Order(StringComparer.Ordinal));
+            }
+
+            // Spec 70 BR-11: the optional sample calls per kind; absent (every file before spec 70) is no needs.
+            var needs = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
+            if (mapping.Entries.TryGetValue("job_needs", out FrontMatterNode? needsNode))
+            {
+                if (needsNode is not FrontMatterMapping needsMapping
+                    || needsMapping.Entries.Values.Any(v => v is not FrontMatterSequence s || s.Items.Any(i => i is not FrontMatterScalar)))
+                {
+                    return RegistryParse.Refused(field + ".job_needs", "not a mapping of kinds to lists of calls");
+                }
+
+                foreach ((string kind, FrontMatterNode calls) in needsMapping.Entries)
+                {
+                    needs[kind] = [.. ((FrontMatterSequence)calls).Items.Select(i => ((FrontMatterScalar)i).Value)];
+                }
+
+                if (!RegistryText.IsValidNeeds(needs))
+                {
+                    return RegistryParse.Refused(field + ".job_needs", "an unknown kind, more than 40 calls or a call that is not 1-200 printable characters");
+                }
+            }
+
+            project = new RegistryProject(name, path, branch, agents, skills, summary) { Walls = walls, JobNeeds = needs };
             return null;
         }
 

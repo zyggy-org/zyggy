@@ -78,6 +78,41 @@ public sealed class ReportUsageEnvelopeTests
         EnvelopeWriter.Serialize(signed.Envelope!).Should().Equal(Golden.Md("report-usage"));
     }
 
+    // Spec 70 AC-1: a timeout report with the node's token sums and turns and no cost signs to the hand-derived golden bytes.
+    [Fact]
+    public async Task CreateReport_TimeoutWithStreamUsage_SignsToTheGoldenBytes()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var header = new EnvelopeHeader(
+            Acme,
+            EnvelopeId.Parse("01M8479QSJBT20P911ESXFYM90"),
+            MachineName.Parse("home-laptop"),
+            MachineName.Parse("central"),
+            new DateTimeOffset(2026, 12, 14, 10, 5, 0, TimeSpan.Zero),
+            EnvelopePriority.Normal,
+            EnvelopeId.Parse("01M8479QSJBT20P911ESXFYM8Z"));
+        var fields = new ReportFields(
+            ReportStatus.Timeout,
+            Reason: "timeout",
+            Started: new DateTimeOffset(2026, 12, 14, 8, 4, 30, TimeSpan.Zero),
+            Finished: new DateTimeOffset(2026, 12, 14, 10, 4, 30, TimeSpan.Zero),
+            InputTokens: 34,
+            OutputTokens: 53,
+            NumTurns: 2,
+            Model: "test-model-1",
+            CacheWriteTokens: 24838,
+            CacheReadTokens: 24441);
+        var signer = new EnvelopeSigner(await TestKeys.StoreWithBothAsync(ct));
+        byte[] body = "timeout after 120 min\nusage: counted by the node from the stream, no cost: the run gave no result line\n\nWaiting for the mutation check to finish.\n"u8.ToArray();
+
+        // Act
+        EnvelopeResult signed = await signer.SignAsync(Model.CreateReport(header, fields, body), TestKeys.Acme1, ct);
+
+        // Assert
+        EnvelopeWriter.Serialize(signed.Envelope!).Should().Equal(Golden.Md("report-timeout-usage"));
+    }
+
     // AC-4: a negative count or a zero limit is refused at parse time.
     [Theory]
     [InlineData("max_turns: 60", "max_turns: 0", "max_turns")]

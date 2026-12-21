@@ -767,6 +767,23 @@ public sealed class WorktreeRunTests : IDisposable
         }.Should().BeEquivalentTo(new { Start = ContinuedSha, Created = true });
     }
 
+    // Spec 67 BR-9 (AC-9): git cannot list the origin's job branches — the continue finds none and is refused before the model.
+    [Fact]
+    public async Task RunAsync_ContinueAndBranchListingFails_RejectedNoBranchFound()
+    {
+        // Arrange
+        const string Earlier = "01JQ7Z0000000000000000000A";
+        _git.Refs["refs/remotes/origin/zyggy/" + Earlier] = "4444444444444444444444444444444444444444";
+        _git.Failing.Add("for-each-ref");
+        var job = await JobRunnerHarness.JobAsync(new JobFields(_project.Root, Worktree: true, Description: "go on", Continue: EnvelopeId.Parse(Earlier)));
+
+        // Act
+        var reply = await _h.Build().RunAsync(job, CancellationToken.None);
+
+        // Assert
+        (reply.Reason, Encoding.UTF8.GetString(reply.Body.Span)).Should().Be(("branch_refused", "branch_refused: continue: no branch on the origin ends in " + Earlier + "\n"));
+    }
+
     [Fact]
     public async Task RunAsync_WithBase_PushesTheSameLocalRefToBaseUnforced_BeforeTheBranchIsDeleted()
     {

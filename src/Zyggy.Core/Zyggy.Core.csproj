@@ -28,6 +28,8 @@
     <EmbeddedResource Include="Bus/MandateJobs/*" LogicalName="Zyggy.Core.Bus.MandateJobs.%(Filename)%(Extension)" />
     <!-- Deliverable 18: the supervisor step's prompt names its event by id only; no bus text is ever filled in. -->
     <EmbeddedResource Include="Supervision/Prompts/*" LogicalName="Zyggy.Core.Supervision.Prompts.%(Filename)%(Extension)" />
+    <!-- Spec 67 BR-13: the known walls ship with the binary. -->
+    <EmbeddedResource Include="Registry/known-walls.md" LogicalName="Zyggy.Core.Registry.known-walls.md" />
   </ItemGroup>
 
   <ItemGroup>

@@ -155,9 +155,9 @@ public sealed class JobRequestNamedBranchTests
         });
     }
 
-    // AC-1 / AC-12: without both options the request is the one TryCreate built, with only Worktree set.
+    // Spec 67 AC-9 (BR-9): a worktree job without --branch and without --description is refused; a branch name carries a title.
     [Fact]
-    public void TryWithBranch_NeitherOption_SameRequestWithWorktree()
+    public void TryWithBranch_WorktreeNeitherOption_RefusedNeedsTitle()
     {
         // Arrange
         JobRequest request = Request("shop");
@@ -166,7 +166,25 @@ public sealed class JobRequestNamedBranchTests
         JobRequestError? error = request.TryWithBranch(worktree: true, null, null, null, out JobRequest? named);
 
         // Assert
-        new { Error = error, Named = named }.Should().BeEquivalentTo(new { Error = (JobRequestError?)null, Named = request with { Worktree = true } });
+        new { Error = error, Named = named }.Should().BeEquivalentTo(new
+        {
+            Error = new JobRequestError("branch", "a worktree job needs --branch or --description: a branch name carries a title"),
+            Named = (JobRequest?)null,
+        });
+    }
+
+    // AC-1: without the worktree flag and both options the request is the one TryCreate built.
+    [Fact]
+    public void TryWithBranch_NoWorktreeNeitherOption_SameRequest()
+    {
+        // Arrange
+        JobRequest request = Request("shop");
+
+        // Act
+        JobRequestError? error = request.TryWithBranch(worktree: false, null, null, null, out JobRequest? named);
+
+        // Assert
+        new { Error = error, Named = named }.Should().BeEquivalentTo(new { Error = (JobRequestError?)null, Named = request });
     }
 
     private static JobRequest Request(string project)

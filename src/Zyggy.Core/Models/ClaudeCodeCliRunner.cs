@@ -280,8 +280,9 @@ internal sealed partial class ClaudeCodeCliRunner(
         string? detail,
         StreamJsonReader reader,
         TimeSpan duration,
-        int? exitCode) =>
-        new(
+        int? exitCode)
+    {
+        var result = new ModelRunResult(
             outcome,
             reason,
             detail,
@@ -301,4 +302,19 @@ internal sealed partial class ClaudeCodeCliRunner(
             CacheWriteTokens = reader.CacheWriteTokens,
             CacheReadTokens = reader.CacheReadTokens,
         };
+
+        // Spec 70 (BR-1): no result line, yet the model spoke: the node's own sums and turn count, never a price.
+        return reader.SawResult || !reader.SawAssistant
+            ? result
+            : result with
+            {
+                InputTokens = reader.StreamInputTokens,
+                OutputTokens = reader.StreamOutputTokens,
+                CacheWriteTokens = reader.StreamCacheWriteTokens,
+                CacheReadTokens = reader.StreamCacheReadTokens,
+                NumTurns = reader.StreamTurns,
+                CostUsd = null,
+                UsageFromStream = true,
+            };
+    }
 }

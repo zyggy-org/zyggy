@@ -77,6 +77,10 @@ public sealed partial class MandateGranter
             return new AskDecideRefused(ProtectedBranchField, protectedBranch + " is a protected branch");
         }
 
+        // Spec 70 BR-11 (A5): the work's calls the ceiling does not cover are noted and recorded, never refused; the tools stay as given.
+        (IReadOnlyList<string> missing, bool published) = await MissingNeedsAsync(to, fields, ct).ConfigureAwait(false);
+        fields = fields with { MissingNeeds = MandateToolCheck.Recorded(missing) };
+
         DateTimeOffset now = _clock.GetUtcNow();
         var header = new EnvelopeHeader(me.Tenant, EnvelopeId.New(now), me.Machine, to, now, EnvelopePriority.Normal);
         (Model? signed, AskDecideResult? stopped) = await AskDecideSupport.SignAsync(_signer, _signWith, me.Tenant, () => Model.CreateMandate(header, fields), ct).ConfigureAwait(false);
@@ -87,13 +91,33 @@ public sealed partial class MandateGranter
 
         string path = BusPaths.EnvelopeFile(BusPaths.Mandates(me.Tenant), signed.Header.Id);
         AskDecideResult result = AskDecideSupport.Outcome(await _bus.PublishMandateAsync(signed, ct).ConfigureAwait(false), signed.Header.Id, path);
-        if (result is AskDecidePublished published)
+        if (result is AskDecidePublished done)
         {
             LogGranted(signed.Header.Id.Value, to.Value, fields.Project);
-            return published with { Notes = [.. origin.Missing.Select(b => OriginBranchCheck.MissingNote(b, fields.Project))] };
+            return done with
+            {
+                Notes =
+                [
+                    .. origin.Missing.Select(b => OriginBranchCheck.MissingNote(b, fields.Project)),
+                    .. published ? [] : new[] { fields.Project + " on " + to.Value + " publishes no job needs: only the templates' own calls were checked" },
+                    .. missing.Select(m => "tools do not cover: " + m),
+                    .. missing.Count == 0 ? [] : new[] { missing.Count.ToString(System.Globalization.CultureInfo.InvariantCulture) + " call(s) of the work are not covered: a job that needs one is stopped by the node's hook; revoke and grant again with the tools added" },
+                ],
+            };
         }
 
         return result;
+    }
+
+    // Spec 70 BR-11: the target's published needs for the project (none when its registry or the project is absent), and every missing need.
+    private async Task<(IReadOnlyList<string> Missing, bool Published)> MissingNeedsAsync(MachineName to, MandateFields fields, CancellationToken ct)
+    {
+        IReadOnlyList<Registry.RegistryDocument> registries = await _inventory.RegistryAsync(ct).ConfigureAwait(false);
+        IReadOnlyDictionary<string, IReadOnlyList<string>>? needs = registries
+            .FirstOrDefault(r => r.Machine == to)?.Projects
+            .FirstOrDefault(p => string.Equals(p.Name, fields.Project, StringComparison.Ordinal))?.JobNeeds;
+        bool published = needs is { Count: > 0 };
+        return (MandateToolCheck.Missing(fields.AllowedTools, fields.Spec, fields.SpecCommit, needs ?? new Dictionary<string, IReadOnlyList<string>>()), published);
     }
 
     /// <summary>Revokes the live mandate <paramref name="id"/>: moves it to <c>mandates/revoked/</c>.</summary>
@@ -138,6 +162,97 @@ public sealed partial class MandateGranter
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// Renews the live mandate <paramref name="id"/> (spec 67, BR-14): publishes a mandate with the same fields, the new expiry and
+    /// <c>renews: &lt;id&gt;</c>, and revokes the old one in the same commit. Refused while the old one has an open job or an open
+    /// provisional decision, is paused, has no allowance left, or has expired.
+    /// </summary>
+    /// <param name="id">The mandate's id.</param>
+    /// <param name="expires">The successor's expiry, judged against now as its <c>created</c>.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns><see cref="AskDecidePublished"/> with the successor, <see cref="AskDecideNotFound"/>, <see cref="AskDecideRefused"/> naming the cause, or <see cref="AskDecideFailed"/>.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="id"/> is null.</exception>
+    public async Task<AskDecideResult> RenewAsync(EnvelopeId id, DateTimeOffset expires, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(id);
+        BusIdentity me = _bus.Me;
+        if (me.Machine != MachineName.Central)
+        {
+            return new AskDecideRefused("machine", "only central renews a mandate");
+        }
+
+        MandateLedger ledger;
+        try
+        {
+            ledger = await _inventory.MandateLedgerAsync(id, ct).ConfigureAwait(false);
+        }
+        catch (BusBusyException ex)
+        {
+            return new AskDecideFailed("lock", ex.Message);
+        }
+
+        if (!ledger.FilePresent || ledger.Revoked)
+        {
+            return new AskDecideNotFound("no live mandate " + id.Value);
+        }
+
+        if (ledger.Mandate?.Mandate is not { } fields)
+        {
+            return new AskDecideRefused("mandate", "the mandate file does not verify");
+        }
+
+        DateTimeOffset now = _clock.GetUtcNow();
+        if (RenewRefusal(ledger, fields, now) is { } refusal)
+        {
+            return new AskDecideRefused("mandate", refusal);
+        }
+
+        MandateFields successor = fields with { Expires = expires, Renews = id };
+        var header = new EnvelopeHeader(me.Tenant, EnvelopeId.New(now), me.Machine, ledger.Mandate.Header.To, now, EnvelopePriority.Normal);
+        (Model? signed, AskDecideResult? stopped) = await AskDecideSupport.SignAsync(_signer, _signWith, me.Tenant, () => Model.CreateMandate(header, successor), ct).ConfigureAwait(false);
+        if (signed is null)
+        {
+            return stopped!;
+        }
+
+        string path = BusPaths.EnvelopeFile(BusPaths.Mandates(me.Tenant), signed.Header.Id);
+        AskDecideResult result = AskDecideSupport.Outcome(await _bus.RenewMandateAsync(ledger.Mandate, signed, ct).ConfigureAwait(false), signed.Header.Id, path);
+        if (result is AskDecidePublished)
+        {
+            LogRenewed(id.Value, signed.Header.Id.Value);
+        }
+
+        return result;
+    }
+
+    // Spec 67, BR-14: what keeps a mandate from being renewed, the first that applies; null when it may be.
+    private static string? RenewRefusal(MandateLedger ledger, MandateFields fields, DateTimeOffset now)
+    {
+        if (now >= fields.Expires)
+        {
+            return "the mandate expired: grant a new one";
+        }
+
+        if (ledger.OpenJobs.Count > 0)
+        {
+            return "the mandate has an open job " + ledger.OpenJobs[0].Id.Value + ": renew when it has reported";
+        }
+
+        if (ledger.OpenProvisional.Count > 0)
+        {
+            return ledger.OpenProvisional.Count.ToString(System.Globalization.CultureInfo.InvariantCulture) + " provisional decision(s) wait for the owner: zyggy decisions --provisional";
+        }
+
+        if (ledger.Paused)
+        {
+            return "the mandate is paused: resume it first";
+        }
+
+        return ledger.Counted.Count >= fields.MaxJobs
+            ? "the mandate's " + fields.MaxJobs.ToString(System.Globalization.CultureInfo.InvariantCulture) + " job(s) are used: grant a new one"
+            : null;
     }
 
     /// <summary>
@@ -186,7 +301,11 @@ public sealed partial class MandateGranter
             "The owner resumed the mandate.\n",
             "zyggy mandate revoke " + id.Value,
             Mandate: id,
-            Project: fields.Project);
+            Project: fields.Project)
+        {
+            // Spec 70, BR-6: the owner's resume is written in a session.
+            By = DecisionAuthor.Session,
+        };
         AskDecideResult result = await writer.DecideAsync(request, null, ct).ConfigureAwait(false);
         if (result is AskDecidePublished)
         {
@@ -195,6 +314,101 @@ public sealed partial class MandateGranter
 
         return result;
     }
+
+    /// <summary>
+    /// Gives <paramref name="step"/> of the live mandate <paramref name="id"/> <paramref name="jobs"/> more jobs (spec 70, BR-10): writes
+    /// a <c>decision</c> of kind <c>next</c> in reply to the mandate, with the mandate, the step and <c>step_jobs</c>, by the session.
+    /// Central only; the verb refuses an unattended run before it calls this. Refused, nothing written: <paramref name="jobs"/> outside
+    /// 1 to 4, the mandate not active, the step without a job under the mandate, the step's extra jobs would pass 8.
+    /// </summary>
+    /// <param name="id">The mandate's id.</param>
+    /// <param name="step">The step label.</param>
+    /// <param name="jobs">The extra jobs, 1 to 4.</param>
+    /// <param name="writer">Central's decision writer.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The decision and the step's new cap, or the refusal.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when an argument is null.</exception>
+    public async Task<(AskDecideResult Result, int Cap)> ExtendAsync(EnvelopeId id, string step, int jobs, DecisionWriter writer, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(id);
+        ArgumentNullException.ThrowIfNull(step);
+        ArgumentNullException.ThrowIfNull(writer);
+        if (_bus.Me.Machine != MachineName.Central)
+        {
+            return (new AskDecideRefused("machine", "only central extends a step"), 0);
+        }
+
+        if (jobs is < 1 or > 4)
+        {
+            return (new AskDecideRefused("jobs", "mandate extend: --jobs is 1 to 4"), 0);
+        }
+
+        MandateLedger ledger;
+        try
+        {
+            ledger = await _inventory.MandateLedgerAsync(id, ct).ConfigureAwait(false);
+        }
+        catch (BusBusyException ex)
+        {
+            return (new AskDecideFailed("lock", ex.Message), 0);
+        }
+
+        if (!ledger.FilePresent || ledger.Revoked)
+        {
+            return (new AskDecideNotFound("no live mandate " + id.Value), 0);
+        }
+
+        if (ledger.Mandate?.Mandate is not { } fields)
+        {
+            return (new AskDecideRefused("mandate", "the mandate file does not verify"), 0);
+        }
+
+        MandateState state = ledger.StateAt(_clock.GetUtcNow());
+        if (state != MandateState.Active)
+        {
+            return (new AskDecideRefused("mandate", "mandate extend: the mandate is " + state.ToString().ToLowerInvariant()), 0);
+        }
+
+        if (!ledger.Counted.Any(j => string.Equals(j.Step, step, StringComparison.Ordinal)))
+        {
+            return (new AskDecideRefused("step", "mandate extend: step '" + step + "' has no job under the mandate"), 0);
+        }
+
+        int extra = ledger.ExtraJobs(step);
+        if (extra + jobs > MandateLedger.MaxExtraJobsPerStep)
+        {
+            return (new AskDecideRefused("step", "mandate extend: step '" + step + "' already has " + extra.ToString(System.Globalization.CultureInfo.InvariantCulture) + " extra jobs: grant a new mandate"), 0);
+        }
+
+        string count = jobs.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var request = new DecisionRequest(
+            id,
+            ledger.Mandate.Header.To,
+            DecisionKind.Next,
+            DecisionBasis.Reported,
+            "The owner gave step '" + step + "' " + count + " more job(s).\n",
+            "zyggy mandate revoke " + id.Value,
+            Mandate: id,
+            Project: fields.Project,
+            Step: step)
+        {
+            By = DecisionAuthor.Session,
+            StepJobs = jobs,
+        };
+        AskDecideResult result = await writer.DecideAsync(request, null, ct).ConfigureAwait(false);
+        if (result is AskDecidePublished)
+        {
+            LogExtended(id.Value, step, jobs);
+        }
+
+        return (result, ledger.StepCapOf(step) + jobs);
+    }
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "extended step {Step} of mandate {Id} by {Jobs} job(s)")]
+    private partial void LogExtended(string id, string step, int jobs);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "renewed mandate {Id} as {Successor}")]
+    private partial void LogRenewed(string id, string successor);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "resumed mandate {Id}")]
     private partial void LogResumed(string id);
@@ -335,6 +549,19 @@ public sealed partial class MandateSubmission
         {
             LogRefused(request.Mandate.Value, MandateRules.ToWire(verdict.Limit!.Value), verdict.Detail!);
             return new MandateSubmitOutcome(verdict, null);
+        }
+
+        // Spec 70, BR-4: a correct job's reference is a done verify or review report of the step, read by id before anything is written.
+        if (request.Kind == MandateJobKind.Correct && request.Reference is { } reference)
+        {
+            (EnvelopeType, EnvelopeId?)? identity = ledger.Reports.Any(r => r.Id == reference)
+                ? null
+                : await _inventory.IdentifyAsync(reference, ct).ConfigureAwait(false);
+            if (MandateRules.CorrectRef(ledger, request.Step, reference, identity) is { } refused)
+            {
+                LogRefused(request.Mandate.Value, MandateRules.ToWire(MandateLimit.Ref), refused.Detail!);
+                return new MandateSubmitOutcome(refused, null);
+            }
         }
 
         if (mayDefault && branches.Count > 1)

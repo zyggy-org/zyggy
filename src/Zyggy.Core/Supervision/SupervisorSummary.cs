@@ -49,7 +49,26 @@ internal static class SupervisorSummary
             .Append("accepted: ").Append(Listing([.. accepted], "; ", "none", AcceptedBudget)).Append('\n')
             .Append("decisions: ").Append(Listing([.. kinds], ", ", "none", int.MaxValue)).Append('\n')
             .Append("waiting for the owner: ").Append(Listing([.. waiting], ", ", "nothing", WaitingBudget));
+
+        // Spec 67, BR-12: the provisional decisions the owner has not closed stand; the summary lists them.
+        if (ledger.OpenProvisional.Count > 0)
+        {
+            text.Append("\nprovisional, open: ").Append(Listing([.. ledger.OpenProvisional.Select(d => d.Id.Value)], ", ", "none", WaitingBudget));
+        }
+
         return text.Length <= MaxLength ? text.ToString() : text.ToString(0, MaxLength);
+    }
+
+    /// <summary>
+    /// Spec 70, BR-9: the body of the node's <c>escalate</c> on a step that used its jobs and is not accepted, with the counts per
+    /// kind and the two lines that finish or stop it.
+    /// </summary>
+    public static string StepAtCap(EnvelopeId mandate, string step, IReadOnlyList<MandateJobEntry> jobs)
+    {
+        ArgumentNullException.ThrowIfNull(jobs);
+        return "step '" + step + "' used its " + jobs.Count.ToString(CultureInfo.InvariantCulture) + " job(s) (" + MandateRules.CountsPerKind(jobs)
+            + ") and is not accepted. To finish it: zyggy mandate extend " + mandate.Value + " --step \"" + step
+            + "\" --jobs <1-4>. To stop: zyggy mandate revoke " + mandate.Value;
     }
 
     /// <summary>

@@ -186,7 +186,7 @@ public sealed class NamedBranchRoundTripTests : IAsyncLifetime
             .Should().Be("zyggy job " + job.Id.Value);
     }
 
-    // AC-5 (spec 53 D4): a description without a branch reaches the commit of the job's own zyggy/<id> branch.
+    // AC-5 (spec 53 D4): a description without a branch reaches the commit of the job's own branch, zyggy/<title>-<id> (spec 67 BR-9).
     [Fact]
     public async Task ProcessOnceAsync_UnnamedJobWithDescription_ZyggyBranchCommitSubjectIsDescription()
     {
@@ -199,7 +199,7 @@ public sealed class NamedBranchRoundTripTests : IAsyncLifetime
         await ProcessAsync(services, ct);
 
         // Assert
-        (await _project.OriginGitAsync(["log", "-1", "--format=%B", "refs/heads/" + JobBranch(job)], ct))
+        (await _project.OriginGitAsync(["log", "-1", "--format=%B", "refs/heads/zyggy/cart-notes-" + job.Id.Value], ct))
             .Should().Be("Cart: notes\n\nzyggy job " + job.Id.Value);
     }
 

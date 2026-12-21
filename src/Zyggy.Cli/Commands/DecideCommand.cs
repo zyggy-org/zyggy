@@ -31,10 +31,11 @@ internal static class DecideCommand
         var step = new Option<string?>("--step") { Description = "The step concerned (1-60 lowercase letters, digits, spaces or hyphens)." };
         var evidence = new Option<string[]>("--evidence") { Description = "A report id or a commit sha the decision rests on; may be repeated up to 10 times.", AllowMultipleArgumentsPerToken = false, Arity = ArgumentArity.ZeroOrMore };
         var undo = new Option<string?>("--undo") { Description = "One line: how to reverse the decision, or 'nothing to undo'." };
+        var provisional = new Option<bool>("--provisional") { Description = "Decide provisionally under a mandate (answer, correct or next, with --undo and --mandate): it stands until the owner accepts or reverts it." };
         var text = new Argument<string?>("text") { Description = "What was decided and why, at most 1200 characters.", Arity = ArgumentArity.ZeroOrOne };
         var command = new Command("decide", "Central only: answer a question, report or job with one signed decision (the answer and the record at once).")
         {
-            replyTo, kind, basis, mandate, step, evidence, undo, text, BusHost.ConfigOption, BusHost.VerboseOption,
+            replyTo, kind, basis, mandate, step, evidence, undo, provisional, text, BusHost.ConfigOption, BusHost.VerboseOption,
         };
         command.SetAction((parseResult, ct) => DecideAsync(
             environment,
@@ -49,7 +50,8 @@ internal static class DecideCommand
                 parseResult.GetValue(step),
                 parseResult.GetValue(evidence) ?? [],
                 parseResult.GetValue(undo),
-                parseResult.GetValue(text)),
+                parseResult.GetValue(text),
+                parseResult.GetValue(provisional)),
             ct));
         return command;
     }
@@ -58,12 +60,40 @@ internal static class DecideCommand
     {
         var since = new Option<string?>("--since") { Description = "Only decisions from this day on (YYYY-MM-DD)." };
         var mandate = new Option<string?>("--mandate") { Description = "Only decisions under this mandate." };
+        var provisional = new Option<bool>("--provisional") { Description = "Only the provisional decisions that wait for the owner: the one approval list." };
         var command = new Command("decisions", "List Central's decisions, newest first, with kind, basis, evidence and undo; the archived ones included.")
         {
-            since, mandate, BusHost.ConfigOption, BusHost.VerboseOption,
+            since, mandate, provisional, BusHost.ConfigOption, BusHost.VerboseOption,
         };
-        command.SetAction((parseResult, ct) => ListAsync(environment, io, configure, parseResult, parseResult.GetValue(since), parseResult.GetValue(mandate), ct));
+        command.SetAction((parseResult, ct) => ListAsync(environment, io, configure, parseResult, parseResult.GetValue(since), parseResult.GetValue(mandate), parseResult.GetValue(provisional), ct));
         return command;
+    }
+
+    /// <summary>The approval list of <c>zyggy decisions --provisional</c> (spec 67, BR-12): per open provisional decision what it answered, the option taken and its undo line.</summary>
+    internal static string RenderProvisional(IReadOnlyList<DecisionRecord> decisions)
+    {
+        if (decisions.Count == 0)
+        {
+            return "no provisional decisions wait for you\n";
+        }
+
+        var sb = new StringBuilder();
+        foreach (DecisionRecord d in decisions)
+        {
+            sb.Append(d.Id.Value).Append("  ").Append(d.Created.ToUniversalTime().ToString(TimestampFormat, CultureInfo.InvariantCulture))
+                .Append("  provisional ").Append(EnvelopeWire.ToWire(d.Fields.Kind)).Append("  in reply to ").Append(d.InReplyTo.Value);
+            if (d.Fields.Mandate is { } mandate)
+            {
+                sb.Append("  mandate ").Append(mandate.Value);
+            }
+
+            sb.Append('\n');
+            sb.Append("  taken: ").Append(d.Text.TrimEnd('\n').Replace("\n", "\n         ", StringComparison.Ordinal)).Append('\n');
+            sb.Append("  undo: ").Append(d.Fields.Undo).Append('\n');
+            sb.Append("  stands unless you revert it: zyggy decide --reply-to ").Append(d.Id.Value).Append(" --kind accept|correct\n");
+        }
+
+        return sb.ToString();
     }
 
     /// <summary>The record as <c>zyggy decisions</c> prints it: one block per decision, newest first.</summary>
@@ -93,6 +123,17 @@ internal static class DecideCommand
             if (d.Fields.Mandate is { } mandate)
             {
                 sb.Append("  mandate ").Append(mandate.Value);
+            }
+
+            if (d.Fields.Provisional)
+            {
+                sb.Append("  (provisional)");
+            }
+
+            // Spec 70, BR-6: who wrote it, when the decision says.
+            if (d.Fields.By is { } by)
+            {
+                sb.Append("  by ").Append(EnvelopeWire.ToWire(by));
             }
 
             if (d.Archived)
@@ -127,6 +168,13 @@ internal static class DecideCommand
             || string.IsNullOrWhiteSpace(given.Text))
         {
             await io.Error.WriteLineAsync("zyggy: decide: give --reply-to <id>, --kind, --basis, --undo <line> and the text; --kind answer|accept|correct|next|stop|escalate|refuse|resume, --basis verified|reported");
+            return ExitCodes.Usage;
+        }
+
+        // Spec 67, BR-12: a provisional decision is an answer, correct or next under a mandate, with its undo line.
+        if (given.Provisional && (mandate is null || kind is not (DecisionKind.Answer or DecisionKind.Correct or DecisionKind.Next)))
+        {
+            await io.Error.WriteLineAsync("zyggy: decide: --provisional needs --kind answer, correct or next, --undo and --mandate");
             return ExitCodes.Usage;
         }
 
@@ -189,10 +237,38 @@ internal static class DecideCommand
                 return ExitCodes.NotFound;
             }
 
+            // Spec 67, BR-12 (O11): only the owner, in an attended session, closes (accept) or reverts (correct) a provisional decision.
+            if (target.Provisional is not null)
+            {
+                if (environment.HooksOff)
+                {
+                    await io.Error.WriteLineAsync("zyggy: refused: a provisional decision is closed only in an attended session");
+                    return ExitCodes.Refused;
+                }
+
+                if (given.Provisional || kind is not (DecisionKind.Accept or DecisionKind.Correct))
+                {
+                    await io.Error.WriteLineAsync("zyggy: decide: a provisional decision is closed with --kind accept or reverted with --kind correct");
+                    return ExitCodes.Usage;
+                }
+            }
+
             // Spec 64: a job that has reported is answered through its newest report, which names the machine.
-            string resolved = target.Report is { } report ? "  (report " + report.Value + " of job " + replyTo.Value + ")" : string.Empty;
-            replyTo = target.Report ?? replyTo;
-            var request = new DecisionRequest(replyTo, target.Machine, kind, basis, given.Text, given.Undo, mandate, target.Project, given.Step, given.Evidence.Length > 0 ? given.Evidence : null);
+            // Spec 70, BR-5: a decision is answered through what it settled.
+            string resolved = target switch
+            {
+                { Decision: { } decided, Settles: { } settles } => "  (decision " + decided.Value + " settles " + (target.Report ?? settles).Value + ")",
+                { Report: { } report } => "  (report " + report.Value + " of job " + replyTo.Value + ")",
+                _ => string.Empty,
+            };
+            replyTo = target.Report ?? target.Settles ?? replyTo;
+            var request = new DecisionRequest(replyTo, target.Machine, kind, basis, given.Text, given.Undo, mandate, target.Project, given.Step, given.Evidence.Length > 0 ? given.Evidence : null)
+            {
+                Provisional = given.Provisional,
+
+                // Spec 70, BR-6: unattended (a supervisor run or a job) is "run", otherwise "session".
+                By = environment.HooksOff || !string.IsNullOrEmpty(environment.Get("ZYGGY_JOB")) ? DecisionAuthor.Run : DecisionAuthor.Session,
+            };
             AskDecideResult result = await services.GetRequiredService<DecisionWriter>().DecideAsync(request, target.Question, ct);
             switch (result)
             {
@@ -222,7 +298,7 @@ internal static class DecideCommand
         }
     }
 
-    private static async Task<int> ListAsync(CliEnvironment environment, VerbIo io, Action<IServiceCollection>? configure, ParseResult parseResult, string? sinceText, string? mandateText, CancellationToken ct)
+    private static async Task<int> ListAsync(CliEnvironment environment, VerbIo io, Action<IServiceCollection>? configure, ParseResult parseResult, string? sinceText, string? mandateText, bool provisional, CancellationToken ct)
     {
         DateTimeOffset? since = null;
         if (sinceText is not null)
@@ -265,7 +341,10 @@ internal static class DecideCommand
                 await io.Error.WriteLineAsync("zyggy: decisions: bus not pulled, showing the checkout as it is");
             }
 
-            await io.Out.WriteAsync(Render(await services.GetRequiredService<BusInventory>().DecisionsAsync(since, mandate, ct)));
+            BusInventory inventory = services.GetRequiredService<BusInventory>();
+            await io.Out.WriteAsync(provisional
+                ? RenderProvisional([.. (await inventory.OpenProvisionalAsync(ct)).Where(d => (since is null || d.Created >= since) && (mandate is null || d.Fields.Mandate == mandate))])
+                : Render(await inventory.DecisionsAsync(since, mandate, ct)));
             return ExitCodes.Ok;
         }
         catch (BusBusyException ex)
@@ -274,5 +353,5 @@ internal static class DecideCommand
         }
     }
 
-    private sealed record Given(string? ReplyTo, string? Kind, string? Basis, string? Mandate, string? Step, string[] Evidence, string? Undo, string? Text);
+    private sealed record Given(string? ReplyTo, string? Kind, string? Basis, string? Mandate, string? Step, string[] Evidence, string? Undo, string? Text, bool Provisional);
 }

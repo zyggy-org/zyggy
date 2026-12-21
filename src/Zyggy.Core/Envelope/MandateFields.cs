@@ -55,6 +55,12 @@ public enum MandateJobKind
     /// the fixed review ceiling <c>Read, Grep, Glob, Agent, Skill, Write(artifacts/**)</c>, the one accepted exception to "the mandate is the ceiling".
     /// </summary>
     Review,
+
+    /// <summary>
+    /// <c>prove</c> (spec 70 BR-2): run the project's slow proof after a build at the step branch's tip and commit its evidence. Needs no
+    /// grant, carries the mandate's tools and counts toward every cap.
+    /// </summary>
+    Prove,
 }
 
 /// <summary>
@@ -98,4 +104,23 @@ public sealed record MandateFields(
 
     /// <summary>Gets the grants; never <see langword="null"/>, <c>[accept]</c> when none was given.</summary>
     public IReadOnlyList<MandateGrant> Grants { get; init; } = Grants ?? [MandateGrant.Accept];
+
+    /// <summary>
+    /// Gets the <c>renews</c>: the mandate this one renews (spec 67, BR-14), whose jobs, reports and decisions count as this one's;
+    /// <see langword="null"/> when it renews none.
+    /// </summary>
+    public EnvelopeId? Renews { get; init; }
+
+    /// <summary>The most entries of <see cref="MissingNeeds"/> (spec 70 D8); the last is <c>and &lt;n&gt; more</c> when more were missing.</summary>
+    public const int MissingNeedsMax = 40;
+
+    /// <summary>The longest entry of <see cref="MissingNeeds"/>: a kind, <c>": "</c> and a call of at most 200 characters.</summary>
+    public const int MissingNeedLengthMax = 220;
+
+    /// <summary>
+    /// Gets the <c>missing_needs</c> (spec 70 BR-11): the work's calls the ceiling did not cover at the grant, entries
+    /// <c>&lt;kind&gt;: &lt;call&gt;</c>, at most <see cref="MissingNeedsMax"/>. Data to warn with: nothing reads it to allow or refuse.
+    /// Empty omits the key.
+    /// </summary>
+    public IReadOnlyList<string> MissingNeeds { get; init; } = [];
 }

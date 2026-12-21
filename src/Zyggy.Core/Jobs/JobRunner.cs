@@ -265,7 +265,14 @@ public sealed partial class JobRunner
         var review = fields.Mandate is not null && ReviewCeiling.IsReview(fields.JobType);
 
         // Spec 61 §5: a recovered leftover is committed with the node's identity, as Finish commits; a review run's is discarded (spec 64 AC-19).
-        var worktrees = new WorktreeRun(_git) { Recovery = new GitIdentity("zyggy (" + job.Header.To.Value + ")", job.Header.To.Value + "@zyggy.org"), Review = review };
+        var worktrees = new WorktreeRun(_git)
+        {
+            Recovery = new GitIdentity("zyggy (" + job.Header.To.Value + ")", job.Header.To.Value + "@zyggy.org"),
+            Review = review,
+
+            // Spec 67 BR-9: the branch carries the description, else under a mandate the step label, as its title.
+            Title = JobBranchRules.TitleOf(fields.Description, fields.Mandate is null ? null : fields.Step),
+        };
         if (fields.Worktree)
         {
             runDirectory = TranscriptPaths.WorktreeFor(nodeDir, job.Header.Tenant, job.Header.Id);
@@ -412,7 +419,7 @@ public sealed partial class JobRunner
             {
                 Status = ReportStatus.Failed,
                 Reason = RunFailureReasonWire.ToWire(RunFailureReason.Withdrawn),
-                Body = Encoding.UTF8.GetBytes(text.Summary + "\n"),
+                Body = Encoding.UTF8.GetBytes(UsageLine(result) + text.Summary + "\n"),
             };
         }
 
@@ -903,6 +910,7 @@ public sealed partial class JobRunner
     private JobReply Map(string id, ModelRunResult result, ReportText text, string timeoutLine, DateTimeOffset started, string? asked)
     {
         var summary = text.Summary;
+        var usage = UsageLine(result);
         JobReply reply;
         if (result.Outcome == ModelRunOutcome.Succeeded)
         {
@@ -910,7 +918,7 @@ public sealed partial class JobRunner
         }
         else if (result.Reason == RunFailureReason.Timeout)
         {
-            reply = Reply(ReportStatus.Timeout, RunFailureReasonWire.ToWire(RunFailureReason.Timeout), $"{timeoutLine}\n\n{summary}\n", started);
+            reply = Reply(ReportStatus.Timeout, RunFailureReasonWire.ToWire(RunFailureReason.Timeout), $"{timeoutLine}\n{usage}\n{summary}\n", started);
         }
         else if (result.Reason == RunFailureReason.ModelUnavailable && asked is not null)
         {
@@ -920,7 +928,7 @@ public sealed partial class JobRunner
                 ? $"asked {asked}, Claude Code started {result.Model ?? "unknown"}"
                 : $"model {asked} refused by Claude Code: {FirstLine(result.ResultText ?? result.LastAssistantText ?? string.Empty) ?? "no error text"}";
             LogModelUnavailable(id, result.FailureDetail ?? "unknown");
-            reply = Reply(ReportStatus.Failed, unavailable, $"{unavailable}: {line}\n\n{summary}\n", started);
+            reply = Reply(ReportStatus.Failed, unavailable, $"{unavailable}: {line}\n{usage}\n{summary}\n", started);
         }
         else
         {
@@ -929,7 +937,7 @@ public sealed partial class JobRunner
                 LogUnexpectedReason(id, RunFailureReasonWire.ToWire(other));
             }
 
-            reply = Reply(ReportStatus.Failed, RunFailureReasonWire.ToWire(RunFailureReason.ClaudeError), $"claude_error: {result.FailureDetail ?? "unknown"}\n\n{summary}\n", started);
+            reply = Reply(ReportStatus.Failed, RunFailureReasonWire.ToWire(RunFailureReason.ClaudeError), $"claude_error: {result.FailureDetail ?? "unknown"}\n{usage}\n{summary}\n", started);
         }
 
         // Spec 59 (AC-3): a REPORT longer than the summary travels whole as report.md; spec 62 §2: unless it is above jobs.fetchMaxBytes.
@@ -1050,6 +1058,12 @@ public sealed partial class JobRunner
         result.Remove("ZYGGY_JOB_ENDS");
         return result;
     }
+
+    /// <summary>Spec 70 (BR-1): the body line of a report whose usage the node counted from the stream, without a cost.</summary>
+    internal const string StreamUsageLine = "usage: counted by the node from the stream, no cost: the run gave no result line";
+
+    // The line after the cause, with its newline, when the node counted the usage; empty otherwise, so the body is as before.
+    private static string UsageLine(ModelRunResult result) => result.UsageFromStream ? StreamUsageLine + "\n" : string.Empty;
 
     private static int? Clamp(long? tokens) => tokens is { } value ? (int)Math.Clamp(value, 0, int.MaxValue) : null;
 

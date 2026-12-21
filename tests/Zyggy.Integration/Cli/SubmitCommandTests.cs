@@ -77,7 +77,7 @@ public sealed partial class SubmitCommandTests : IAsyncLifetime
         var ct = TestContext.Current.CancellationToken;
 
         // Act
-        var (exit, console) = await _harness.RunAsync(["submit", "--to", "home-laptop", "--project", _project.Path, "--worktree", Body], _harness.CentralNodeJson, ct: ct);
+        var (exit, console) = await _harness.RunAsync(["submit", "--to", "home-laptop", "--project", _project.Path, "--worktree", "--description", "the shop", Body], _harness.CentralNodeJson, ct: ct);
 
         // Assert
         exit.Should().Be(0, console.Stderr);
