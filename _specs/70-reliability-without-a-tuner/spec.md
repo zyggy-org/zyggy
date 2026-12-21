@@ -6,6 +6,14 @@
 - 2026-12-14: critic, two reads of the first draft, both not ready (four, then two blocking findings: when a `decision` event is handled; the bound tripped by the owner's own decisions; the guard on `mandate extend`; slices with two behaviors; a ledger sum the code does not have; a merge count asserted while still open), all worked in. The advice to cut the spec in two was the owner's to decide: not followed (A7).
 - 2026-12-14: the owner's seven answers worked in (Decisions, A1 to A7; BR-11, AC-12 and slice 11 rewritten for A5); the overlaps re-read against `origin/feature/67-part-2` at `130fa2f`. Critic, third read (fresh), verdict "NOT READY (1 blocking)": which decisions belong to a step was not defined (BR-8, BR-9); worked in with its improvements (an older node and a `prove` job, `num_turns` and the caps, the diagram's escalate), not read again; no finding reopened an answer. **Draft with the owner's answers, ready for approval. Not approved.** Nothing is built.
 - 2026-12-17: amended on the owner's request for spec 71's answer A3 (after an accept, Central's node starts the next step itself, without a supervisor run; spec 71 BR-11, slice 11). BR-7 hands the `accept` case over to spec 71 from that slice on: until it is built, an accept wakes the supervisor as written; from it on, an accept is no `decision` event unless spec 68's merge is due for the step. Changed with it: BR-7's text, the edge case of an accept, the What happens diagram, AC-6 and slice 7's human check. No rule of this spec is loosened; the right the node gains is spec 71's.
+- 2026-12-21: **Shipped.** Approved, all eleven slices done (each accepted on its verify report), built on `feature/70-reliability-without-a-tuner` and merged into `dev` on the owner's go of 2026-12-21. Final review: the re-verify met all 14 acceptance criteria; the security review (with the response-file fix `3298fe2`) and the feature mutation check (green, `9b4e13b`) are in `security-review.md` and `mutation-feature.md`. From now on the code is the truth.
+
+### Follow-ups
+
+- 17 surviving mutants that point to missing tests (`mutation-feature.md`).
+- The three low security findings, and the open part of the medium one: the node-side attended marker (`security-review.md`).
+- Test gaps on the supervisor starting the next job after a decision it did not follow up (AC-6) and on the mandate's recorded missing needs (AC-12).
+- The flaky `StopDuringHangRun` test.
 
 ## Goal
 
@@ -215,17 +223,17 @@ Zyggy has no UI, so no stub slices. One spec, eleven slices, built in the table'
 
 | # | Slice | Criteria | Outer test | Human check | State |
 |---|-------|----------|------------|-------------|-------|
-| 1 | ⚠️ A timeout report says what the run used | AC-1 | A job that hangs after three lines with usage; its report | `zyggy report <id>` of a timed-out job | todo |
-| 2 | ⚠️ The slow proof of a step runs in a job of its own, and a build is build only | AC-2 | Submit a prove job and run it; the build, correct and prove bodies | `zyggy submit --mandate <id> --kind prove --step <label>` on a test project; read the job's task | todo |
-| 3 | ⚠️ The verify's own run decides, and a difference in a note costs no round | AC-3 | The verify body and the supervisor's prompt; an accept on a verify report that says `evidence differs` | Read a verify job's task; after a mandate round, `zyggy decisions` shows the accept quoting the difference | todo |
-| 4 | ⚠️ A correct job's reference is checked | AC-4 | Each refused reference, the two accepted | Repeat the submit of 14 December with a decision id: read the refusal | todo |
-| 5 | ⚠️ A decision can be replied to | AC-5 | Decide on an escalate decision's id; the waiting list | `zyggy decide --reply-to <decision id> …` | todo |
-| 6 | ⚠️ A decision says who wrote it | AC-13 | Decide attended, unattended and by the node; the list | `zyggy decisions` after a mandate round | todo |
-| 7 | ⚠️ The supervisor starts the next job after a decision it did not follow up | AC-6, AC-7 | An attended accept, the clock moved 5 minutes, the next job on the bus; two run decisions without a job | Accept a test step by hand, wait, see the next job in `zyggy work` (started by the supervisor; once spec 71's slice 11 is built, by Central's node) | todo |
-| 8 | ⚠️ The owner reads per item: jobs, cost, rework, interventions | AC-8 | Two steps run through, then the verb | `zyggy mandate steps <id>` after a mandate round | todo |
-| 9 | ⚠️ A step at its cap is handed to the owner once, and a merge is not counted in the step's cap | AC-9, AC-14 | A step driven to its cap; the node's escalate; a merge job for a step at its cap | `zyggy work --waiting` shows the step with the `extend` line | todo |
-| 10 | ⚠️ The owner gives a stuck step up to four more jobs | AC-10 | Extend, submit, intake; each refusal by the verb and by the hook | `zyggy mandate extend <id> --step <label> --jobs 2`, then see the step go on | todo |
-| 11 | ⚠️ The grant says which of the work's calls its tools do not cover, and the mandate records them | AC-11, AC-12 | Discovery of a needs file; a grant with missing needs and one without | `zyggy mandate grant …` without `Edit` on a test project: granted, with the notes; `zyggy mandate show` lists them | todo |
+| 1 | ⚠️ A timeout report says what the run used | AC-1 | A job that hangs after three lines with usage; its report | `zyggy report <id>` of a timed-out job | done |
+| 2 | ⚠️ The slow proof of a step runs in a job of its own, and a build is build only | AC-2 | Submit a prove job and run it; the build, correct and prove bodies | `zyggy submit --mandate <id> --kind prove --step <label>` on a test project; read the job's task | done |
+| 3 | ⚠️ The verify's own run decides, and a difference in a note costs no round | AC-3 | The verify body and the supervisor's prompt; an accept on a verify report that says `evidence differs` | Read a verify job's task; after a mandate round, `zyggy decisions` shows the accept quoting the difference | done |
+| 4 | ⚠️ A correct job's reference is checked | AC-4 | Each refused reference, the two accepted | Repeat the submit of 14 December with a decision id: read the refusal | done |
+| 5 | ⚠️ A decision can be replied to | AC-5 | Decide on an escalate decision's id; the waiting list | `zyggy decide --reply-to <decision id> …` | done |
+| 6 | ⚠️ A decision says who wrote it | AC-13 | Decide attended, unattended and by the node; the list | `zyggy decisions` after a mandate round | done |
+| 7 | ⚠️ The supervisor starts the next job after a decision it did not follow up | AC-6, AC-7 | An attended accept, the clock moved 5 minutes, the next job on the bus; two run decisions without a job | Accept a test step by hand, wait, see the next job in `zyggy work` (started by the supervisor; once spec 71's slice 11 is built, by Central's node) | done |
+| 8 | ⚠️ The owner reads per item: jobs, cost, rework, interventions | AC-8 | Two steps run through, then the verb | `zyggy mandate steps <id>` after a mandate round | done |
+| 9 | ⚠️ A step at its cap is handed to the owner once, and a merge is not counted in the step's cap | AC-9, AC-14 | A step driven to its cap; the node's escalate; a merge job for a step at its cap | `zyggy work --waiting` shows the step with the `extend` line | done |
+| 10 | ⚠️ The owner gives a stuck step up to four more jobs | AC-10 | Extend, submit, intake; each refusal by the verb and by the hook | `zyggy mandate extend <id> --step <label> --jobs 2`, then see the step go on | done |
+| 11 | ⚠️ The grant says which of the work's calls its tools do not cover, and the mandate records them | AC-11, AC-12 | Discovery of a needs file; a grant with missing needs and one without | `zyggy mandate grant …` without `Edit` on a test project: granted, with the notes; `zyggy mandate show` lists them | done |
 
 ## Scaffold
 
