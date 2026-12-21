@@ -174,6 +174,25 @@ public sealed class MandateExtendTests : IAsyncLifetime
             .Should().BeEquivalentTo(new { Exit = 3, Stderr = "zyggy: refused: a step is extended only in an attended session", Decisions = before });
     }
 
+    // AC-10 (security review F1): a response file is never expanded, so `zyggy @file` whose file holds `mandate extend …` does not
+    // run the verb past the hook's text match: a usage error, nothing written.
+    [Fact]
+    public async Task Extend_ThroughResponseFile_NotExpanded_NothingWritten()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        string responseFile = _harness.Scratch.File("extend.rsp");
+        await File.WriteAllTextAsync(responseFile, "mandate extend " + _mandate.Value + " --step s1 --jobs 2\n", ct);
+        IReadOnlyList<string> before = await DecisionFilesAsync(ct);
+
+        // Act
+        var (exit, _) = await _harness.RunAsync(["@" + responseFile], _centralJson, more: Clock, ct: ct);
+
+        // Assert
+        new { Exit = exit, Decisions = await DecisionFilesAsync(ct) }
+            .Should().BeEquivalentTo(new { Exit = 2, Decisions = before });
+    }
+
     // AC-10: a machine that is not Central is refused, nothing written.
     [Fact]
     public async Task Extend_NotCentral_Refused_NothingWritten()
