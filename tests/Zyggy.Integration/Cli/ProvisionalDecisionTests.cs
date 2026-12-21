@@ -77,7 +77,7 @@ public sealed class ProvisionalDecisionTests : IAsyncLifetime
         var (_, console) = await RunAsync(["decisions"], ct: ct);
 
         // Assert
-        console.Stdout.Split('\n').Single(l => l.StartsWith(decision, StringComparison.Ordinal)).Should().EndWith("  (provisional)");
+        console.Stdout.Split('\n').Single(l => l.StartsWith(decision, StringComparison.Ordinal)).Should().EndWith("  (provisional)  by run"); // spec 70, BR-6: the writer follows the mark
     }
 
     private const string ProvisionalUsage = "zyggy: decide: --provisional needs --kind answer, correct or next, --undo and --mandate";

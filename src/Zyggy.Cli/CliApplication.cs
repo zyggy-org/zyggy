@@ -71,7 +71,9 @@ internal static class CliApplication
             SweepCommand.Create(environment, io, configure), WithdrawCommand.Create(environment, io, configure), NodeCommand.Create(environment, io, configure), MandateCommand.Create(environment, io, configure), SuperviseCommand.Create(environment, io, configure), SettingsCommand.Create(), OutlookCommand.Create(), ModelsCommand.Create(environment, io),
             ProjectCommand.Create(environment, io, configure), WallsCommand.Create(io),
         };
-        var parseResult = root.Parse(args);
+        // Spec 70 security review F1: no `@file` response files, so a verb (mandate extend) never runs from a file the job hook's
+        // text match cannot see.
+        var parseResult = root.Parse(args, new ParserConfiguration { ResponseFileTokenReplacer = null });
         if (parseResult.Errors.Count > 0)
         {
             foreach (var error in parseResult.Errors)

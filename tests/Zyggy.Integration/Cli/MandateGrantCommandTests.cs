@@ -72,7 +72,7 @@ public sealed class MandateGrantCommandTests : IAsyncLifetime
             SpecCommit,
             [Branch],
             MaxJobsPerHour: 30,
-            MaxJobsPerStep: 8)); // spec 67 AC-16: a grant without the cap options writes 30 and 8
+            MaxJobsPerStep: 8), o => o.Excluding(m => m.MissingNeeds)); // spec 67 AC-16: a grant without the cap options writes 30 and 8; spec 70 BR-11's list is MandateGrantToolsTests'
         console.Stdout.Should().Contain("  allowed_tools: Read, Edit, Bash(dotnet test *)\n").And.Contain("  expires: 2026-11-19T10:00:00Z\n").And.Contain("  grants: accept\n");
         (await _harness.Bus.LastCommitSubjectAsync(ct)).Should().Be("acme mandate " + id + " central→home-laptop");
     }
@@ -145,8 +145,9 @@ public sealed class MandateGrantCommandTests : IAsyncLifetime
         // Assert
         exit.Should().Be(0, after.Stderr);
         // Spec 63 AC-8: each mandate's branches follow on a second line. Spec 67 AC-16: the caps per hour and per step beside the jobs used.
-        before.Stdout.Should().Be(id + "  home-laptop  calizr  active  jobs 0/3  per hour: 30  per step: 8  3d 0h left  Build the booking pool\n  branches: " + Branch + "\n");
-        after.Stdout.Should().Be(id + "  home-laptop  calizr  active  jobs 1/3  per hour: 30  per step: 8  2d 23h left  Build the booking pool\n  branches: " + Branch + "\n");
+        // Spec 70 BR-11: the recorded "not covered" lines follow (MandateGrantToolsTests); the first two lines are this test's.
+        before.Stdout.Should().StartWith(id + "  home-laptop  calizr  active  jobs 0/3  per hour: 30  per step: 8  3d 0h left  Build the booking pool\n  branches: " + Branch + "\n");
+        after.Stdout.Should().StartWith(id + "  home-laptop  calizr  active  jobs 1/3  per hour: 30  per step: 8  2d 23h left  Build the booking pool\n  branches: " + Branch + "\n");
     }
 
     [Fact]
@@ -241,7 +242,10 @@ public sealed class MandateGrantCommandTests : IAsyncLifetime
         // Arrange
         var ct = TestContext.Current.CancellationToken;
         string id = await GrantAsync(ct);
-        var reference = EnvelopeId.New(T.AddMinutes(-5));
+        // spec 70 BR-4: a correct job's ref is the step's done verify report
+        var verify = new ReportFields(ReportStatus.Done, null, NumTurns: 5, Model: "claude-test", Mandate: EnvelopeId.Parse(id), Step: "slice 2", JobType: "verify");
+        EnvelopeId reference = (await _harness.Bus.SeedSignedReportAsync(
+            CliHarness.HomeLaptop, CliHarness.Central, EnvelopeId.New(T.AddMinutes(-6)), TestKeys.Acme1, _harness.Store, "## REPORT\n", created: T.AddMinutes(-5), fields: verify, ct: ct)).Id;
 
         // Act
         var (exit, console) = await SubmitRunAsync(id, "slice 2", ["--kind", "correct", "--ref", reference.Value, "--base", Branch], env: Unattended, ct: ct);

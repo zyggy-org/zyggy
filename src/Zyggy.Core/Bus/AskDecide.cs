@@ -46,6 +46,15 @@ public sealed record DecisionRequest(
 {
     /// <summary>Gets a value indicating whether the decision is provisional (spec 67, BR-12): it stands until the owner closes or reverts it.</summary>
     public bool Provisional { get; init; }
+
+    /// <summary>Gets who writes the decision (spec 70, BR-6); <see langword="null"/> writes no <c>by</c> field.</summary>
+    public DecisionAuthor? By { get; init; }
+
+    /// <summary>
+    /// Gets the extra jobs for the step (spec 70, BR-10); <see langword="null"/> writes no <c>step_jobs</c>. Set only by
+    /// <see cref="MandateGranter.ExtendAsync"/>; no option of <c>zyggy decide</c> reaches it.
+    /// </summary>
+    internal int? StepJobs { get; init; }
 }
 
 /// <summary>What <see cref="QuestionAsker"/> or <see cref="DecisionWriter"/> did.</summary>
@@ -229,7 +238,7 @@ public sealed partial class DecisionWriter
             _signer,
             _signWith,
             me.Tenant,
-            () => Model.CreateDecision(header, new DecisionFields(request.Kind, request.Basis, request.Undo, request.Mandate, request.Project, request.Step, request.Evidence) { Provisional = request.Provisional }, AskDecideSupport.Body(request.Text)),
+            () => Model.CreateDecision(header, new DecisionFields(request.Kind, request.Basis, request.Undo, request.Mandate, request.Project, request.Step, request.Evidence) { Provisional = request.Provisional, By = request.By, StepJobs = request.StepJobs }, AskDecideSupport.Body(request.Text)),
             ct).ConfigureAwait(false);
         if (signed is null)
         {

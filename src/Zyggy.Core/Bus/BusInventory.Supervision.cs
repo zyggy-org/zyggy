@@ -69,9 +69,22 @@ public sealed partial class BusInventory
             states[mandate.Value] = (await MandateLedgerAsync(mandate, ct).ConfigureAwait(false)).StateAt(now);
         }
 
+        // Spec 70, BR-7: the newest decision of every idle mandate is an event of kind decision; it is handled once a newer decision
+        // or a job after it exists, and then the mandate is no longer idle, so an idle mandate's event is never handled.
+        var idle = new List<(EnvelopeId Id, SupervisorEventKind Kind, MachineName Machine, EnvelopeId? Mandate)>();
+        foreach (MandateLedger ledger in await MandatesAsync(ct).ConfigureAwait(false))
+        {
+            if (ledger.Mandate is { } mandate && MandateRules.IdleDecision(ledger, now) is { } decision)
+            {
+                idle.Add((decision.Id, SupervisorEventKind.Decision, mandate.Header.To, ledger.Id));
+                states[ledger.Id.Value] = MandateState.Active;
+            }
+        }
+
         return [.. found
+            .Concat(idle)
             .OrderBy(f => f.Id.Value, StringComparer.Ordinal)
-            .Select(f => new SupervisorEvent(f.Id, f.Kind, f.Machine, f.Mandate, f.Mandate is null ? null : states[f.Mandate.Value], handled.Contains(f.Id.Value)) { Memory = memory.Contains(f.Id.Value) })];
+            .Select(f => new SupervisorEvent(f.Id, f.Kind, f.Machine, f.Mandate, f.Mandate is null ? null : states[f.Mandate.Value], f.Kind != SupervisorEventKind.Decision && handled.Contains(f.Id.Value)) { Memory = memory.Contains(f.Id.Value) })];
     }
 
     /// <summary>

@@ -404,6 +404,18 @@ public sealed class Envelope
             Add(entries, "provisional", "true");
         }
 
+        // Spec 70, BR-6: who wrote it, only when known.
+        if (decision.By is { } by)
+        {
+            Add(entries, "by", EnvelopeWire.ToWire(by));
+        }
+
+        // Spec 70, BR-10: the owner's extra jobs for a step, only when set.
+        if (decision.StepJobs is { } stepJobs)
+        {
+            Add(entries, "step_jobs", stepJobs.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+
         return Create(entries, header, body);
     }
 
@@ -436,6 +448,7 @@ public sealed class Envelope
         AddList(entries, "grants", [.. mandate.Grants.Select(EnvelopeWire.ToWire)]);
         Add(entries, "sessions", mandate.Sessions ? "true" : "false");
         AddOptional(entries, "renews", mandate.Renews?.Value);
+        AddList(entries, "missing_needs", mandate.MissingNeeds.Count > 0 ? mandate.MissingNeeds : null);
         return Create(entries, header, ReadOnlyMemory<byte>.Empty);
     }
 

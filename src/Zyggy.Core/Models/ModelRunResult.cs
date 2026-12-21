@@ -47,4 +47,10 @@ public sealed record ModelRunResult(
     /// summary fallback when a run has no result text (a timeout, a crash).
     /// </summary>
     public string? LastAssistantText { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether the token counts and turns were counted by the node from the stream's <c>assistant</c> lines
+    /// because the run gave no <c>result</c> line (spec 70, BR-1); the cost is then absent.
+    /// </summary>
+    public bool UsageFromStream { get; init; }
 }

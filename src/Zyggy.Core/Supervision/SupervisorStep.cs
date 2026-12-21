@@ -15,6 +15,9 @@ internal enum SupervisorEventKind
 
     /// <summary>A question an agent addressed to Central.</summary>
     Question,
+
+    /// <summary>The newest decision of an idle mandate (spec 70, BR-7): a decision nobody followed up with a job.</summary>
+    Decision,
 }
 
 /// <summary>
@@ -77,7 +80,7 @@ internal static partial class SupervisorStep
         var values = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["event"] = supervisorEvent.Id.Value,
-            ["kind"] = supervisorEvent.Kind == SupervisorEventKind.Report ? "report" : "question",
+            ["kind"] = KindWord(supervisorEvent.Kind),
             ["machine"] = supervisorEvent.Machine.Value,
             ["mandate"] = supervisorEvent.Mandate?.Value ?? NoMandate,
 
@@ -88,6 +91,14 @@ internal static partial class SupervisorStep
         // One pass: a value is never searched for a placeholder again.
         return Placeholder().Replace(Template(), m => values[m.Groups[1].Value]);
     }
+
+    /// <summary>The word for an event's kind in the prompt and the log.</summary>
+    public static string KindWord(SupervisorEventKind kind) => kind switch
+    {
+        SupervisorEventKind.Report => "report",
+        SupervisorEventKind.Question => "question",
+        _ => "decision",
+    };
 
     [GeneratedRegex(@"\{\{(event|kind|machine|mandate|file)\}\}", RegexOptions.CultureInvariant)]
     private static partial Regex Placeholder();

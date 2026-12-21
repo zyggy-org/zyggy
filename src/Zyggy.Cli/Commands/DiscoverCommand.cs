@@ -157,6 +157,7 @@ internal static class DiscoverCommand
         ScanNoticeKind.RootNested => $"discover: root nested {notice.Subject} under {notice.Detail}",
         ScanNoticeKind.FolderUnreadable => $"discover: folder unreadable {notice.Subject}",
         ScanNoticeKind.FolderCapReached => $"discover: folder cap reached ({notice.Detail})",
+        ScanNoticeKind.JobNeedsRefused => $"discover: job needs left out in {notice.Subject}: {notice.Detail} has an unknown kind, more than 40 calls of a kind, a call that is not 1-200 printable characters, or does not parse",
         ScanNoticeKind.PatternsUnavailable => null,
         _ => $"discover: {notice.Kind} {notice.Subject}",
     };

@@ -22,7 +22,7 @@ internal enum ShellDialect
 /// slice 8, AC-11): a backslash inside double quotes in Bash is a path character unless bash reads it as an escape, and the four
 /// harmless redirects of <see cref="HarmlessRedirects"/> are simple words — each in the shell it belongs to.
 /// </summary>
-internal static class ShellCommand
+internal static partial class ShellCommand
 {
     /// <summary>The redirects a job may write without a file being written: in Bash <c>2>&amp;1</c>, <c>2>/dev/null</c>, <c>>/dev/null</c>; in PowerShell <c>2>&amp;1</c>, <c>2>$null</c>.</summary>
     public static readonly IReadOnlyList<string> HarmlessRedirects = ["2>&1", "2>/dev/null", ">/dev/null", "2>$null"];
@@ -244,6 +244,23 @@ internal static class ShellCommand
             .Replace("\\\n", string.Empty, StringComparison.Ordinal);
         return HasWord(unquoted, program) || HasWord(Without(unquoted, "\\\r\n"), program);
     }
+
+    /// <summary>
+    /// Spec 70, BR-10: whether <paramref name="command"/> runs <c>zyggy mandate extend</c> in any part — the program as a word however
+    /// it is reached (a path, <c>.exe</c>, <c>env</c>, <c>command</c>, <c>xargs</c>, a PowerShell call operator), followed somewhere by
+    /// the words <c>mandate extend</c> — once the characters a shell drops are dropped, as <see cref="NamesProgram"/> drops them.
+    /// Errs on refusing: any command naming the three words in that order is matched.
+    /// </summary>
+    public static bool RunsMandateExtend(string command)
+    {
+        var unquoted = Without(command, "'\"`^")
+            .Replace("\\\r\n", string.Empty, StringComparison.Ordinal)
+            .Replace("\\\n", string.Empty, StringComparison.Ordinal);
+        return MandateExtend().IsMatch(unquoted) || MandateExtend().IsMatch(Without(unquoted, "\\\r\n"));
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"(?<![A-Za-z0-9_])zyggy(?![A-Za-z0-9_-]).*?(?<![A-Za-z0-9_])mandate\s+extend(?![A-Za-z0-9_])", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Singleline | System.Text.RegularExpressions.RegexOptions.CultureInvariant, 1000)]
+    private static partial System.Text.RegularExpressions.Regex MandateExtend();
 
     /// <summary>Whether <paramref name="text"/> starts with <paramref name="word"/> as a whole word, case-insensitively.</summary>
     public static bool StartsWithWord(string text, string word) =>

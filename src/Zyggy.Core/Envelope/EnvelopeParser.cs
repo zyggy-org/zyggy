@@ -653,6 +653,19 @@ public static class EnvelopeParser
                 return Reject(FieldReader.Invalid("renews", "must be the ULID of another mandate"));
             }
 
+            // Spec 70, BR-11: the optional list of the work's calls the ceiling did not cover at the grant.
+            if (!List("missing_needs", out IReadOnlyList<string>? missingNeeds))
+            {
+                return false;
+            }
+
+            if (missingNeeds is not null
+                && (missingNeeds.Count is 0 or > MandateFields.MissingNeedsMax
+                    || missingNeeds.Any(n => n.Length is 0 or > MandateFields.MissingNeedLengthMax || n.Any(char.IsControl))))
+            {
+                return Reject(FieldReader.Invalid("missing_needs", "must be 1-40 entries of 1-220 printable characters"));
+            }
+
             if (!body.IsEmpty)
             {
                 return Reject(FieldReader.Invalid("body", "must be empty"));
@@ -661,6 +674,7 @@ public static class EnvelopeParser
             mandate = new MandateFields(project!, goal!, allowedTools, maxJobs, expires!.Value, spec, specCommit, branches, perHour, perStep, grantTexts is null ? null : grants, sessions ?? false)
             {
                 Renews = renews,
+                MissingNeeds = missingNeeds ?? [],
             };
             return true;
         }
@@ -1049,7 +1063,35 @@ public static class EnvelopeParser
                 return Reject(FieldReader.Invalid("provisional", "is an answer, correct or next under a mandate"));
             }
 
-            decision = new DecisionFields(kind, basis, undo!, mandate, project, step, evidence) { Provisional = provisional == true };
+            // Spec 70, BR-6: who wrote it, optional.
+            if (!Text("by", false, out string? byText))
+            {
+                return false;
+            }
+
+            DecisionAuthor? by = null;
+            if (byText is not null)
+            {
+                if (!EnvelopeWire.TryFromWire(byText, out DecisionAuthor writer))
+                {
+                    return Reject(FieldReader.Invalid("by", "must be node, run or session"));
+                }
+
+                by = writer;
+            }
+
+            // Spec 70, BR-10: the owner's extra jobs for a step, 1 to 4, on a next under a mandate that names the step.
+            if (!Int("step_jobs", 1, out int? stepJobs))
+            {
+                return false;
+            }
+
+            if (stepJobs is not null && (stepJobs > 4 || kind != DecisionKind.Next || mandate is null || step is null))
+            {
+                return Reject(FieldReader.Invalid("step_jobs", "is 1 to 4, on a next under a mandate that names a step"));
+            }
+
+            decision = new DecisionFields(kind, basis, undo!, mandate, project, step, evidence) { Provisional = provisional == true, By = by, StepJobs = stepJobs };
             return true;
         }
 

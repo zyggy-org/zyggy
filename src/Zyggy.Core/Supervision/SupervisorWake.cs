@@ -64,6 +64,9 @@ internal sealed partial class SupervisorWake : IDisposable
     /// <summary>The runs an event gets before the node escalates it itself.</summary>
     internal const int MaxAttempts = 2;
 
+    /// <summary>The node's escalate when BR-7's bound trips (spec 70).</summary>
+    internal const string TwiceWithoutJob = "the supervisor decided twice without starting a job";
+
     /// <summary>
     /// The fixed tool list of a supervisor run: read tools, the read verbs, <c>zyggy decide</c>, <c>zyggy submit</c> only with
     /// <c>--mandate</c>, and the Hub's <c>get_context</c>. No other tool, whatever the event says.
@@ -77,6 +80,7 @@ internal sealed partial class SupervisorWake : IDisposable
         "Bash(zyggy work --waiting)",
         "Bash(zyggy report *)",
         "Bash(zyggy mandate show)",
+        "Bash(zyggy mandate steps *)",
         "Bash(zyggy decisions)",
         "Bash(zyggy decisions *)",
         "Bash(zyggy decide *)",
@@ -278,7 +282,8 @@ internal sealed partial class SupervisorWake : IDisposable
         NoteReadiness(readiness);
         foreach (SupervisorEvent waiting in _watch.Waiting(readiness, all, Attempts, keys.WorkMachines.Contains, keys.OutboundPaths.Count > 0))
         {
-            LogWaits(waiting.Kind == SupervisorEventKind.Report ? "report" : "question", waiting.Id.Value, readiness.Text);
+            string kindWord = SupervisorStep.KindWord(waiting.Kind);
+            LogWaits(kindWord, waiting.Id.Value, readiness.Text);
         }
 
         // Deliverable 18 ("Stop"): while the owner's marker is in the node folder no run starts; the node-written decisions and the brief's record go on.
@@ -528,6 +533,40 @@ internal sealed partial class SupervisorWake : IDisposable
                 }
             }
 
+            // Spec 70, BR-7's bound: two run decisions in a row without a job after the older: one node escalate, and no decision run.
+            if (state == MandateState.Active && MandateRules.DecidedTwiceWithoutJob(ledger))
+            {
+                await WriteAsync(
+                    new DecisionRequest(
+                        ledger.Decisions[^1].Id,
+                        mandate.Header.To,
+                        DecisionKind.Escalate,
+                        DecisionBasis.Reported,
+                        TwiceWithoutJob,
+                        "zyggy mandate resume " + ledger.Id.Value,
+                        ledger.Id,
+                        fields.Project),
+                    ct).ConfigureAwait(false);
+            }
+
+            // Spec 70, BR-9: a step at its cap and not accepted is handed to the owner once, by the node; no run starts for it.
+            foreach ((string step, IReadOnlyList<MandateJobEntry> jobs, IReadOnlyList<MandateReportEntry> reports) in MandateRules.StuckSteps(ledger, now))
+            {
+                await WriteAsync(
+                    new DecisionRequest(
+                        reports[^1].Id,
+                        mandate.Header.To,
+                        DecisionKind.Escalate,
+                        DecisionBasis.Reported,
+                        SupervisorSummary.StepAtCap(ledger.Id, step, jobs),
+                        "zyggy mandate revoke " + ledger.Id.Value,
+                        ledger.Id,
+                        fields.Project,
+                        step,
+                        [.. reports.TakeLast(10).Select(r => r.Id.Value)]),
+                    ct).ConfigureAwait(false);
+            }
+
             // An exhausted mandate is closed once its last job has reported, so the summary holds every step.
             bool closed = state is MandateState.Revoked or MandateState.Expired || (state == MandateState.Exhausted && ledger.OpenJobs.Count == 0);
             if (closed && !decisions.Any(d => d.InReplyTo == ledger.Id && d.Fields.Kind == DecisionKind.Stop))
@@ -557,7 +596,11 @@ internal sealed partial class SupervisorWake : IDisposable
             return;
         }
 
-        AskDecideResult result = await _decisions.DecideAsync(request with { Project = request.Project ?? target.Project }, target.Question, ct).ConfigureAwait(false);
+        // Spec 70, BR-5: a decision event's own escalate settles what that decision settled.
+        AskDecideResult result = await _decisions.DecideAsync(
+            request with { InReplyTo = target.Settles ?? request.InReplyTo, Project = request.Project ?? target.Project, By = DecisionAuthor.Node },
+            target.Question,
+            ct).ConfigureAwait(false);
         switch (result)
         {
             case AskDecidePublished published:
@@ -636,7 +679,8 @@ internal sealed partial class SupervisorWake : IDisposable
             ModelRunRequest request = folder is not null
                 ? MemoryRun(supervisorEvent, folder, reach!, hook, blockedFile, policy)
                 : SupervisorRun(supervisorEvent, directory, keys, hook, blockedFile, policy);
-            LogStarted(supervisorEvent.Id.Value, supervisorEvent.Kind == SupervisorEventKind.Report ? "report" : "question", attempt);
+            string kindWord = SupervisorStep.KindWord(supervisorEvent.Kind);
+            LogStarted(supervisorEvent.Id.Value, kindWord, attempt);
             ModelRunResult result = await _model.RunAsync(request with { Model = model, RequireModel = model is not null }, ct).ConfigureAwait(false);
             blocked(BlockedCalls(blockedFile));
             return result.Outcome == ModelRunOutcome.Succeeded ? "done" : "failed " + (result.FailureDetail ?? "unknown");

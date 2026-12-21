@@ -12,6 +12,24 @@ internal static class RegistryText
     private const char LineSeparator = (char)0x2028;
     private const char ParagraphSeparator = (char)0x2029;
 
+    /// <summary>The kinds a needs file may name (spec 70 BR-11), in the order a grant checks them.</summary>
+    internal static readonly IReadOnlyList<string> JobNeedKinds = ["build", "prove", "verify", "correct"];
+
+    /// <summary>The most sample calls per kind of a needs file (spec 70 BR-11).</summary>
+    internal const int MaxNeedsPerKind = 40;
+
+    /// <summary>The longest sample call of a needs file (spec 70 BR-11).</summary>
+    internal const int MaxNeedLength = 200;
+
+    /// <summary>Whether <paramref name="call"/> is a sample call a needs file may hold: 1 to 200 printable characters on one line.</summary>
+    internal static bool IsValidNeed(string? call) =>
+        call is { Length: > 0 and <= MaxNeedLength }
+        && !call.Any(c => c is LineSeparator or ParagraphSeparator || CharUnicodeInfo.GetUnicodeCategory(c) == UnicodeCategory.Control);
+
+    /// <summary>Whether a needs list is valid: known kinds only, each with at most 40 valid calls.</summary>
+    internal static bool IsValidNeeds(IReadOnlyDictionary<string, IReadOnlyList<string>> needs) =>
+        needs.All(pair => JobNeedKinds.Contains(pair.Key, StringComparer.Ordinal) && pair.Value.Count <= MaxNeedsPerKind && pair.Value.All(IsValidNeed));
+
     internal static string Clean(string text)
     {
         ArgumentNullException.ThrowIfNull(text);

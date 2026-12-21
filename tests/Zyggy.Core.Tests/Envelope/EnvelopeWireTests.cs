@@ -209,6 +209,7 @@ public sealed class EnvelopeWireTests
     [InlineData(MandateJobKind.Release, "release")]
     [InlineData(MandateJobKind.Deploy, "deploy")]
     [InlineData(MandateJobKind.Review, "review")]
+    [InlineData(MandateJobKind.Prove, "prove")] // spec 70 slice 2
     public void MandateJobKind_EveryMember_WireAndBack(MandateJobKind member, string wire)
     {
         // Act
@@ -216,7 +217,7 @@ public sealed class EnvelopeWireTests
 
         // Assert
         result.Should().Be((wire, true, member));
-        Enum.GetValues<MandateJobKind>().Should().HaveCount(8);
+        Enum.GetValues<MandateJobKind>().Should().HaveCount(9);
         EnvelopeWire.TryFromWire("Review", out MandateJobKind _).Should().BeFalse();
     }
 

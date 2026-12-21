@@ -648,7 +648,18 @@ public sealed class MandateCheckTests : IAsyncLifetime
 
         // Assert
         wires.Should().OnlyHaveUniqueItems().And.OnlyContain(w => w.Length > 0 && w.All(c => char.IsAsciiLetterLower(c) || c == '_'));
-        wires.Should().HaveCount(21);
+        wires.Should().HaveCount(22);
+    }
+
+    // Spec 70 BR-4 (AC-4): the correct job's reference limit's wire string, which the refusal line names.
+    [Fact]
+    public void ToWire_Ref_IsRef()
+    {
+        // Act
+        string wire = MandateRules.ToWire(MandateLimit.Ref);
+
+        // Assert
+        wire.Should().Be("ref");
     }
 
     // Spec 67 BR-8: the one-driver limit's wire string, which the refusal line names.
@@ -919,12 +930,13 @@ public sealed class MandateCheckTests : IAsyncLifetime
     }
 
     // AC-12, AC-13: the refusal names the counted jobs per kind, only kinds with a count, build, verify, correct, review first.
+    // Spec 70 AC-14: a merge is not counted toward the step and is not in the line.
     [Fact]
     public async Task CheckSubmit_StepCapReached_DetailNamesTheCountsPerKind()
     {
         // Arrange
         var ct = TestContext.Current.CancellationToken;
-        await DropMandateAsync(Fields with { MaxJobs = 20, MaxJobsPerStep = 5 }, ct);
+        await DropMandateAsync(Fields with { MaxJobs = 20, MaxJobsPerStep = 4 }, ct);
         await DropStepEntryAsync("review report", ct);
         await DropStepEntryAsync("build report", ct);
         await DropStepEntryAsync("brief report", ct);
@@ -938,7 +950,7 @@ public sealed class MandateCheckTests : IAsyncLifetime
         // Assert
         verdict.Should().Be(new MandateVerdict(
             MandateLimit.StepCap,
-            "step 'slice 2' has had its 5 job(s): build 2, review 1, merge 1, without job_type 1 (brief and runs that failed before the model are not counted)"));
+            "step 'slice 2' has had its 4 job(s): build 2, review 1, without job_type 1 (brief and runs that failed before the model are not counted)"));
     }
 
     /// <summary>One earlier entry of step "slice 2" in the shape <paramref name="what"/> names (<see cref="StepCountRows"/>).</summary>

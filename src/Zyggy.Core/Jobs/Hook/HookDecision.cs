@@ -28,6 +28,12 @@ internal sealed record HookDecision(bool Allowed, string Rule, string Detail)
     /// </summary>
     public const string OutlookReadRule = "outlook outside a mail job";
 
+    /// <summary>
+    /// The rule of a shell command that runs <c>zyggy mandate extend</c> (spec 70, BR-10): the owner's alone, refused in every job and
+    /// supervisor run before any allow rule is read; no tool list unblocks it.
+    /// </summary>
+    public const string MandateExtendRule = "mandate extend: the owner's";
+
     public const int MaxDetail = 120;
 
     /// <summary>Spec 67 BR-2: the sentence that ends a refusal under every rule but <see cref="NotAllowedRule"/>.</summary>

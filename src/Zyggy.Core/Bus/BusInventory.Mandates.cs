@@ -86,6 +86,8 @@ public sealed partial class BusInventory
                 reports.Add(new MandateReportEntry(reportId, job, report.Header.Created, fields.Status, fields.Reason, fields.Step, usageLimit, modelStarted, fields.JobType, fields.FilesChanged is { Count: > 0 })
                 {
                     WorkDone = fields.WorkStatus == ReportStatus.Done,
+                    CostUsd = fields.CostUsd,
+                    DurationSeconds = fields.DurationSeconds,
                 });
             }
         }
@@ -108,10 +110,15 @@ public sealed partial class BusInventory
         DecisionRecord[] provisional = [.. decisions.Where(d => d.Fields.Provisional && d.Fields.Mandate is { } decided && chain.Contains(decided)).OrderBy(d => d.Id.Value, StringComparer.Ordinal)];
         DecisionRecord[] closings = [.. decisions.Where(d => d.Fields.Kind is DecisionKind.Accept or DecisionKind.Correct && !d.Fields.Provisional && provisional.Any(p => p.Id == d.InReplyTo))];
         DateTimeOffset? reverted = closings.Where(c => c.Fields.Kind == DecisionKind.Correct).Select(c => (DateTimeOffset?)c.Created).Max();
+
+        // Spec 70, BR-7: the mandate's decisions — by their mandate field, or replying to the mandate, one of its jobs or reports.
+        HashSet<EnvelopeId> under = [.. chain, .. jobs.Select(j => j.Id), .. reports.Select(r => r.Id), .. reports.Select(r => r.Job)];
         return Ledger(id, mandate, present, revoked, jobs, reports, resumed) with
         {
             OpenProvisional = [.. provisional.Where(p => !closings.Any(c => c.InReplyTo == p.Id))],
             Reverted = reverted,
+            Chain = chain,
+            Decisions = [.. decisions.Where(d => (d.Fields.Mandate is { } m && chain.Contains(m)) || under.Contains(d.InReplyTo)).OrderBy(d => d.Id.Value, StringComparer.Ordinal)],
         };
     }
 

@@ -36,6 +36,18 @@ public sealed record DecisionTarget(MachineName Machine, string? Project, Envelo
     /// an attended session; <see langword="null"/> for every other target.
     /// </summary>
     public DecisionRecord? Provisional { get; init; }
+
+    /// <summary>
+    /// Spec 70, BR-5: when the id named a decision (not a provisional one), that decision's id; the new decision then settles
+    /// <see cref="Settles"/>, what that decision settled. <see langword="null"/> for every other target.
+    /// </summary>
+    public EnvelopeId? Decision { get; init; }
+
+    /// <summary>
+    /// Spec 70, BR-5: the id the decision named by <see cref="Decision"/> settled, followed through replies to decisions until it is
+    /// no decision; the new decision's <c>in_reply_to</c>. <see langword="null"/> when <see cref="Decision"/> is.
+    /// </summary>
+    public EnvelopeId? Settles { get; init; }
 }
 
 /// <content>The read side of <c>zyggy decide</c>, <c>zyggy decisions</c> and the wait of <c>zyggy ask</c> (deliverable 18).</content>
@@ -112,6 +124,8 @@ public sealed partial class BusInventory
     /// <c>rejected/</c>, a report in <c>reports/</c>, a mandate of Central (live or revoked), or a question or report already in the archive. Only a file that verifies under
     /// its own id and its folder's writer counts. When none has the id, the verified reports answering it stand for the job (spec 64):
     /// <see cref="DecisionTarget.Report"/> names the newest, or <see cref="DecisionTarget.ReportsFrom"/> names two or more machines.
+    /// A decision of Central that is not provisional stands for what it settled (spec 70, BR-5): the target is that of its
+    /// <c>in_reply_to</c>, followed until it is no decision, with <see cref="DecisionTarget.Decision"/> and <see cref="DecisionTarget.Settles"/> set.
     /// </summary>
     /// <param name="id">The id to reply to.</param>
     /// <param name="ct">Cancellation token.</param>
@@ -121,27 +135,52 @@ public sealed partial class BusInventory
     public async Task<DecisionTarget?> FindDecidableAsync(EnvelopeId id, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(id);
+
+        // Spec 70, BR-5: a decision settles what it replied to; a reply to it settles the same, followed until it is no decision.
+        EnvelopeId? decision = null;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        while (true)
+        {
+            (DecisionTarget? target, EnvelopeId? settles) = await FindOnceAsync(id, ct).ConfigureAwait(false);
+            if (settles is null)
+            {
+                return target is null || decision is null ? target : target with { Decision = decision, Settles = id };
+            }
+
+            if (!seen.Add(id.Value))
+            {
+                return null;
+            }
+
+            decision ??= id;
+            id = settles;
+        }
+    }
+
+    /// <summary>One lookup of <paramref name="id"/>; a decision that is not provisional gives no target but the id it settles.</summary>
+    private async Task<(DecisionTarget? Target, EnvelopeId? Settles)> FindOnceAsync(EnvelopeId id, CancellationToken ct)
+    {
         using IDisposable handle = await LockAsync(ct).ConfigureAwait(false);
         foreach (MachineName machine in Machines())
         {
             if (await VerifiedAtAsync(BusPaths.Questions(_me.Tenant, machine), id, ct).ConfigureAwait(false) is { Question: { } asked } question
                 && question.Header.From == machine)
             {
-                return new DecisionTarget(machine, asked.Project, question);
+                return (new DecisionTarget(machine, asked.Project, question), null);
             }
 
             foreach (string folder in new[] { BusPaths.Jobs(_me.Tenant, machine), BusPaths.Claimed(_me.Tenant, machine), BusPaths.Rejected(_me.Tenant, machine) })
             {
                 if (await VerifiedAtAsync(folder, id, ct).ConfigureAwait(false) is { Job: { } job } found && found.Header.To == machine)
                 {
-                    return new DecisionTarget(machine, job.Project, null);
+                    return (new DecisionTarget(machine, job.Project, null), null);
                 }
             }
 
             if (await VerifiedAtAsync(BusPaths.Reports(_me.Tenant, machine), id, ct).ConfigureAwait(false) is { Type: EnvelopeType.Report } report
                 && report.Header.From == machine)
             {
-                return new DecisionTarget(machine, null, null);
+                return (new DecisionTarget(machine, null, null), null);
             }
         }
 
@@ -150,16 +189,18 @@ public sealed partial class BusInventory
         {
             if (await VerifiedAtAsync(folder, id, ct).ConfigureAwait(false) is { Mandate: { } mandate } found && found.Header.From == MachineName.Central)
             {
-                return new DecisionTarget(found.Header.To, mandate.Project, null);
+                return (new DecisionTarget(found.Header.To, mandate.Project, null), null);
             }
         }
 
         // Spec 67, BR-12: a provisional decision of Central is closed or reverted by a decision that replies to it.
         foreach ((string path, EnvelopeId decisionId, bool archived) in DecisionFiles())
         {
-            if (decisionId == id && await ReadDecisionAsync(path, decisionId, archived, ct).ConfigureAwait(false) is { Fields.Provisional: true } provisional)
+            if (decisionId == id && await ReadDecisionAsync(path, decisionId, archived, ct).ConfigureAwait(false) is { } decision)
             {
-                return new DecisionTarget(provisional.To, provisional.Fields.Project, null) { Provisional = provisional };
+                return decision.Fields.Provisional
+                    ? (new DecisionTarget(decision.To, decision.Fields.Project, null) { Provisional = decision }, null)
+                    : (null, decision.InReplyTo); // spec 70, BR-5: any other decision stands for what it settled
             }
         }
 
@@ -167,11 +208,70 @@ public sealed partial class BusInventory
         {
             if (await VerifiedAtAsync(month, id, ct).ConfigureAwait(false) is { } archived && archived.Type is EnvelopeType.Question or EnvelopeType.Report)
             {
-                return new DecisionTarget(archived.Header.From, archived.Question?.Project, null);
+                return (new DecisionTarget(archived.Header.From, archived.Question?.Project, null), null);
             }
         }
 
-        return await ReportedJobTargetAsync(id, ct).ConfigureAwait(false);
+        return (await ReportedJobTargetAsync(id, ct).ConfigureAwait(false), null);
+    }
+
+    /// <summary>
+    /// Spec 70, BR-4: what <paramref name="id"/> names on the bus, by the envelope type of a file that verifies under that id in its
+    /// folder (a question, job, report, mandate or decision of Central, live or archived); a job whose file has left the bus counts as
+    /// a job when a verified report answers it. For a decision, also the id it settles.
+    /// </summary>
+    /// <param name="id">The id to look up.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The type and, for a decision, its <c>in_reply_to</c>; <see langword="null"/> when nothing on the bus has the id.</returns>
+    internal async Task<(EnvelopeType Type, EnvelopeId? RepliesTo)?> IdentifyAsync(EnvelopeId id, CancellationToken ct)
+    {
+        using IDisposable handle = await LockAsync(ct).ConfigureAwait(false);
+        foreach (MachineName machine in Machines())
+        {
+            if (await VerifiedAtAsync(BusPaths.Questions(_me.Tenant, machine), id, ct).ConfigureAwait(false) is { Type: EnvelopeType.Question })
+            {
+                return (EnvelopeType.Question, null);
+            }
+
+            foreach (string folder in new[] { BusPaths.Jobs(_me.Tenant, machine), BusPaths.Claimed(_me.Tenant, machine), BusPaths.Rejected(_me.Tenant, machine) })
+            {
+                if (await VerifiedAtAsync(folder, id, ct).ConfigureAwait(false) is { Type: EnvelopeType.Job })
+                {
+                    return (EnvelopeType.Job, null);
+                }
+            }
+
+            if (await VerifiedAtAsync(BusPaths.Reports(_me.Tenant, machine), id, ct).ConfigureAwait(false) is { Type: EnvelopeType.Report })
+            {
+                return (EnvelopeType.Report, null);
+            }
+        }
+
+        foreach (string folder in new[] { BusPaths.Mandates(_me.Tenant), BusPaths.RevokedMandates(_me.Tenant) })
+        {
+            if (await VerifiedAtAsync(folder, id, ct).ConfigureAwait(false) is { Type: EnvelopeType.Mandate })
+            {
+                return (EnvelopeType.Mandate, null);
+            }
+        }
+
+        foreach ((string path, EnvelopeId decisionId, bool archived) in DecisionFiles())
+        {
+            if (decisionId == id && await ReadDecisionAsync(path, decisionId, archived, ct).ConfigureAwait(false) is { } decision)
+            {
+                return (EnvelopeType.Decision, decision.InReplyTo);
+            }
+        }
+
+        foreach (string month in ArchiveMonths.Folders(_root, _me.Tenant))
+        {
+            if (await VerifiedAtAsync(month, id, ct).ConfigureAwait(false) is { Type: EnvelopeType.Question or EnvelopeType.Report or EnvelopeType.Job } archived)
+            {
+                return (archived.Type, null);
+            }
+        }
+
+        return ReportsAnswering(id).Any() ? (EnvelopeType.Job, null) : null;
     }
 
     /// <summary>

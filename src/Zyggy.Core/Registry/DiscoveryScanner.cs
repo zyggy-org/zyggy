@@ -369,7 +369,7 @@ public sealed partial class DiscoveryScanner
         IReadOnlyList<RegistryEntry> agents = ReadAgents(name, path, notices);
         IReadOnlyList<RegistryEntry> skills = ReadSkills(name, path, notices);
         string? summary = ReadSummary(name, path, notices);
-        return new RegistryProject(name, Published(path), branch, agents, skills, summary) { Walls = walls };
+        return new RegistryProject(name, Published(path), branch, agents, skills, summary) { Walls = walls, JobNeeds = ReadJobNeeds(name, path, notices) };
     }
 
     /// <summary>

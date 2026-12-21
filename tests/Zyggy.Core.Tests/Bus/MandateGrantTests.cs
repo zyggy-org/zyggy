@@ -205,10 +205,14 @@ public sealed class MandateGrantTests : IAsyncLifetime
     private static MandateFields Fields() => new(
         "calizr",
         "Build the booking pool",
-        ["Read", "Edit", "Bash(dotnet test *)"],
+        ["Read", "Edit", "Write", "Bash(git *)", "Bash(dotnet test *)"], // spec 70 BR-11: covers the templates' own calls, so nothing is missing
         3,
         T.AddDays(3),
         Branches: ["feature/12-booking-pool"]);
+
+    // Spec 70 BR-11 adds its own notes (here: no job needs published); these tests count the branch notes only.
+    private static string[] BranchNotes(AskDecideResult result) =>
+        [.. ((result as AskDecidePublished)?.Notes ?? []).Where(n => n.Contains(" is not on the origin of ", StringComparison.Ordinal))];
 
     private async Task<Model> DropMandateAsync(CancellationToken ct, bool revoked = false)
     {
@@ -239,7 +243,7 @@ public sealed class MandateGrantTests : IAsyncLifetime
         AskDecideResult result = await Granter(Central, LocalCalizr).GrantAsync(HomeLaptop, Fields(), TestContext.Current.CancellationToken);
 
         // Assert
-        result.Should().BeOfType<AskDecidePublished>().Which.Notes.Should()
+        BranchNotes(result).Should()
             .Equal("feature/12-booking-pool is not on the origin of calizr yet: the first build step that pushes creates it from the default branch");
     }
 
@@ -254,7 +258,7 @@ public sealed class MandateGrantTests : IAsyncLifetime
         AskDecideResult result = await Granter(Central, LocalCalizr).GrantAsync(HomeLaptop, Fields(), TestContext.Current.CancellationToken);
 
         // Assert
-        new { Notes = (result as AskDecidePublished)?.Notes, Asked = _processes.CallsOf("ls-remote").Select(c => string.Join(' ', c.Arguments)).ToList() }
+        new { Notes = BranchNotes(result), Asked = _processes.CallsOf("ls-remote").Select(c => string.Join(' ', c.Arguments)).ToList() }
             .Should().BeEquivalentTo(new { Notes = Array.Empty<string>(), Asked = AskedForTheBranch });
     }
 
