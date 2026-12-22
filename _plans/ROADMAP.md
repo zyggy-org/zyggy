@@ -1110,7 +1110,7 @@ Next action: the owner has approved the roadmap change (decisions above). Invoke
 
 ### 75. Spec 70 follow-ups (added 2026-12-21 — owner's go of 2026-12-21)
 - **Why**: spec 70 (reliability without a tuner) shipped with a list of follow-ups under its status (`_specs/70-reliability-without-a-tuner/spec.md`, § Follow-ups).
-- **Goal**: close that list: tests for the 17 surviving mutants that point to missing tests (`_specs/70-reliability-without-a-tuner/mutation-feature.md`); the three low security findings (`_specs/70-reliability-without-a-tuner/security-review.md`); the test gaps on the supervisor starting the next job after a decision it did not follow up (AC-6) and on the mandate's recorded missing needs (AC-12); the flaky `StopDuringHangRun` test.
+- **Goal**: close that list: tests for the 17 surviving mutants that point to missing tests (`_specs/70-reliability-without-a-tuner/mutation-feature.md`); the three low security findings (`_specs/70-reliability-without-a-tuner/security-review.md`); the test gaps on the supervisor starting the next job after a decision it did not follow up (AC-6) and on the mandate's recorded missing needs (AC-12); the three timing-sensitive tests, made deterministic: `StopDuringHangRun` (`NodeHostJobFlowTests`), `SupervisorWakeTests.Wake_TwoEvents_OldestFirst_SecondRunStartsAfterTheFirstEnded` and `DiscoveryLoopTests.RunAsync_Schedule_ScanAtStartThenEveryInterval`.
 - **Non-goals**: the open part of the medium security finding (the attended marker): that is 76.
 - **Depends on**: 70 (Done).
 - **Risks**: low; mostly tests. A fix of a low security finding that touches a shared contract becomes ⚠️.
